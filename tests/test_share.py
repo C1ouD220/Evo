@@ -18,11 +18,15 @@ import tempfile
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
 
 import app_window
+import calibration
 import panel_app
+from post_match import QUIT_EARLY_NOTE
+import ranks
 import storage
 
 FOLDER = Path(tempfile.mkdtemp(prefix="evo-share-", dir=storage.DB_PATH.parent.parent))  # 在测试的临时数据文件夹里
@@ -82,6 +86,64 @@ def svg_checks(client, url):
     out["name_off"] = "ImperialHzd" in client.get(url + ("&" if "?" in url else "?") + "name=0").get_data(as_text=True)
     out["text"] = text
     return out
+
+
+def today_refresh_checks():
+    """总览页保持打开时，刷新接口应读到后来入库、补齐以及跨日后的今日统计。"""
+    path = FOLDER / "today-refresh.db"
+    conn = storage.connect(path)
+    panel_app.app.config["DB"] = path
+    client = panel_app.app.test_client()
+    previous_day = {"player_name": "Player", "mode": "ranked", "ended_at": "2026-12-03 04:59:59", "rp_delta": 80}
+    storage.insert_match(conn, previous_day)
+    checks = {}
+
+    def state():
+        return client.get("/overview/today").get_json(silent=True) or {}
+
+    def check(label, games, rp):
+        result = state()
+        checks[label] = (result.get("games"), (result.get("rp") or {}).get("text")) == (games, rp)
+
+    def lobby(when, progress):
+        reading = {"read_at": when, "player_name": "Player", "rank_tier": "黄金", "rank_division": "IV",
+                   "rank_progress": progress, "score": ranks.score("黄金", "IV", progress)}
+        storage.save_lobby(conn, reading)
+        return reading
+
+    with patch.object(panel_app, "datetime", wraps=datetime) as clock:
+        clock.now.return_value = datetime(2026, 12, 3, 4, 59, 59)
+        check("今日 RP 刷新：凌晨的局仍算前一天", 1, "+80")
+        clock.now.return_value = datetime(2026, 12, 3, 5)
+        check("今日 RP 刷新：早上 5 点清空前一天的统计", 0, "—")
+        overview = client.get("/").get_data(as_text=True)
+        checks["总览页从同一个接口检查今日 RP"] = "/overview/today" in overview
+
+        clock.now.return_value = datetime(2026, 12, 3, 6)
+        lobby("2026-12-03 05:00:00", 100)
+        match_id = storage.insert_match(conn, {**previous_day, "ended_at": "2026-12-03 05:02:00", "rp_delta": None})
+        check("今日 RP 刷新：新局入库、RP 缺失时只更新局数", 1, "—")
+        calibration.calibrate(conn, lobby("2026-12-03 05:03:00", 135), lambda _line: None)
+        check("今日 RP 刷新：同一局在回大厅补分后更新 RP", 1, "+35")
+        storage.update_match(conn, match_id, {"rp_delta": 0})
+        check("今日 RP 刷新：已读到的 0 RP 保留为数字", 1, "+0")
+        storage.insert_match(conn, {"player_name": "Alt", "mode": "ranked",
+                                    "ended_at": "2026-12-03 05:15:00", "rp_delta": -20})
+        with client.session_transaction() as session:
+            session["account"] = next(a["id"] for a in storage.accounts(conn) if a["name"] == "Player")
+        check("今日 RP 刷新：依照总览所选账号统计", 1, "+0")
+        with client.session_transaction() as session:
+            session["account"] = "all"
+        check("今日 RP 刷新：全部账号同时计入", 2, "−20")
+        storage.insert_match(conn, {"player_name": "Player", "mode": "ranked",
+                                    "ended_at": "2026-12-03 05:20:00", "review_note": QUIT_EARLY_NOTE})
+        check("今日 RP 刷新：开局退出仍有记录，今日统计局数不增加", 2, "−20")
+        checks["总览可以检测到新增的开局退出记录"] = state().get("records") == 3
+        clock.now.return_value = datetime(2026, 12, 4, 5)
+        check("今日 RP 刷新：总览开过夜也切到新一天", 0, "—")
+
+    conn.close()
+    return checks
 
 
 def main():
@@ -172,6 +234,7 @@ def main():
     checks["名字里有 & < > \" '：卡片照样能按 XML 解析，名字原样显示"] = odd_ok
     checks[f"保存图片：PNG 能存，别的不收（拒绝了 {len(rejected)}/3）"] = saved and len(rejected) == 3
     checks[f"不存在的局：404（{client.get('/share/match/99999.svg').status_code}）"] = client.get("/share/match/99999.svg").status_code == 404
+    checks.update(today_refresh_checks())
     return report(checks)
 
 
