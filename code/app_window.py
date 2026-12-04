@@ -42,6 +42,7 @@ NATIVE_STYLE = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
 WM_NCDESTROY = 0x0082
 WM_NCCALCSIZE = 0x0083
 SWP_FRAME = 0x0020 | 0x0001 | 0x0002 | 0x0004 | 0x0010  # FRAMECHANGED，不动大小、位置、前后、焦点
+SW_RESTORE = 9
 FRAME_SUBCLASS_ID = 61
 
 _user32 = ctypes.WinDLL("user32")
@@ -53,7 +54,9 @@ _user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssiz
 _user32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
 _user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
                                  wintypes.UINT]
+_user32.IsIconic.argtypes = [wintypes.HWND]
 _user32.IsZoomed.argtypes = [wintypes.HWND]
+_user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
 _user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
 _user32.MonitorFromWindow.restype = wintypes.HANDLE
 _user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
@@ -242,11 +245,11 @@ class WindowApi:
     def _bring_to_front(self):
         def go():
             form = self._form()
-            from System.Windows.Forms import FormWindowState
-
-            if form.WindowState == FormWindowState.Minimized:
-                form.WindowState = FormWindowState.Normal
-            form.Show()
+            hwnd = form.Handle.ToInt64()
+            if _user32.IsIconic(hwnd):
+                _user32.ShowWindow(hwnd, SW_RESTORE)  # Windows 会恢复成最小化前的普通或最大化状态
+            else:
+                form.Show()
             form.TopMost = True  # 先置顶再取消，才能从别的程序后面跳到最前
             form.TopMost = False
             form.Activate()
@@ -343,6 +346,9 @@ def run(url, focus=None):
     def shown():
         # 打开时调到最前：一键更新后新版本自己打开，不调的话窗口会被刚才在用的程序挡住，像是没打开
         api._bring_to_front()
+        # 窗口显示后才能处理待办的托盘信号，此时 WinForms 已经可以把调用交给窗口线程。
+        if focus is not None:
+            threading.Thread(target=_watch_focus, args=(api, focus), name="focus", daemon=True).start()
 
     def loaded():
         if api._splash is not None:  # 网页一直没来调 page_shown（出错页等）：过一会儿也拿掉启动画面
@@ -357,8 +363,6 @@ def run(url, focus=None):
     window.events.before_show += before_show
     window.events.shown += shown
     window.events.loaded += loaded
-    if focus is not None:
-        threading.Thread(target=_watch_focus, args=(api, focus), name="focus", daemon=True).start()
     webview.start(gui="edgechromium", private_mode=False, storage_path=str(DATA_DIR / "webview"),
                   user_agent=USER_AGENT)
 

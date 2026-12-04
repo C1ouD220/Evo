@@ -245,10 +245,37 @@ def api_checks():
     }
 
 
+def focus_checks():
+    from webview.event import Event
+    from webview.platforms import winforms
+
+    window = mock.Mock()
+    window.events.before_show = Event(window, True)
+    window.events.shown = Event(window, True)
+    window.events.loaded = Event(window, True)
+    focus = threading.Event()
+    focus.set()  # 窗口还在启动时，托盘已经要求把窗口调到前台
+    order = []
+
+    def show(*args, **kwargs):
+        order.append("显示窗口")
+        window.events.shown.set()
+
+    with mock.patch.object(winforms, "renderer", "edgechromium"), \
+         mock.patch.object(app_window.webview, "create_window", return_value=window), \
+         mock.patch.object(app_window.webview, "start", side_effect=show), \
+         mock.patch.object(app_window.WindowApi, "_bring_to_front"), \
+         mock.patch.object(app_window.threading, "Thread") as thread:
+        thread.return_value.start.side_effect = lambda: order.append("监听托盘")
+        app_window.run("http://127.0.0.1:5000/", focus)
+
+    return {"启动时已有托盘信号，也要等窗口显示后才开始监听": order == ["显示窗口", "监听托盘"]}
+
+
 def main():
     print("Evo 窗口的启动画面：网页出来之前不是一块黑")
     checks = {}
-    for part in (style_checks, theme_checks, layout_checks, font_checks, draw_checks, api_checks):
+    for part in (style_checks, theme_checks, layout_checks, font_checks, draw_checks, api_checks, focus_checks):
         checks.update(part())
     return report(checks)
 
