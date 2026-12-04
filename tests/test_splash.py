@@ -5,13 +5,16 @@
 - 位置：图标、字、加载条在标题栏下面居中，按 Windows 的缩放比例放大；加载条走动的那一段不出条
 - 那行字：assets/splash/ 里的小字体文件真的有 TAGLINE 里的每个字（缺字会画成方框）
 - 真的用 WinForms 画一张（不显示窗口）：标题栏、图标、加载条都画上了；拿掉以后控件也没了
+- 自定义标题栏的 WinForms 窗体在显示前就有可用的系统最小化命令
 - 窗口记主题：只记认得的值，没变就不写 settings.json；网页画好、换主题时会调
 
 运行：python tests/test_splash.py
 """
 
+import ctypes
 import re
 import threading
+from ctypes import wintypes
 from pathlib import Path
 from unittest import mock
 
@@ -136,11 +139,22 @@ def draw_checks():
 
     def run():
         from System.Drawing import Bitmap, Rectangle, Size
-        from System.Windows.Forms import Form
+        from System.Windows.Forms import Form, FormBorderStyle
 
         form = Form()
+        form.FormBorderStyle = getattr(FormBorderStyle, "None")
         form.ClientSize = Size(1280, 860)
         form.CreateControl()
+        app_window._native_frame(form)
+        user32 = ctypes.WinDLL("user32")
+        user32.GetSystemMenu.argtypes = [wintypes.HWND, wintypes.BOOL]
+        user32.GetSystemMenu.restype = wintypes.HMENU
+        user32.GetMenuState.argtypes = [wintypes.HMENU, wintypes.UINT, wintypes.UINT]
+        user32.GetMenuState.restype = wintypes.UINT
+        menu = user32.GetSystemMenu(form.Handle.ToInt64(), False)
+        sc_minimize = 0xF020
+        disabled_or_grayed = 0x0003  # GetMenuState 找不到命令会返回全 1，也会落在这里
+        result["可以最小化"] = bool(menu) and not (user32.GetMenuState(menu, sc_minimize, 0) & disabled_or_grayed)
         sp = splash.Splash(form, "dark")
         sp.scale = 1.0  # 不管这台电脑的缩放，按 100% 画
         result["盖上了"] = form.Controls.Count == 1 and form.Controls[0].Equals(sp.box)  # pythonnet 每次包一层新的，不能用 is
@@ -185,6 +199,7 @@ def draw_checks():
         return {"真的用 WinForms 画得出来": False}
     p, c = result["px"], splash.THEMES["dark"]
     return {
+        "无边框窗口显示前已有可用的系统最小化命令": result["可以最小化"],
         "盖在窗口上（拿掉以前是窗口里唯一的控件）": result["盖上了"],
         "标题栏、下边框、底色的颜色对": (p["titlebar"], p["border"], p["bg"]) == (c["titlebar"], c["border"], c["bg"]),
         "中间画了图标（不是底色）": p["icon"] != c["bg"],
