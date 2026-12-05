@@ -278,10 +278,15 @@ def is_hidden(path):
 
 def write_sidecar(video, meta):
     """写录像旁边同名的 .json（事件、选项……），写完设成隐藏（#12）。已经是隐藏的先去掉隐藏再写：Windows 上覆盖写
-    一个隐藏文件会被拒绝（PermissionError）。返回 .json 的路径。"""
+    一个隐藏文件会被拒绝（PermissionError）。返回 .json 的路径。
+
+    先写 `.json.tmp` 再换过去（2026-12-06）：写到一半被杀、断电，不会留下一个截断的 .json——那样这一局录像在录像页里
+    没有事件、没有名次和传奇，剪不了高光，"按条件保留"也判不了。"""
     path = Path(video).with_suffix(".json")
     set_hidden(path, False)
-    path.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+    temp = path.with_name(path.name + ".tmp")
+    temp.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+    temp.replace(path)  # 换过去的是个新文件，隐藏属性要在换完以后重设
     set_hidden(path, True)
     return path
 
