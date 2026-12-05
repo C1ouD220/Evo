@@ -1,5 +1,6 @@
 // 测 client_ip.js（香港备用线路：Worker 什么时候认香港转过来的玩家 IP）。运行：node server/relay/test.mjs
 import { clientIp, ipKey, rateKey, viaRelay } from "./client_ip.js";
+import { readCappedText } from "./body.js";
 
 let passed = 0;
 let failed = 0;
@@ -64,6 +65,21 @@ check("rateKey 直连 IPv6", rateKey(req({ "CF-Connecting-IP": "2408:8207:1:2::9
 check("rateKey 经香港 IPv6", rateKey(req({ "CF-Connecting-IP": HK, "X-Evo-Client-IP": "240e:3a1:4c2:9::1", "X-Evo-Relay": SECRET }), env), "240e:3a1:4c2:9::/64");
 check("rateKey 经香港 IPv4", rateKey(req({ "CF-Connecting-IP": HK, "X-Evo-Client-IP": "36.112.3.4", "X-Evo-Relay": SECRET }), env), "36.112.3.4");
 check("rateKey 没有 IP", rateKey(req({}), env), "unknown");
+
+// ---------- 请求体：带上限地流式读（body.js，2026-12-06）----------
+// 以前各 Worker 是 `await request.text()` 再比长度：100 MB 的 body 会先整个读进内存（上限 128 MB）才被拒
+const post = (body) => new Request("https://account.evotracker.cn/v1/login", { method: "POST", body });
+check("请求体没超上限：原样读出来", await readCappedText(post('{"a":1}'), 4096), '{"a":1}');
+check("请求体超过上限：返回 null", await readCappedText(post("a".repeat(5000)), 4096), null);
+check("没有请求体：空字符串", await readCappedText(new Request("https://x/", { method: "POST" }), 4096), "");
+// 没有 Content-Length（chunked）时也要边读边数，不能退回"先读再说"
+const chunked = (chunks) => new ReadableStream({
+  start(c) { for (let i = 0; i < chunks; i += 1) c.enqueue(new Uint8Array(100)); c.close(); },
+});
+const overStream = new Request("https://x/", { method: "POST", body: chunked(100), duplex: "half" });
+check("没有 Content-Length、超过上限：也是 null", await readCappedText(overStream, 4096), null);
+const underStream = new Request("https://x/", { method: "POST", body: chunked(10), duplex: "half" });
+check("没有 Content-Length、没超：读得出来", (await readCappedText(underStream, 4096)).length, 1000);
 
 console.log(`client_ip：${passed} 项通过，${failed} 项没过`);
 if (failed) process.exit(1);

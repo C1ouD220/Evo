@@ -37,6 +37,7 @@
 // 部署见 wrangler.toml 开头；测试：node server/account/test.mjs（不用 wrangler、不联网）
 
 import { rateKey } from "../relay/client_ip.js";
+import { readCappedText } from "../relay/body.js";  // 请求体带上限地流式读（2026-12-06）
 
 export const CODE_MINUTES = 10;
 export const MAX_TRIES = 5;
@@ -149,8 +150,10 @@ async function limited(limiter, request, env) {
 }
 
 async function readJson(request) {
-  const raw = await request.text();
-  if (raw.length > MAX_JSON) return null;
+  // 带上限地流式读（server/relay/body.js）：以前是 `await request.text()` 再比长度，
+  // 一个 100 MB 的 body 会先被整个读进内存才被拒（2026-12-06）
+  const raw = await readCappedText(request, MAX_JSON);
+  if (raw === null) return null;
   try {
     const body = JSON.parse(raw);
     return body && typeof body === "object" && !Array.isArray(body) ? body : null;
