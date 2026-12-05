@@ -199,13 +199,17 @@ def _delete(conn, folders, protect=frozenset()):
             size = path.stat().st_size
             path.unlink()
         except OSError:
-            # 删不掉（正被别的程序打开）：留着文件，数据库里的截图位置也不清——以前是先清位置再删，
-            # 删不掉的那些就成了"战绩页打不开、又谁也清不掉"的孤儿文件（2026-12-06）
-            continue
-        for match_id in clearable.get(path.resolve(), ()):
-            storage.update_match(conn, match_id, {"evidence_path": None})
+            continue  # 删不掉（正被别的程序打开）：留着文件，数据库里的位置也不清，下次再试
         deleted += 1
         freed += size
+    # 清数据库里的截图位置——只清那些硬盘上确实已经没有的（2026-12-06）：
+    # ① 上面删成功的；② 本来就不在的（玩家手动删过、上次删了一半）。删不掉的那些留着位置，
+    # 否则文件还在、战绩页却打不开，成了谁也清不掉的孤儿。
+    for path, match_ids in clearable.items():
+        if path.exists():
+            continue
+        for match_id in match_ids:
+            storage.update_match(conn, match_id, {"evidence_path": None})
     for path in convertible(folders, protect):
         saved = to_jpg(path)
         if saved is None:

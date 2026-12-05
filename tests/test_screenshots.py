@@ -432,6 +432,24 @@ def settings_checks():
     }
 
 
+def gone_checks():
+    """2026-12-06：截图早就不在硬盘上了（玩家自己删过、上次删了一半）——数据库里的截图位置也要清掉，
+    否则战绩页永远显示一个打不开的"识别截图"。"""
+    folder = CAPTURES_DIR / "live" / "20261017_130000"
+    folder.mkdir(parents=True, exist_ok=True)
+    gone = folder / "hud_top_130001.png"  # 不是总结页截图（总结页的不清位置）
+    gone.unlink(missing_ok=True)
+    conn = storage.connect()
+    try:
+        match_id = storage.insert_match(conn, {"ended_at": "2026-10-17 13:00:01",
+                                              "evidence_path": data_relative(gone)})
+        screenshots.tidy(conn, folder)
+        cleared = storage.get_match(conn, match_id)["evidence_path"] is None
+    finally:
+        conn.close()
+    return {"截图已经不在了：数据库里的截图位置也清掉（不是总结页的）": cleared}
+
+
 def main():
     print("截图留不留")
     checks = jpg_checks()
@@ -440,6 +458,7 @@ def main():
     checks.update(settings_checks())
     checks.update(organize_checks())
     checks.update(rule_checks())
+    checks.update(gone_checks())
     try:
         folder = shot(NIGHT + "/01_213331.png").parent
     except MissingShots as e:
