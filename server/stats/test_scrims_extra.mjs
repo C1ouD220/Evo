@@ -78,7 +78,7 @@ const scope = (map, extra = {}) => ({
       top3_rate: 0.2727, wins_rate: 0.1136, secret_field: "不该留下" },
     { team_id: "1", name: "", games: 3 },
   ],
-  players: [{ player_id: "p_89e0cc25b4990c", name: "kaydnw1", team_name: "5STAR", teams_played: 1, games: 55, total_damage: 70526,
+  players: [{ player_id: "p_test01", name: "Player X", team_name: "Team X", teams_played: 1, games: 55, total_damage: 70526,
               total_kills: 58, total_assists: 34, total_knocks: 98, avg_damage: 1282.29, avg_kills: 1.05, avg_assists: 0.62, avg_knocks: 1.78 }],
   legends: [{ legend: "pathfinder", picks: 589, pick_rate: 0.5325, player_count: 66, team_count: 31 },
             { legend: "wattson", picks: 431, pick_rate: 7, player_count: 51, team_count: 31 }],
@@ -116,7 +116,7 @@ check(w.weeks[0].status === "in_progress" && w.weeks[0].regions[0].scopes.length
       "周的状态、每张图一份、统计了几局");
 check(all.teams.length === 1 && all.teams[0].name === "Team Liquid" && all.teams[0].avg_points === 9.86
       && all.teams[0].wins_rate === 0.1136 && all.teams[0].avg_placement === 8.09, "队伍：没名字的不要，场均、比率照原样");
-check(all.players[0].team_name === "5STAR" && all.players[0].avg_damage === 1282.29 && all.legends[0].pick_rate === 0.5325,
+check(all.players[0].team_name === "Team X" && all.players[0].avg_damage === 1282.29 && all.legends[0].pick_rate === 0.5325,
       "选手的队伍、场均伤害，英雄出场率照原样");
 check(all.legends[1].pick_rate === null && !JSON.stringify(w).includes("不该留下"), "比率大于 1 写 null；不认识的项不留");
 check(cleanWeekly(weekly({ schema_version: "apex.weekly_summary.eternal.v2" })) === null
