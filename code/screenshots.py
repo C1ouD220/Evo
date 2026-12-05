@@ -185,20 +185,25 @@ def _delete(conn, folders, protect=frozenset()):
     截图位置改成 JPG。删不掉、转不了的（比如正被别的程序打开）留着。返回 Cleaned。"""
     folders = {folder.resolve() for folder in folders}
     used = {}  # 截图（绝对路径）→ 用它的局
+    clearable = {}  # 截图 → 删掉以后要把哪些局的截图位置清空（删不掉的不能清，见下面）
     for row in conn.execute("SELECT match_id, evidence_path, needs_review FROM matches "
                             "WHERE evidence_path IS NOT NULL").fetchall():
         path = data_absolute(row["evidence_path"]).resolve()
         used.setdefault(path, []).append(row["match_id"])
         if not row["needs_review"] and any(path.is_relative_to(folder) for folder in folders) \
                 and path not in protect and not is_summary(path):
-            storage.update_match(conn, row["match_id"], {"evidence_path": None})
+            clearable.setdefault(path, []).append(row["match_id"])
     deleted = converted = freed = 0
     for path in removable(conn, folders, protect):
         try:
             size = path.stat().st_size
             path.unlink()
         except OSError:
+            # 删不掉（正被别的程序打开）：留着文件，数据库里的截图位置也不清——以前是先清位置再删，
+            # 删不掉的那些就成了"战绩页打不开、又谁也清不掉"的孤儿文件（2026-12-06）
             continue
+        for match_id in clearable.get(path.resolve(), ()):
+            storage.update_match(conn, match_id, {"evidence_path": None})
         deleted += 1
         freed += size
     for path in convertible(folders, protect):
