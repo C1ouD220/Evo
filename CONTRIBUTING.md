@@ -124,7 +124,7 @@ node server/team/test.mjs
 
 ### 4. 新增或重命名文件后的代码地图登记
 
-- Evo 使用 `tools/code_map.py` 检查 `code/`、`tools/` 和根目录文档是不是都在 `SECTIONS` 里分好组、每个都有一句说明；`tests/`、`config/`、`panel/templates/` 按文件夹自动列出，不用登记。
+- Evo 使用 `tools/code_map.py` 检查纳入 git 的每个文件都被 `SECTIONS` 里的某一条认领：`code/`、`tools/` 和根目录文档每个文件单独一行、带一句说明；其余多数按通配或整个文件夹认领（如 `tests/test_*.py`、`config/`、`docs/`、`server/squad/`），新加同类文件不用改，新建文件夹时要加一条。
 - 如果你新增、删除或重命名了 `code/`、`tools/` 或根目录文档，请同步更新 `tools/code_map.py` 的 `SECTIONS`，并为 `.py` 文件顶部补充简短的一句话中文 docstring，再运行 `python tools/code_map.py` 更新 `docs/代码地图.md`（若仅在本地检查分组是否遗漏，可运行 `python tools/code_map.py --check`）。
 
 ---
