@@ -64,9 +64,10 @@ async function hex(bytes) {
 }
 
 class FakeR2 {
-  constructor() { this.objects = new Map(); }
+  constructor() { this.objects = new Map(); this.failWith = null; }
   async put(key, value, options = {}) {
     const bytes = value instanceof Uint8Array ? value : new Uint8Array(await new Response(value).arrayBuffer());
+    if (this.failWith) throw this.failWith;  // 2026-12-06：模拟 R2 自己出事（超时、5xx、网络）
     if (options.sha256 && (await hex(bytes)) !== options.sha256) throw new Error("checksum mismatch");
     this.objects.set(key, { bytes, options });
     return { key };
@@ -224,6 +225,13 @@ check(bigClaim.status >= 400 && bigClaim.json.ok === false, "实际比 Content-L
 check((await put(alice, other, { extra: { "X-Pool-Meta": "%E0%A4%A" } })).json.error === "bad_meta", "X-Pool-Meta 解不开：bad_meta");
 check((await put(alice, other, { extra: { "X-Pool-Meta": meta([1, 2]) } })).json.error === "bad_meta", "X-Pool-Meta 不是对象：bad_meta");
 check(FILES.objects.size === 2 && DB.one("SELECT COUNT(*) AS n FROM items").n === 2, "上面这些都没存");
+// 2026-12-06：R2 自己出问题（超时、5xx、网络）时不能回 400——Evo 0.8.x 把 400 当成"这一份永久不收"，
+// 文件直接扔掉，素材就没了。认不出是校验和问题就回 503（Evo 收到 5xx 是"这一轮先停、过一会儿再传"）
+FILES.failWith = new Error("Network connection lost");
+const r2Down = await put(alice, jpeg(1600, 21), { m: { screen: "summary" } });
+FILES.failWith = null;
+check(r2Down.status === 503 && r2Down.json.error === "busy", "R2 自己出错（不是校验和）：回 503 让 Evo 重传，不丢素材");
+check(FILES.objects.size === 2 && DB.one("SELECT COUNT(*) AS n FROM items").n === 2, "R2 出错那一次：没存东西、也没记账");
 const weird = await put(alice, jpeg(1200, 4), { m: { screen: "Summary Page!", aspect: "wide", lang: "中文", width: -5,
   captured_at: Date.now() + 5 * 86400 * 1000, match: "not-a-match" } });
 const weirdRow = DB.one("SELECT screen, aspect, lang, width, captured_at, match_key FROM items WHERE id = ?", weird.json.id);
