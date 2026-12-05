@@ -1,0 +1,20 @@
+{# 设置页「传到手机」弹窗，显示安卓版可扫的一次性二维码。 #}
+<dialog class="dialog cloud-dialog" id="phone-transfer-dialog" aria-labelledby="h-phone-transfer"
+        data-url="{{ url_for('phone_transfer_action') }}" data-token="{{ token }}">
+  <form method="dialog">
+    <h2 id="h-phone-transfer">传到手机</h2>
+    <p class="dialog-desc">电脑和手机连到同一个路由器。在安卓版派圈助手中打开「我的 → 扫码导入」。</p>
+    <label class="dialog-desc" id="phone-transfer-adapter" hidden>电脑的网络
+      <select id="phone-transfer-ip"></select>
+    </label>
+    <div class="cloud-qr" id="phone-transfer-qr" hidden>
+      <img width="220" height="220" alt="战绩传输二维码">
+    </div>
+    <p class="dialog-desc" id="phone-transfer-status" role="status"></p>
+    <div class="dialog-actions">
+      <button class="btn" value="close">关闭</button>
+      <button class="btn btn-primary" type="button" id="phone-transfer-retry" hidden>重新生成</button>
+    </div>
+  </form>
+</dialog>
+<script src="{{ url_for('static', filename='phone_transfer.js') }}" defer></script>

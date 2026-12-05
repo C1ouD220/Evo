@@ -20,3 +20,5 @@ pywebview==6.2.1                  # Evo 窗口（Windows 自带的 WebView2）
 pythonnet==3.2.1                  # pywebview 在 Windows 上要它，启动画面（code/splash.py）也直接用
 pystray==0.19.5                   # 托盘图标
 pillow==12.3.0                    # 图标、截图、分享图
+cryptography==47.0.0             # 扫码传战绩时生成临时 HTTPS 证书
+psutil==7.2.2                    # 扫码传战绩时读取局域网网卡和子网

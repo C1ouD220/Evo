@@ -316,6 +316,7 @@
             <button type="submit" class="btn">打开文件夹</button>
           </form>
           <a class="btn" href="{{ url_for('export') }}">导出全部 CSV</a>
+          <button type="button" class="btn btn-primary" id="phone-transfer-open" aria-haspopup="dialog">传到手机</button>
         </div>
       </div>
       {# 更改数据位置（data_move.py）：平时收起；点了"下一步"检查过一次，回到这一页时展开、显示结果 #}
@@ -777,6 +778,7 @@
 
 {% block scripts %}
 {{ import_script() }}
+{% include "_phone_transfer.html" %}
 <script src="{{ url_for('static', filename='finance_water.js') }}"></script>
 <script>
   // 左边的分类：点了先把侧边栏收起（等收好，内容区宽度定了），再平滑滚到那一栏，焦点放到那一栏的标题上（读屏、键盘接着往下走）；
