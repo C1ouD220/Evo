@@ -140,9 +140,11 @@ def device_label():
 def _error(reply, status=None):
     code = reply.get("error") if isinstance(reply, dict) else None
     text = ERRORS.get(code) or (f"服务器拒绝了（{status}）" if status else "服务器的回答格式不对")
-    if code == "too_often" and reply.get("wait"):
+    # 服务器回答里的这些数字用 isinstance 挡一下再 int()：格式一变（字符串、null）以前会抛 ValueError，
+    # 而调用方只捕 AccountError，玩家看到的是 500 错误页而不是"太频繁了，60 秒后再试"（2026-12-06）
+    if code == "too_often" and isinstance(reply.get("wait"), (int, float)):
         text = f"太频繁了，{int(reply['wait'])} 秒后再试"
-    if code == "bad_code" and reply.get("left") is not None:
+    if code == "bad_code" and isinstance(reply.get("left"), (int, float)):
         text = f"验证码不对，还能再试 {int(reply['left'])} 次"
     if code == "nickname_wait" and isinstance(reply.get("until"), (int, float)):
         text = f"昵称 30 天只能改一次，{nick_time_text(reply['until'])} 以后才能再改"
