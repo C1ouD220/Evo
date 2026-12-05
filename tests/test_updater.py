@@ -822,6 +822,19 @@ def panel_checks(base):
         out["没有口令不能下载、安装"] = (client.post("/update/download", data={"next": "/"}).status_code == 403
                                  and client.post("/update/install", data={"next": "/"}).status_code == 403)
 
+        # 2026-12-06 玩家反馈：检查更新那条提示写"点「下载」去官网下载"，可页面上没有叫"下载"的按钮
+        # （能一键更新时是"立即更新"，不能一键更新时是"去官网下载"），照着点不到。
+        # 现在不点名，指到「更新」一栏，并把官网地址写出来（和页面上的"去官网下载"同一个地址）；
+        # 回到页面顶部（不跳 #h-update），不然顶部这条提示看不到
+        with mock.patch.object(update_check, "check",
+                               lambda *a, **k: {"ok": True, "newer": True, "latest": good, "checked_at": ""}):
+            checked = client.post("/update/check", data={"token": token})
+        location = checked.headers["Location"]
+        shown = client.get(location).get_data(as_text=True)
+        out["检查更新：提示里不点不存在的按钮、回到顶部看得到提示、写明官网地址"] = (
+            location.endswith("/settings") and "发现新版本 9.9.9" in shown
+            and '点"下载"' not in shown and update_check.DEFAULT_PAGE in shown)
+
         app_settings.set_value(updater.RESULT_KEY, {"ok": True, "version": "9.9.9", "from": "0.3.1"})
         first, again = client.get("/").get_data(as_text=True), client.get("/").get_data(as_text=True)
         out['刚更新过：顶部说一次"已更新到"，再打开就不说了'] = "已更新到 Evo" in first and "已更新到 Evo" not in again
