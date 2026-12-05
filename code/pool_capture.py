@@ -137,9 +137,10 @@ class PoolCapture:
 
     def close(self, wait=30):
         """停止记录时：等后台把还没写完的写完。"""
-        if self.worker is not None:
+        worker = self.worker  # 先拿住：后台线程退出时会把 self.worker 置空，这里再读一次可能是 None
+        if worker is not None:
             self.jobs.put(None)
-            self.worker.join(wait)
+            worker.join(wait)
             self.worker = None
         if self.saved or self.dropped:
             enc, wr = self.times["encode"] or [0], self.times["write"] or [0]
@@ -221,32 +222,37 @@ class PoolCapture:
         self.saved += 1
 
     def _work(self):
-        while True:
-            job = self.jobs.get()
-            if job is None:
-                return
-            name, image, meta, ext = job
-            job = None
-            try:
-                self.dir.mkdir(parents=True, exist_ok=True)
-                params = [cv2.IMWRITE_JPEG_QUALITY, JPG_QUALITY] if ext == ".jpg" else []
-                t = time.perf_counter()
-                ok, data = cv2.imencode(ext, image, params)
-                del image  # 压完马上放掉整屏
-                if not ok:
-                    continue
-                t2 = time.perf_counter()
-                tmp = self.dir / f"{name}{ext}.tmp"
-                data.tofile(tmp)
-                os.replace(tmp, self.dir / f"{name}{ext}")
-                tmp = self.dir / f"{name}.json.tmp"
-                tmp.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
-                os.replace(tmp, self.dir / f"{name}.json")
-                if ext == ".jpg":
-                    self.times["encode"].append((t2 - t) * 1000)
-                    self.times["write"].append((time.perf_counter() - t2) * 1000)
-            except OSError as e:
-                self.log(f"           素材池：存不了对局中的截图（{e}）")
+        try:
+            while True:
+                job = self.jobs.get()
+                if job is None:
+                    return
+                name, image, meta, ext = job
+                job = None
+                try:
+                    self.dir.mkdir(parents=True, exist_ok=True)
+                    params = [cv2.IMWRITE_JPEG_QUALITY, JPG_QUALITY] if ext == ".jpg" else []
+                    t = time.perf_counter()
+                    ok, data = cv2.imencode(ext, image, params)
+                    del image  # 压完马上放掉整屏
+                    if not ok:
+                        continue
+                    t2 = time.perf_counter()
+                    tmp = self.dir / f"{name}{ext}.tmp"
+                    data.tofile(tmp)
+                    os.replace(tmp, self.dir / f"{name}{ext}")
+                    tmp = self.dir / f"{name}.json.tmp"
+                    tmp.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+                    os.replace(tmp, self.dir / f"{name}.json")
+                    if ext == ".jpg":
+                        self.times["encode"].append((t2 - t) * 1000)
+                        self.times["write"].append((time.perf_counter() - t2) * 1000)
+                except OSError as e:
+                    self.log(f"           素材池：存不了对局中的截图（{e}）")
+                except Exception as e:  # noqa: BLE001 别的异常也不能把线程带走：带走以后这一趟记录剩下的素材全静默丢（2026-12-06）
+                    self.log(f"           素材池：存这一张时出错（{e!r}），跳过")
+        finally:
+            self.worker = None  # 线程退出（正常停或意外）以后允许下一次再起一个
 
     def _write_map(self, key, match):
         """match：{"id": 写进数据库的本机编号, "lang": 认出的游戏语言, "aspect": 画面比例}。"""
