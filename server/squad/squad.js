@@ -641,10 +641,18 @@ async function decide(env, request, who, id, appId, now) {
   if (car.start_at !== null && car.start_at <= now) return fail("closed", 409, { state: "starting" });
   const state = await busy(env, app.player);
   if (state.cars.length >= MAX_IN || clash(state, car, now)) return fail("applicant_busy", 409);
+  // 先把这份申请原子地认下来，再占座（2026-12-06）：这条 UPDATE 用 state = 'pending' 当守卫，
+  // 两个请求同时点"同意"时只有一个改得到；申请在 633 行查过之后被撤回、被别的操作作废、
+  // 或者车正好发车了，也不会再被改回 accepted（以前这里是 WHERE id = ?，不带守卫）
+  const claimed = await env.DB.prepare("UPDATE applications SET state = 'accepted' WHERE id = ? AND state = 'pending'")
+    .bind(appId).run();
+  if (claimed.meta.changes !== 1) return fail("not_pending", 409);
   const seat = { positions: app.positions, identities: app.identities, oopz: app.oopz, card: app.card, mail: app.mail };
   const slot = await seatInto(env, car, app.player, seat, now);
-  if (!slot) return fail("full", 409);
-  await env.DB.prepare("UPDATE applications SET state = 'accepted' WHERE id = ?").bind(appId).run();
+  if (!slot) {  // 没坐上（车满了、已经不是 open、这个人已经在这辆车上）：把申请退回 pending，别卡在 accepted
+    await env.DB.prepare("UPDATE applications SET state = 'pending' WHERE id = ? AND state = 'accepted'").bind(appId).run();
+    return fail("full", 409);
+  }
   await notify(env, [app.player], "accepted", car, { application: appId, slot }, now);
   const count = (await env.DB.prepare("SELECT COUNT(*) AS n FROM members WHERE car_id = ?").bind(id).first()).n;
   let departed = false;

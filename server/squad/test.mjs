@@ -195,6 +195,16 @@ check(ok1.json.ok && ok1.json.slot === 2 && !ok1.json.departed, "车主同意：
 check((await me(dave)).events.some((e) => e.kind === "accepted"), "申请的人收到\"同意了\"");
 check((await post(`/v1/cars/${car2}/applications/${pendingApp.id}`, carol, { accept: true })).json.error === "not_pending", "已经处理过：不能再处理");
 
+// 2026-12-06：先认下申请、再占座。占座没成的时候申请要退回 pending，不能卡在 accepted
+DB.run("INSERT INTO applications (car_id, player, at, state, oopz) VALUES (?, ?, ?, 'pending', '70007')",
+  car2, playerKey(dave), now);
+const dupApp = DB.one("SELECT id FROM applications WHERE car_id = ? AND player = ? AND state = 'pending'", car2, playerKey(dave));
+const dup = await post(`/v1/cars/${car2}/applications/${dupApp.id}`, carol, { accept: true });
+check(dup.status === 409 && dup.json.error === "full"
+  && DB.one("SELECT state FROM applications WHERE id = ?", dupApp.id).state === "pending",
+  "占座没成（这个人已经在这辆车上）：409，申请退回 pending，不卡在 accepted");
+DB.run("UPDATE applications SET state = 'closed' WHERE id = ?", dupApp.id);  // 收尾：别让它算进后面的"作废"计数
+
 const ap2 = await post(`/v1/cars/${car2}/join`, frank, { seat: seat("60006") });
 const rej = await post(`/v1/cars/${car2}/applications/${ap2.json.application.id}`, carol, { accept: false });
 check(rej.json.ok && (await me(frank)).events.some((e) => e.kind === "rejected"), "车主拒绝：申请的人收到");
