@@ -387,10 +387,20 @@ def enforce_limit(out_dir, max_bytes, log=print):
             break
         if kept(video):
             continue
-        total -= video.stat().st_size
-        video.unlink(missing_ok=True)
-        video.with_suffix(".json").unlink(missing_ok=True)
-        video.with_suffix(".jpg").unlink(missing_ok=True)  # 缩略图（录完时截的）
+        try:
+            size = video.stat().st_size
+            video.unlink()
+        except OSError as e:
+            # 面板正在放、或者玩家自己的播放器开着这个 MP4 时删不掉：跳过它、下次再删。
+            # 以前这里没包 try，一次删不掉就把后台线程带走（日志里什么都没有），录像上限形同虚设（2026-12-06）
+            log(f"录像：删不掉 {video.name}（{e}），跳过")
+            continue
+        total -= size
+        for path in (video.with_suffix(".json"), video.with_suffix(".jpg")):  # 事件、缩略图
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
         removed.append(video)
     if removed:
         log(f"录像：超过上限 {max_bytes / 2 ** 30:.0f} GB，删掉最旧的 {len(removed)} 个")

@@ -132,6 +132,20 @@ def pure_checks(tmp):
     removed = recorder.enforce_limit(lib, 150, log=lambda *_: None)
     out[f"_ 开头的临时文件夹（内置 OBS 正在录的）不是录像：不列（{listed}）、不算进上限、不删"] = (
         listed == ["2026-11"] and removed == [] and (lib / "_recording_obs" / "2026-11-30 21-00-00.mp4").exists())
+    # 2026-12-06：删不掉的那一条（面板正在放、玩家播放器开着这个 MP4）跳过，别让异常把调用方带走
+    lib = tmp / "lib-locked"
+    month = lib / "2026-11"
+    month.mkdir(parents=True)
+    for i, (name, size) in enumerate((("old", 300), ("new", 200))):
+        video = month / f"{name}.mp4"
+        video.write_bytes(b"\0" * size)
+        t = time.time() - 1000 + i * 10
+        os.utime(video, (t, t))
+    with open(month / "old.mp4", "rb"):  # 开着不放：Windows 上删不掉这个文件
+        locked_removed = recorder.enforce_limit(lib, 400, log=lambda *_: None)
+    out[f"超过上限：删不掉的那一条跳过、后面照删（删了 {[p.name for p in locked_removed]}）"] = (
+        [p.name for p in locked_removed] == ["new.mp4"] and (month / "old.mp4").exists()
+        and not (month / "new.mp4").exists())
     return out
 
 
