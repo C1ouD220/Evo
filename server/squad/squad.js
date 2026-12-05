@@ -447,19 +447,21 @@ async function addPigeon(env, player, kind, car, now) {
   return true;
 }
 
-// 车上加一个人：一条语句里查"还没满、还在等人"并占一个空的编号，同时来的两个人不会超员、不会撞编号。成功回编号，满了回 0
-async function seatInto(env, car, player, seat, now) {
-  const r = await env.DB.prepare(
+// 车上加一个人：一条语句里查"还没满、还在等人"并占一个空的编号，同时来的两个人不会超员、不会撞编号。成功回编号，没坐上回 0
+function seatStmt(env, car, player, seat, now, extraWhere = "", extraArgs = []) {
+  return env.DB.prepare(
     "INSERT INTO members (car_id, player, slot, joined_at, positions, identities, oopz, card, mail) "
     + "SELECT ?, ?, (SELECT MIN(n) FROM (SELECT 1 AS n UNION ALL SELECT 2 UNION ALL SELECT 3) "
     + "WHERE n <= ? AND n NOT IN (SELECT slot FROM members WHERE car_id = ?)), ?, ?, ?, ?, ?, ? "
     + "WHERE (SELECT COUNT(*) FROM members WHERE car_id = ?) < ? AND EXISTS (SELECT 1 FROM cars WHERE id = ? AND state = 'open') "
-    + "AND NOT EXISTS (SELECT 1 FROM members WHERE car_id = ? AND player = ?)",
+    + `AND NOT EXISTS (SELECT 1 FROM members WHERE car_id = ? AND player = ?)${extraWhere} RETURNING slot`,
   ).bind(car.id, player, car.size, car.id, now, seat.positions, seat.identities, seat.oopz, seat.card, seat.mail,
-    car.id, car.size, car.id, car.id, player).run();
-  if (r.meta.changes !== 1) return 0;
-  const row = await env.DB.prepare("SELECT slot FROM members WHERE car_id = ? AND player = ?").bind(car.id, player).first();
-  return row.slot;
+    car.id, car.size, car.id, car.id, player, ...extraArgs);
+}
+
+async function seatInto(env, car, player, seat, now) {
+  const row = await seatStmt(env, car, player, seat, now).first();
+  return row ? row.slot : 0;
 }
 
 const carTime = (car, now) => (car.start_at === null || car.start_at === undefined ? now : car.start_at);
@@ -470,7 +472,8 @@ async function busy(env, player) {
     "SELECT c.* FROM cars c JOIN members m ON m.car_id = c.id WHERE m.player = ? AND c.state = 'open'",
   ).bind(player).all();
   const { results: pending } = await env.DB.prepare(
-    "SELECT c.*, a.id AS application_id FROM applications a JOIN cars c ON c.id = a.car_id WHERE a.player = ? AND a.state = 'pending'",
+    "SELECT c.*, a.id AS application_id FROM applications a JOIN cars c ON c.id = a.car_id "
+    + "WHERE a.player = ? AND a.state = 'pending' AND c.state = 'open'",
   ).bind(player).all();
   return { cars, pending };
 }
@@ -641,16 +644,37 @@ async function decide(env, request, who, id, appId, now) {
   if (car.start_at !== null && car.start_at <= now) return fail("closed", 409, { state: "starting" });
   const state = await busy(env, app.player);
   if (state.cars.length >= MAX_IN || clash(state, car, now)) return fail("applicant_busy", 409);
-  // 先把这份申请原子地认下来，再占座（2026-12-06）：这条 UPDATE 用 state = 'pending' 当守卫，
-  // 两个请求同时点"同意"时只有一个改得到；申请在 633 行查过之后被撤回、被别的操作作废、
-  // 或者车正好发车了，也不会再被改回 accepted（以前这里是 WHERE id = ?，不带守卫）
-  const claimed = await env.DB.prepare("UPDATE applications SET state = 'accepted' WHERE id = ? AND state = 'pending'")
-    .bind(appId).run();
-  if (claimed.meta.changes !== 1) return fail("not_pending", 409);
   const seat = { positions: app.positions, identities: app.identities, oopz: app.oopz, card: app.card, mail: app.mail };
-  const slot = await seatInto(env, car, app.player, seat, now);
-  if (!slot) {  // 没坐上（车满了、已经不是 open、这个人已经在这辆车上）：把申请退回 pending，别卡在 accepted
-    await env.DB.prepare("UPDATE applications SET state = 'pending' WHERE id = ? AND state = 'accepted'").bind(appId).run();
+  // 同一个事务（DB.batch）里原子完成"校验并认下申请 → 占座 → 落定 accepted"：
+  // 用事务内临时状态 'accepting' 串联前后两句（事务外不可见，任一句异常整批回滚），
+  // 彻底避免两步之间被发车/取消夹击漏关并回滚出幽灵 pending，也不会把"人已在车上"误改成 accepted、
+  // 或把"早就 accepted 但已下车"误重新占座
+  const [, seated, , after] = await env.DB.batch([
+    env.DB.prepare(
+      "UPDATE applications SET state = 'accepting' "
+      + "WHERE id = ? AND car_id = ? AND state = 'pending' "
+      + "AND EXISTS (SELECT 1 FROM cars WHERE id = ? AND state = 'open') "
+      + "AND (SELECT COUNT(*) FROM members WHERE car_id = ?) < ? "
+      + "AND NOT EXISTS (SELECT 1 FROM members WHERE car_id = ? AND player = ?)",
+    ).bind(appId, id, id, id, car.size, id, app.player),
+    seatStmt(env, car, app.player, seat, now,
+      " AND EXISTS (SELECT 1 FROM applications WHERE id = ? AND car_id = ? AND state = 'accepting')",
+      [appId, id]),
+    env.DB.prepare(
+      "UPDATE applications SET state = CASE WHEN EXISTS (SELECT 1 FROM members WHERE car_id = ? AND player = ?) "
+      + "THEN 'accepted' ELSE 'pending' END WHERE id = ? AND car_id = ? AND state = 'accepting'",
+    ).bind(id, app.player, appId, id),
+    env.DB.prepare(
+      "SELECT (SELECT state FROM cars WHERE id = ?) AS car_state, "
+      + "(SELECT state FROM applications WHERE id = ? AND car_id = ?) AS app_state",
+    ).bind(id, appId, id),
+  ]);
+  const slot = seated.results[0]?.slot || 0;
+  if (!slot) {
+    const info = after.results[0];
+    if (!info?.car_state) return fail("not_found", 404);
+    if (info.car_state !== "open") return fail("closed", 409, { state: info.car_state });
+    if (info.app_state !== "pending") return fail("not_pending", 409, info.app_state ? { state: info.app_state } : {});
     return fail("full", 409);
   }
   await notify(env, [app.player], "accepted", car, { application: appId, slot }, now);
