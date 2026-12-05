@@ -25,6 +25,7 @@
 import os
 import sys
 import tempfile
+import time
 import uuid
 from pathlib import Path
 
@@ -91,7 +92,9 @@ def program_dir_unwritable(exe_dir=None, frozen=None):
     建不了文件时 tempfile 会换个名字接着试，最多试 1 万次（每次都要问一遍权限和杀毒），文件夹真的写不进去时
     要卡好几分钟——正好是这个函数要判断的那种电脑（2026-12-05 实测：去掉写入权限以后 10 分钟还没返回，
     Evo 装在 Program Files 的玩家一打开总览页就卡在那里）。写不进去时 PermissionError 第一次就抛出来。
-    "删得掉"也算能写：内置 OBS 的设置和更新的 _update 都是写进去以后还要删的。"""
+    "删得掉"也算能写：内置 OBS 的设置和更新的 _update 都是写进去以后还要删的。但杀毒软件刚扫完新文件时会
+    占用一会儿，那时删不掉是暂时的、不是没权限，所以隔 20 毫秒再试，试满 3 次还不行才算写不进去
+    （不然会误报"换个位置"，让能用的玩家白折腾）。"""
     frozen = FROZEN if frozen is None else frozen
     if not frozen:
         return None
@@ -99,14 +102,21 @@ def program_dir_unwritable(exe_dir=None, frozen=None):
     probe = exe_dir / f".evo-write-test-{os.getpid()}-{uuid.uuid4().hex[:8]}"
     try:
         probe.write_bytes(b"x")
-        probe.unlink()
     except OSError:
-        try:
-            probe.unlink(missing_ok=True)  # 建了一半、删不掉也算了
-        except OSError:
-            pass
         return exe_dir
-    return None
+    for _ in range(3):
+        try:
+            probe.unlink()
+            return None
+        except FileNotFoundError:
+            return None
+        except OSError:
+            time.sleep(0.02)
+    try:
+        probe.unlink(missing_ok=True)  # 尽力清掉，删不掉也算了
+    except OSError:
+        pass
+    return exe_dir
 
 
 def resolve_data_dir(environ=None, frozen=FROZEN, exe_dir=EXE_DIR, local_dir=LOCAL_DIR, app_dir=APP_DIR, create=True):

@@ -408,6 +408,20 @@ def program_dir_checks():
     # 试一次就够，这里给个上限：慢过 10 秒就是又退回去了
     out[f"写不进去时马上返回，不卡住（{elapsed:.2f} 秒）"] = elapsed < 10
 
+    # 杀毒软件刚扫完新文件时占用一会儿：删不掉是暂时的，不能当成"写不进去"（玩家会白收到"换个位置"的提示）
+    flaky = fresh("w/flaky/Evo")
+    real_unlink, tries = Path.unlink, []
+
+    def unlink_locked_once(self, *args, **kwargs):
+        if self.parent == flaky and not tries:
+            tries.append(self)
+            raise PermissionError(13, "文件正被别的程序占用")
+        return real_unlink(self, *args, **kwargs)
+
+    with mock.patch.object(Path, "unlink", unlink_locked_once):
+        readable = paths.program_dir_unwritable(flaky, frozen=True)
+    out["删不掉一次（杀毒软件占用）：隔一会儿再试，不算写不进去"] = readable is None and len(tries) == 1
+
     panel_app.app.config["DB"] = str(_TEMP / "panel-program-dir.db")
     storage.connect(panel_app.app.config["DB"]).close()
     client = panel_app.app.test_client()
