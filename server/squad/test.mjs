@@ -195,6 +195,17 @@ check(ok1.json.ok && ok1.json.slot === 2 && !ok1.json.departed, "车主同意：
 check((await me(dave)).events.some((e) => e.kind === "accepted"), "申请的人收到\"同意了\"");
 check((await post(`/v1/cars/${car2}/applications/${pendingApp.id}`, carol, { accept: true })).json.error === "not_pending", "已经处理过：不能再处理");
 
+// 2026-12-06：原子认下申请并占座。占座没成的时候申请保持 pending，不能卡在 accepted、也不能重复占座
+DB.run("INSERT INTO applications (car_id, player, at, state, oopz) VALUES (?, ?, ?, 'pending', '70007')",
+  car2, playerKey(dave), now);
+const dupApp = DB.one("SELECT id FROM applications WHERE car_id = ? AND player = ? AND state = 'pending'", car2, playerKey(dave));
+const dup = await post(`/v1/cars/${car2}/applications/${dupApp.id}`, carol, { accept: true });
+check(dup.status === 409 && dup.json.error === "full"
+  && DB.one("SELECT state FROM applications WHERE id = ?", dupApp.id).state === "pending"
+  && DB.one("SELECT COUNT(*) AS n FROM members WHERE car_id = ? AND player = ?", car2, playerKey(dave)).n === 1,
+  "占座没成（这个人已经在这辆车上）：409，申请保持 pending，不卡在 accepted、不重复占座");
+DB.run("UPDATE applications SET state = 'closed' WHERE id = ?", dupApp.id);  // 收尾：别让它算进后面的"作废"计数
+
 const ap2 = await post(`/v1/cars/${car2}/join`, frank, { seat: seat("60006") });
 const rej = await post(`/v1/cars/${car2}/applications/${ap2.json.application.id}`, carol, { accept: false });
 check(rej.json.ok && (await me(frank)).events.some((e) => e.kind === "rejected"), "车主拒绝：申请的人收到");
@@ -429,6 +440,238 @@ check((await call("/v1/cars?from=abc", null)).status === 400, "时间参数不�
 cache.clear();
 const cal = (await call(`/v1/cars?from=${now}&to=${now + 3 * HOUR}`, null)).json;
 check(cal.cars.length >= 1 && cal.cars.every((c) => c.start !== null && c.start >= now && c.start < now + 3 * HOUR), "日历：只给这段时间里的预约车");
+
+// ---------- 同意申请的边界、并发与异常 ----------
+async function postWithEnv(path, who, body, customEnv) {
+  const auth = who.signed ? { Authorization: `Bearer ${who.token}` } : { "X-Evo-Squad-Key": who.key };
+  const res = await s.handle(new Request("https://squad.test" + path, {
+    method: "POST", body: JSON.stringify(body),
+    headers: { ...auth, "CF-Connecting-IP": "203.0.113.9" },
+  }), customEnv, now);
+  return { status: res.status, json: await res.json() };
+}
+function withBeforeBatch(fn) {
+  let armed = true;
+  return {
+    ...env,
+    DB: {
+      prepare: (sql) => DB.prepare(sql),
+      async batch(list) {
+        if (armed) { armed = false; await fn(); }
+        return DB.batch(list);
+      },
+    },
+  };
+}
+
+// 1) 车已满员（预约双人车人齐后仍 open）：同意另一份申请回 409 full，申请保持 pending、不超员
+const ownFull = ACCOUNT.add("own-full@example.com", "满车车主");
+const appFull1 = ACCOUNT.add("app-full1@example.com", "满车甲");
+const appFull2 = ACCOUNT.add("app-full2@example.com", "满车乙");
+const carFull = (await post("/v1/cars", ownFull, {
+  ...base, mode: "duos", join: "apply", start: slotIn(5 * HOUR), seat: seat("31001"),
+})).json.car.id;
+const af1 = (await post(`/v1/cars/${carFull}/join`, appFull1, { seat: seat("31002") })).json.application.id;
+const af2 = (await post(`/v1/cars/${carFull}/join`, appFull2, { seat: seat("31003") })).json.application.id;
+const okFull1 = await post(`/v1/cars/${carFull}/applications/${af1}`, ownFull, { accept: true });
+const rejFull2 = await post(`/v1/cars/${carFull}/applications/${af2}`, ownFull, { accept: true });
+check(okFull1.status === 200 && okFull1.json.slot === 2 && !okFull1.json.departed
+  && rejFull2.status === 409 && rejFull2.json.error === "full"
+  && DB.one("SELECT state FROM applications WHERE id = ?", af2).state === "pending"
+  && DB.one("SELECT COUNT(*) AS n FROM members WHERE car_id = ?", carFull).n === 2,
+"车已满员时同意申请：409 full，保持 pending、不超员");
+
+// 2) 车已解散后同意申请：回 409 closed，死车上不留 pending/accepted
+const ownClosed = ACCOUNT.add("own-closed@example.com", "解散车主");
+const appClosed = ACCOUNT.add("app-closed@example.com", "解散申请");
+const carClosed = (await post("/v1/cars", ownClosed, {
+  ...base, mode: "duos", join: "apply", start: slotIn(6 * HOUR), seat: seat("32001"),
+})).json.car.id;
+const acId = (await post(`/v1/cars/${carClosed}/join`, appClosed, { seat: seat("32002") })).json.application.id;
+await post(`/v1/cars/${carClosed}/leave`, ownClosed);
+const accClosed = await post(`/v1/cars/${carClosed}/applications/${acId}`, ownClosed, { accept: true });
+check(accClosed.status === 409 && accClosed.json.error === "closed" && accClosed.json.state === "cancelled"
+  && DB.one("SELECT state FROM applications WHERE id = ?", acId).state === "closed"
+  && !DB.one("SELECT 1 AS x FROM members WHERE car_id = ? AND player = ?", carClosed, playerKey(appClosed)),
+"车已解散后同意申请：409 closed，保持 closed、不留幽灵 pending/accepted");
+
+// 3) 并发解散交错（已过 openCar/pending 检查、事务前整车被解散）：回 409 closed，不覆盖为 accepted 也不留幽灵 pending
+const ownRace1 = ACCOUNT.add("own-race1@example.com", "并发解散车主");
+const appRace1 = ACCOUNT.add("app-race1@example.com", "并发解散申请");
+const carRace1 = (await post("/v1/cars", ownRace1, {
+  ...base, mode: "duos", join: "apply", start: slotIn(7 * HOUR), seat: seat("33001"),
+})).json.car.id;
+const ar1Id = (await post(`/v1/cars/${carRace1}/join`, appRace1, { seat: seat("33002") })).json.application.id;
+const raceDissolve = await postWithEnv(
+  `/v1/cars/${carRace1}/applications/${ar1Id}`, ownRace1, { accept: true },
+  withBeforeBatch(() => post(`/v1/cars/${carRace1}/leave`, ownRace1)),
+);
+check(raceDissolve.status === 409 && raceDissolve.json.error === "closed" && raceDissolve.json.state === "cancelled"
+  && DB.one("SELECT state FROM applications WHERE id = ?", ar1Id).state === "closed"
+  && !DB.one("SELECT 1 AS x FROM members WHERE car_id = ? AND player = ?", carRace1, playerKey(appRace1)),
+"并发解散交错（含 closeApplications）：409 closed，不改回 accepted 也不留幽灵 pending");
+
+// 4) 并发关车中途交错（cancel 刚把 cars.state 改为 cancelled，尚未执行 closeApplications）：
+//    decide 事务不把申请临时改 accepted，回 409 closed，随后 closeApplications 能正常关闭且 busy 不误拦
+const ownRace2 = ACCOUNT.add("own-race2@example.com", "半关车主");
+const appRace2 = ACCOUNT.add("app-race2@example.com", "半关申请");
+const carRace2 = (await post("/v1/cars", ownRace2, {
+  ...base, mode: "duos", join: "apply", start: slotIn(8 * HOUR), seat: seat("34001"),
+})).json.car.id;
+const ar2Id = (await post(`/v1/cars/${carRace2}/join`, appRace2, { seat: seat("34002") })).json.application.id;
+const raceMidCancel = await postWithEnv(
+  `/v1/cars/${carRace2}/applications/${ar2Id}`, ownRace2, { accept: true },
+  withBeforeBatch(() => {
+    DB.run("UPDATE cars SET state = 'cancelled', end_reason = 'dissolved', ended_at = ? WHERE id = ?", now, carRace2);
+  }),
+);
+const canCreateOther = await post("/v1/cars", appRace2, { ...base, start: slotIn(8 * HOUR), seat: seat("34002") });
+const closeHit = DB.prepare("UPDATE applications SET state = 'closed' WHERE car_id = ? AND state = 'pending'").bind(carRace2);
+const closedAfter = await closeHit.run();
+check(raceMidCancel.status === 409 && raceMidCancel.json.error === "closed" && raceMidCancel.json.state === "cancelled"
+  && !DB.one("SELECT 1 AS x FROM members WHERE car_id = ? AND player = ?", carRace2, playerKey(appRace2))
+  && canCreateOther.status === 200
+  && closedAfter.meta.changes === 1
+  && DB.one("SELECT state FROM applications WHERE id = ?", ar2Id).state === "closed",
+"并发关车中途交错（closeApplications 前）：409 closed、不漏关、也不阻塞申请人同时段建车");
+
+// 5) 并发满员发车交错（现在就打的双人车同时同意两个申请，先者满员发车并关闭其余申请）：后者回 409 closed 且不留幽灵 pending
+const ownDep = ACCOUNT.add("own-dep@example.com", "发车车主");
+const appDep1 = ACCOUNT.add("app-dep1@example.com", "发车甲");
+const appDep2 = ACCOUNT.add("app-dep2@example.com", "发车乙");
+const carDep = (await post("/v1/cars", ownDep, {
+  ...base, mode: "duos", join: "apply", start: null, seat: seat("35001"),
+})).json.car.id;
+const ad1 = (await post(`/v1/cars/${carDep}/join`, appDep1, { seat: seat("35002") })).json.application.id;
+const ad2 = (await post(`/v1/cars/${carDep}/join`, appDep2, { seat: seat("35003") })).json.application.id;
+const raceDepart = await postWithEnv(
+  `/v1/cars/${carDep}/applications/${ad2}`, ownDep, { accept: true },
+  withBeforeBatch(() => post(`/v1/cars/${carDep}/applications/${ad1}`, ownDep, { accept: true })),
+);
+check(raceDepart.status === 409 && raceDepart.json.error === "closed" && raceDepart.json.state === "departed"
+  && DB.one("SELECT state FROM cars WHERE id = ?", carDep).state === "departed"
+  && DB.one("SELECT COUNT(*) AS n FROM members WHERE car_id = ?", carDep).n === 2
+  && DB.one("SELECT state FROM applications WHERE id = ?", ad1).state === "accepted"
+  && DB.one("SELECT state FROM applications WHERE id = ?", ad2).state === "closed"
+  && (await me(appDep2)).events.some((e) => e.kind === "app_closed" && e.application === ad2),
+"并发满员发车交错：后者 409 closed，不超员、申请保持 closed 并收到 app_closed");
+
+// 6) 申请已撤回（同步 & 并发交错）：回 409 not_pending，不改回 accepted 也不占座
+const ownWd = ACCOUNT.add("own-wd@example.com", "撤回车主");
+const appWd1 = ACCOUNT.add("app-wd1@example.com", "撤回甲");
+const appWd2 = ACCOUNT.add("app-wd2@example.com", "撤回乙");
+const carWd = (await post("/v1/cars", ownWd, {
+  ...base, join: "apply", start: slotIn(9 * HOUR), seat: seat("36001"),
+})).json.car.id;
+const aw1 = (await post(`/v1/cars/${carWd}/join`, appWd1, { seat: seat("36002") })).json.application.id;
+await post(`/v1/applications/${aw1}/withdraw`, appWd1);
+const accWd1 = await post(`/v1/cars/${carWd}/applications/${aw1}`, ownWd, { accept: true });
+check(accWd1.status === 409 && accWd1.json.error === "not_pending" && accWd1.json.state === "withdrawn"
+  && DB.one("SELECT state FROM applications WHERE id = ?", aw1).state === "withdrawn",
+"申请已撤回后同意：409 not_pending，不改回 accepted");
+
+const aw2 = (await post(`/v1/cars/${carWd}/join`, appWd2, { seat: seat("36003") })).json.application.id;
+const raceWd = await postWithEnv(
+  `/v1/cars/${carWd}/applications/${aw2}`, ownWd, { accept: true },
+  withBeforeBatch(() => post(`/v1/applications/${aw2}/withdraw`, appWd2)),
+);
+check(raceWd.status === 409 && raceWd.json.error === "not_pending" && raceWd.json.state === "withdrawn"
+  && DB.one("SELECT state FROM applications WHERE id = ?", aw2).state === "withdrawn"
+  && !DB.one("SELECT 1 AS x FROM members WHERE car_id = ? AND player = ?", carWd, playerKey(appWd2)),
+"并发撤回交错（查完 pending 后撤回）：409 not_pending，不改回 accepted 也不占座");
+
+// 7) 并发双击同意且申请人随后下车：第二个请求看到已是 accepted，不得错误重新占座
+const ownRe = ACCOUNT.add("own-re@example.com", "重占车主");
+const appRe = ACCOUNT.add("app-re@example.com", "重占申请");
+const carRe = (await post("/v1/cars", ownRe, {
+  ...base, join: "apply", start: slotIn(10 * HOUR), seat: seat("37001"),
+})).json.car.id;
+const areId = (await post(`/v1/cars/${carRe}/join`, appRe, { seat: seat("37002") })).json.application.id;
+const raceReSeat = await postWithEnv(
+  `/v1/cars/${carRe}/applications/${areId}`, ownRe, { accept: true },
+  withBeforeBatch(async () => {
+    await post(`/v1/cars/${carRe}/applications/${areId}`, ownRe, { accept: true });
+    await post(`/v1/cars/${carRe}/leave`, appRe);
+  }),
+);
+check(raceReSeat.status === 409 && raceReSeat.json.error === "not_pending" && raceReSeat.json.state === "accepted"
+  && DB.one("SELECT state FROM applications WHERE id = ?", areId).state === "accepted"
+  && !DB.one("SELECT 1 AS x FROM members WHERE car_id = ? AND player = ?", carRe, playerKey(appRe))
+  && DB.one("SELECT COUNT(*) AS n FROM members WHERE car_id = ?", carRe).n === 1,
+"并发双击同意且申请人已下车：409 not_pending，不错误重新占座");
+
+// 8) 占座阶段 D1 抛异常：整批事务回滚，申请保持 pending（不卡死在 accepted/accepting），重试可成功
+const ownErr = ACCOUNT.add("own-err@example.com", "异常车主");
+const appErr = ACCOUNT.add("app-err@example.com", "异常申请");
+const carErr = (await post("/v1/cars", ownErr, {
+  ...base, join: "apply", start: slotIn(11 * HOUR), seat: seat("38001"),
+})).json.car.id;
+const aerrId = (await post(`/v1/cars/${carErr}/join`, appErr, { seat: seat("38002") })).json.application.id;
+const failSeatEnv = {
+  ...env,
+  DB: {
+    prepare: (sql) => DB.prepare(sql),
+    batch: (list) => DB.batch(list.map((st, idx) => (
+      idx === 1 ? { exec() { throw new Error("D1_ERROR: simulated seat failure"); } } : st
+    ))),
+  },
+};
+const quietErr = console.error;
+console.error = () => {};
+let errRes;
+try {
+  errRes = await postWithEnv(`/v1/cars/${carErr}/applications/${aerrId}`, ownErr, { accept: true }, failSeatEnv);
+} finally {
+  console.error = quietErr;
+}
+check(errRes.status === 500 && errRes.json.error === "server_error"
+  && DB.one("SELECT state FROM applications WHERE id = ?", aerrId).state === "pending"
+  && !DB.one("SELECT 1 AS x FROM members WHERE car_id = ? AND player = ?", carErr, playerKey(appErr)),
+"占座阶段 D1 抛异常：500，事务整批回滚，申请保持 pending（不卡死在 accepted/accepting）");
+const retryOk = await post(`/v1/cars/${carErr}/applications/${aerrId}`, ownErr, { accept: true });
+check(retryOk.status === 200 && retryOk.json.ok && retryOk.json.slot === 2
+  && DB.one("SELECT state FROM applications WHERE id = ?", aerrId).state === "accepted",
+"D1 异常回滚后重试同意：正常占座并落定 accepted");
+
+// 9) seatInto 改用 INSERT ... RETURNING slot 后，并发自由加入撞满员正常回 409 full（不因空行抛 TypeError）
+const ownJoin = ACCOUNT.add("own-join@example.com", "自由车主");
+const jRace1 = ACCOUNT.add("jrace1@example.com", "自由甲");
+const jRace2 = ACCOUNT.add("jrace2@example.com", "自由乙");
+const carJoin = (await post("/v1/cars", ownJoin, {
+  ...base, mode: "duos", join: "open", start: slotIn(12 * HOUR), seat: seat("39001"),
+})).json.car.id;
+let armedJoin = true;
+const raceJoinEnv = {
+  ...env,
+  DB: {
+    prepare(sql) {
+      const st = DB.prepare(sql);
+      if (armedJoin && /INSERT INTO members/i.test(sql)) {
+        const wrap = (inner) => ({
+          bind: (...a) => wrap(inner.bind(...a)),
+          async first() {
+            if (armedJoin) {
+              armedJoin = false;
+              await post(`/v1/cars/${carJoin}/join`, jRace1, { seat: seat("39002") });
+            }
+            return inner.first();
+          },
+        });
+        return wrap(st);
+      }
+      return st;
+    },
+    batch: (list) => DB.batch(list),
+  },
+};
+const raceJoin = await postWithEnv(`/v1/cars/${carJoin}/join`, jRace2, { seat: seat("39003") }, raceJoinEnv);
+check(raceJoin.status === 409 && raceJoin.json.error === "full"
+  && DB.one("SELECT COUNT(*) AS n FROM members WHERE car_id = ?", carJoin).n === 2
+  && !DB.one("SELECT 1 AS x FROM members WHERE car_id = ? AND player = ?", carJoin, playerKey(jRace2)),
+"seatInto 并发占座失败（RETURNING slot 空结果）：409 full、无空值异常、不超员");
+
+check(DB.one("SELECT COUNT(*) AS n FROM applications WHERE state = 'accepting'").n === 0,
+  "所有场景结束后不残留临时状态 accepting");
 
 console.log(failed ? `\n${failed} 项没通过` : "\n全部通过");
 process.exit(failed ? 1 : 0);
