@@ -81,6 +81,10 @@ export const SHOW_MIN = 3;               // 被评满 3 次才给平均颜色，
 export const MAX_IN = 5;                 // 一个人最多同时在几辆车上（包括自己建的）
 export const MAX_OWNED = 3;              // 自己建的、还在等人的车最多几辆
 export const MAX_PENDING = 5;            // 最多几个申请在等
+// 同一辆车同时挂着的申请最多几条（2026-12-06）：以前只限"每个人挂几个"，不限"一辆车挂几个"——
+// 一个人换 43 位随机钥匙就是新玩家，1000 个钥匙各申请一次，车主的 /v1/me 就被灌成 187 KB / 1000 条，
+// 而且真实的"发车了"通知会被挤到 1000 条消息之后（客户端一次只取 100 条）
+export const MAX_PENDING_PER_CAR = 50;
 export const KEEP_MS = 30 * DAY;         // 结束的车、消息留 30 天
 export const MAIL_PER_DAY = 20;          // 一个人一天最多收几封组队邮件
 export const CACHE_SECONDS = 10;
@@ -562,10 +566,13 @@ async function joinCar(env, request, who, me, id, now) {
   if (car.join_mode === "apply") {
     if (state.pending.some((c) => c.id === id)) return fail("already_applied", 409);
     if (state.pending.length >= MAX_PENDING) return fail("too_many_pending", 409, { max: MAX_PENDING });
+    const queued = (await env.DB.prepare("SELECT COUNT(*) AS n FROM applications WHERE car_id = ? AND state = 'pending'")
+      .bind(id).first()).n;
+    if (queued >= MAX_PENDING_PER_CAR) return fail("too_many_pending", 429, { max: MAX_PENDING_PER_CAR });
     const app = await env.DB.prepare(
       "INSERT INTO applications (car_id, player, at, positions, identities, oopz, card, mail) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
     ).bind(id, who.player, now, seat.positions, seat.identities, seat.oopz, seat.card, seat.mail).first();
-    const pending = (await env.DB.prepare("SELECT COUNT(*) AS n FROM applications WHERE car_id = ? AND state = 'pending'").bind(id).first()).n;
+    const pending = queued + 1;
     await notify(env, [car.owner], "applied", car, { application: app.id, pending }, now);
     const owner = await env.DB.prepare("SELECT mail FROM members WHERE car_id = ? AND player = ?").bind(id, car.owner).first();
     if (owner?.mail) await mail(env, car.owner, "applied", car, { pending }, now);
