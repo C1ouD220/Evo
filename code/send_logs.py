@@ -91,10 +91,11 @@ def mask_user(text):
     换成 ***"。所以除了那种写法，再把本机的用户名换掉（2026-12-06）。
 
     只替换"夹在路径分隔符之间"的那一段（自动审查的意见）：直接 `str.replace` 的话，用户名要是 `Evo`、`admin`
-    这种常见词，会把日志里所有含这个词的文字一起换成 ***，反而没法排查问题。"""
+    这种常见词，会把日志里所有含这个词的文字一起换成 ***，反而没法排查问题。
+    用户名在路径末尾也要换（"打开 D:\\张三 失败"）：后面是分隔符、结尾，或者名字里不会有的字（空格、引号、标点）。"""
     masked = USER_DIR.sub(r"\1***", text)
     for name in _user_names():
-        segment = re.compile(r"(?<=[\\/])" + re.escape(name) + r"(?=[\\/])", re.IGNORECASE)
+        segment = re.compile(r"(?<=[\\/])" + re.escape(name) + r"(?=[\\/]|$|[^\w.~-])", re.IGNORECASE)
         masked = segment.sub("***", masked)
     return masked
 

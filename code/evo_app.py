@@ -33,6 +33,7 @@ import socket
 import sys
 import threading
 import time
+import traceback
 import webbrowser
 from ctypes import wintypes
 from logging.handlers import RotatingFileHandler
@@ -179,6 +180,16 @@ NOTICE_FIRST_DELAY_BACKGROUND = 125  # 开机自启时：等网络连上
 NOTICE_EVERY = 30 * 60  # 之后每 30 分钟读一次（2026-11-01 用户决定）
 NOTICE_AGAIN = 5 * 60  # 打开窗口时，上次读过了 5 分钟就再读一次
 NOTICE_GAME_WAIT = 60  # 有重要公告要提醒、Apex 开着：每分钟看一次游戏关了没有
+NOTICE_ERROR_WAIT = 60  # 检查公告时出错：等一会儿再来，免得出错时空转
+
+
+def thread_error(prefix, e, said):
+    """后台线程出错时写进日志的那句：带上错误类型和内容（OSError 的 repr 不带文件名，查不到是哪个文件），
+    同样的错第一次出现时附上出错位置。返回 (要写的那句或 None, 新的 said)：和上次一样就不再写。"""
+    problem = f"{prefix}（{type(e).__name__}: {e}）"
+    if problem == said:
+        return None, said
+    return problem + "\n" + traceback.format_exc().rstrip(), problem
 
 
 def start_notice_checker(log, notify, stop, game_running, first_delay=NOTICE_FIRST_DELAY):
@@ -191,7 +202,8 @@ def start_notice_checker(log, notify, stop, game_running, first_delay=NOTICE_FIR
     def loop():
         if stop.wait(first_delay):
             return
-        next_check, said = 0.0, None
+        next_check, said, failed = 0.0, None, None
+        shown = set()  # 这次运行里已经弹过的公告：settings.json 写不进去时 mark_notified 会抛，不能每分钟再弹一次
         while not stop.is_set():
             try:
                 if time.monotonic() >= next_check:
@@ -213,9 +225,10 @@ def start_notice_checker(log, notify, stop, game_running, first_delay=NOTICE_FIR
                         if text != said:
                             log(text)
                             said = text
-                pending = notice_check.to_notify()
+                pending = [n for n in notice_check.to_notify() if n["id"] not in shown]
                 if pending and not game_running():
                     for notice in pending:
+                        shown.add(notice["id"])  # 先记下再弹：后面记"已提醒"失败了也不会再弹
                         notify(notice["text"], "Evo 公告")
                         notice_check.mark_notified(notice["id"])
                         log(f"公告：用托盘通知提醒了 {notice['id']}")
@@ -225,9 +238,12 @@ def start_notice_checker(log, notify, stop, game_running, first_delay=NOTICE_FIR
                     notice_check.wake.clear()
                     if notice_check.due(NOTICE_AGAIN):
                         next_check = 0.0
+                failed = None
             except Exception as e:  # noqa: BLE001 线程里抛出去就一辈子不会再检查公告了，而且看不出来（2026-12-06）
-                log(f"公告：检查时出错（{e!r}），过一会儿再试")
-                if stop.wait(60):
+                text, failed = thread_error("公告：检查时出错，过一会儿再试", e, failed)
+                if text:
+                    log(text)
+                if stop.wait(NOTICE_ERROR_WAIT):
                     return
 
     threading.Thread(target=loop, name="notice-check", daemon=True).start()
@@ -295,6 +311,7 @@ def start_telemetry(log, stop, first_delay=STATS_FIRST_DELAY):
     def loop():
         if stop.wait(first_delay):
             return
+        failed = None
         while True:
             try:
                 import telemetry
@@ -304,8 +321,11 @@ def start_telemetry(log, stop, first_delay=STATS_FIRST_DELAY):
                     log(f"匿名统计：没发出去（{result['error']}），下次再发")
                 elif result is not None and (result["matches"] or result["ping"]):
                     log(f"匿名统计：发送了 {result['matches']} 局" + ("和今天的日活" if result["ping"] else ""))
+                failed = None
             except Exception as e:  # noqa: BLE001 线程里抛出去就再也不会发了，开关还显示"开"，玩家看不出来（2026-12-06）
-                log(f"匿名统计：发送时出错（{e!r}），下次再试")
+                text, failed = thread_error("匿名统计：发送时出错，下次再试", e, failed)
+                if text:
+                    log(text)
             if stop.wait(STATS_EVERY):
                 return
 

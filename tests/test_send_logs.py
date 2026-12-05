@@ -23,6 +23,7 @@ import tempfile
 import threading
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
 
@@ -112,6 +113,11 @@ def pack_checks(info):
     # （否则日志没法看了，2026-12-06 自动审查的意见）
     said = f"这里是正文，提到了 {me} 这个名字，但不是路径"
     out[f"正文里出现同样的字（{me}）不动，只换路径里那一段"] = send_logs.mask_user(said) == said
+    with mock.patch.dict(os.environ, {"USERNAME": "张三"}), mock.patch.object(Path, "home", lambda: Path("C:/Users/张三")):
+        ends = {"打开 D:\\张三 失败": "打开 D:\\*** 失败", "数据文件夹：D:\\张三": "数据文件夹：D:\\***",
+                '"D:\\\\张三"': '"D:\\\\***"', "D:\\张三的游戏\\Evo": "D:\\张三的游戏\\Evo"}
+        out["用户名在路径末尾也换掉（后面是空格、结尾、引号）；文件夹名只是含用户名的不动"] = all(
+            send_logs.mask_user(k) == v for k, v in ends.items())
 
     tmp = Path(tempfile.mkdtemp(prefix="evo-logs-"))
     write_logs(tmp)
