@@ -2,12 +2,13 @@
 // 用 Node 自带的 SQLite 当 D1（建表用 schema.sql），假的薄荷佬网站：开关关着不取、回 off；第一次取到只留认识的几项；
 // 3 分钟内不再问；再问时带上次的 ETag，回 304 只记"问成功了"；回 500、不是 JSON、格式版本不对、连不上时留着上一次的、
 // 只更新 checked；还没取到过回 503；每分钟的定时任务同时看地图轮换、猎杀线、训练赛积分（一个出错不耽误别的）。
-// 12-05 起：每局每队的选手留着；放不进 D1 一行时从最旧的一场起去掉选手明细。赛事通知、每周总结见 test_scrims_extra.mjs
+// 12-05 起：每局每队的选手留着；放不进 D1 一行时从最旧的一场起去掉选手明细；存着的是旧版 clean 整理的（没有 cv 或不是
+// CLEAN_VERSION）时不带 ETag、重新下载。赛事通知、每周总结见 test_scrims_extra.mjs
 
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import worker from "./worker.js";
-import { MAX_STORED, RECHECK, UPSTREAM, bytes, clean, refreshScrims } from "./scrims.js";
+import { CLEAN_VERSION, MAX_STORED, RECHECK, UPSTREAM, bytes, clean, refreshScrims } from "./scrims.js";
 
 const schema = readFileSync(new URL("./schema.sql", import.meta.url), "utf-8");
 
@@ -187,6 +188,33 @@ const [newEvent, oldEvent] = got.body.feed.events;
 check(newEvent.event_id === "NEW" && hasPlayers(newEvent), "放不下：最新的一场选手明细照留");
 check(oldEvent.event_id === "OLD" && oldEvent.games.every((g) => g.results.every((r) => !("players" in r) && r.placement !== null)),
       "放不下：最旧的一场去掉选手明细，名次、积分照留");
+
+// ---------- 旧版 clean 整理的 ----------
+// 12-05 部署时遇到的：存着的是旧代码整理的（没有 cv、没有选手），他的文件没变（ETag 一样）。不带 ETag 重新下载，换成带选手的
+const envOld = { DB: new FakeD1(), SCRIMS: "on" };
+const oldFeed = clean(feed());
+for (const e of oldFeed.events) for (const g of e.games) for (const r of g.results) delete r.players;
+await envOld.DB.prepare("INSERT INTO summary (name, body, made_at, data_at) VALUES (?, ?, ?, ?)")
+  .bind("scrims_v1", JSON.stringify({ v: 1, feed: oldFeed, etag: '"same"', checked: T0 - 3600, ok_at: T0 - 3600 }), "x", null).run();
+site = { status: 200, body: JSON.stringify(withPlayers), etag: '"same"' };
+const nOld = scrimCalls().length;
+await refreshScrims(envOld, T0);
+got = await get(envOld);
+const players = got.body.feed.events[0].games.flatMap((g) => g.results).filter((r) => r.players?.length).length;
+check(scrimCalls().length === nOld + 1 && scrimCalls().at(-1).etag === null && players > 0,
+      "存着的是旧版整理的（没有 cv）：不带 ETag 重新下载，换成带选手的");
+const saved = JSON.parse((await envOld.DB.prepare("SELECT body FROM summary WHERE name = ?").bind("scrims_v1").first()).body);
+check(saved.cv === CLEAN_VERSION && saved.etag === '"same"', "存的时候记下是哪一版整理的");
+site = { status: 304, etag: '"same"' };
+await refreshScrims(envOld, T0 + RECHECK);
+check(scrimCalls().at(-1).etag === '"same"' && (await get(envOld)).body.feed.events.length === 1, "是这一版整理的：照常带 ETag");
+site = { status: 500, body: "" };
+const envFail = { DB: new FakeD1(), SCRIMS: "on" };
+await envFail.DB.prepare("INSERT INTO summary (name, body, made_at, data_at) VALUES (?, ?, ?, ?)")
+  .bind("scrims_v1", JSON.stringify({ v: 1, feed: oldFeed, etag: '"same"', checked: T0 - 3600, ok_at: T0 - 3600 }), "x", null).run();
+await refreshScrims(envFail, T0);
+const failSaved = JSON.parse((await envFail.DB.prepare("SELECT body FROM summary WHERE name = ?").bind("scrims_v1").first()).body);
+check(failSaved.cv === null && failSaved.feed.events.length === 1, "重新下载没成功：留着旧的，也不记成这一版（下次再试）");
 
 // ---------- 定时任务 ----------
 calls.length = 0;

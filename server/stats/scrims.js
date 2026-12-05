@@ -10,8 +10,10 @@
 //   （积分页用它写进行中 / 已结束和"下一场"）
 // - 和猎杀线一样只有定时任务去他那里：每分钟的定时任务看一眼，离上次问超过 RECHECK 才问；带上次的 ETag，
 //   文件没变他回 304，不重新下载。取到的只留认识的几项（clean），存在 summary 表 name = scrims_v1 那一行：
-//   body = {v: 1, feed: 整理过的文件, etag, checked: 最后一次去问的时间, ok_at: 最后一次问成功（200 或 304）的时间}。
-//   取不到、格式不对时留着上一次的，只更新 checked（ok_at 不动：Evo 据此写"更新异常"）
+//   body = {v: 1, cv: 哪一版 clean 整理的, feed: 整理过的文件, etag, checked: 最后一次去问的时间,
+//   ok_at: 最后一次问成功（200 或 304）的时间}。取不到、格式不对时留着上一次的，只更新 checked（ok_at 不动：Evo 据此写"更新异常"）
+// - 改了 clean（多留几项、换了规矩）要把 CLEAN_VERSION 加 1：存着的不是这一版整理的，下次问时不带 ETag、重新下载一次。
+//   12-05 部署带选手的那一版时没有这个：他的文件没变、一直回 304，服务器就一直留着旧代码整理的那份（没有选手），要等他的文件变了才有
 // - 开关：wrangler.toml 的 [vars] SCRIMS。不是 "on" 时不去他那里取，GET 回 {v: 1, off: true}，Evo 收到就删掉本机存着的、
 //   页面上不再显示（合作暂停、终止或者他要求下线时：改成 "off" 再 wrangler deploy，所有玩家下次打开这一页就看不到了）
 // - 他的文件里时间是 UTC 的 ISO 文字（"2026-11-30T16:42:44+00:00"），原样留着，Evo 换成电脑的时区
@@ -19,6 +21,7 @@
 export const SCRIMS_PATH = "/v1/scrims";
 export const UPSTREAM = "https://www.bohedata.site/data/weekly_pulse_eternal_live.json";
 const NAME = "scrims_v1";
+export const CLEAN_VERSION = 2;  // clean 的版本：1 是 12-01 的（只有队伍），2 是 12-05 起带选手的。改了 clean 加 1
 export const RECHECK = 3 * 60;  // 秒：离上次去问超过这么久才再问（他那边一局结算后约 2 分钟更新）
 const MAX_SIZE = 6 * 1024 * 1024;  // 他文件的大小上限（字符数）：12-05 带上选手后约 918 KB（两周 80 局）
 export const MAX_STORED = 1_800_000;  // 存进 D1 的一行最多这么多字节（D1 上限约 2 MB，留些余量）
@@ -139,17 +142,17 @@ export async function refreshScrims(env, now = Math.floor(Date.now() / 1000)) {
   const row = await env.DB.prepare("SELECT body FROM summary WHERE name = ?").bind(NAME).first();
   const old = row ? stored(row) : null;
   if (old && Number.isFinite(old.checked) && now - old.checked >= 0 && now - old.checked < RECHECK) return false;
-  const next = { v: 1, feed: old?.feed ?? null, etag: old?.etag ?? null, checked: now, ok_at: old?.ok_at ?? null };
+  const next = { v: 1, cv: old?.cv ?? null, feed: old?.feed ?? null, etag: old?.etag ?? null, checked: now, ok_at: old?.ok_at ?? null };
   try {
     const headers = { "User-Agent": "EvoTracker (+https://evotracker.cn)", Accept: "application/json" };
-    if (next.feed && next.etag) headers["If-None-Match"] = next.etag;
+    if (next.feed && next.etag && next.cv === CLEAN_VERSION) headers["If-None-Match"] = next.etag;  // 不是这一版整理的：重新下载
     const upstream = await fetch(UPSTREAM, { headers });
     if (upstream.status === 304 && next.feed) {
       next.ok_at = now;
     } else if (upstream.ok) {
       const raw = await upstream.text();
       const feed = raw.length <= MAX_SIZE ? clean(JSON.parse(raw)) : null;
-      const candidate = feed && { ...next, feed, etag: text(upstream.headers.get("ETag") ?? "", 200), ok_at: now };
+      const candidate = feed && { ...next, cv: CLEAN_VERSION, feed, etag: text(upstream.headers.get("ETag") ?? "", 200), ok_at: now };
       if (candidate && fit(candidate)) Object.assign(next, candidate);
     }
   } catch (e) {

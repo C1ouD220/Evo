@@ -1,7 +1,8 @@
 // 薄荷佬（APEX DATA TOOLBOX）的另外两份文件（2026-12-05 用户决定做；用户说他全部授权了），和训练赛积分（scrims.js）
 // 同一个开关 SCRIMS、同样的取法：每分钟的定时任务看一眼，离上次问超过 recheck 才去他网站问，带上次的 ETag（没变他回 304）；
-// 只留认识的几项（clean），存进 summary 表各自一行，body = {v: 1, feed, etag, checked, ok_at}，和 scrims_v1 一样；
-// 取不到、格式不对留着上一次的，只更新 checked。
+// 只留认识的几项（clean），存进 summary 表各自一行，body = {v: 1, cv, feed, etag, checked, ok_at}，和 scrims_v1 一样；
+// 取不到、格式不对留着上一次的，只更新 checked。改了哪个 clean 就把 KINDS 里它的 version 加 1（存着的不是这一版整理的，
+// 下次不带 ETag、重新下载一次，见 scrims.js 的 CLEAN_VERSION）
 //
 // - notices：event_notices.json，赛事通知：Eternal 训练赛每一场的状态（即将开始 / 进行中 / 已结束；他的规则是两小时没有
 //   新比分算结束）、接下来两周的训练赛赛程，ALGS 正赛的赛程。不单独给 Evo：GET /v1/scrims 的回答里顺带（scrims.js），
@@ -121,8 +122,8 @@ export function cleanWeekly(raw) {
 
 // ---------- 取、存、回答 ----------
 export const KINDS = {
-  notices: { name: NOTICES_NAME, recheck: 3 * 60, clean: cleanNotices },  // 他那边约 2 分钟更新一次比分
-  weekly: { name: "scrims_weekly_v1", recheck: 5 * 60, clean: cleanWeekly },
+  notices: { name: NOTICES_NAME, recheck: 3 * 60, clean: cleanNotices, version: 1 },  // 他那边约 2 分钟更新一次比分
+  weekly: { name: "scrims_weekly_v1", recheck: 5 * 60, clean: cleanWeekly, version: 1 },
 };
 
 // 定时任务每分钟一次（和训练赛积分一起）：开关开着、离上次去问超过 recheck 才去问。返回这次有没有去问
@@ -132,17 +133,17 @@ export async function refreshExtra(env, kind, now = Math.floor(Date.now() / 1000
   const row = await env.DB.prepare("SELECT body FROM summary WHERE name = ?").bind(cfg.name).first();
   const old = row ? stored(row) : null;
   if (old && Number.isFinite(old.checked) && now - old.checked >= 0 && now - old.checked < cfg.recheck) return false;
-  const next = { v: 1, feed: old?.feed ?? null, etag: old?.etag ?? null, checked: now, ok_at: old?.ok_at ?? null };
+  const next = { v: 1, cv: old?.cv ?? null, feed: old?.feed ?? null, etag: old?.etag ?? null, checked: now, ok_at: old?.ok_at ?? null };
   try {
     const headers = { "User-Agent": "EvoTracker (+https://evotracker.cn)", Accept: "application/json" };
-    if (next.feed && next.etag) headers["If-None-Match"] = next.etag;
+    if (next.feed && next.etag && next.cv === cfg.version) headers["If-None-Match"] = next.etag;
     const upstream = await fetch(UPSTREAMS[kind], { headers });
     if (upstream.status === 304 && next.feed) {
       next.ok_at = now;
     } else if (upstream.ok) {
       const raw = await upstream.text();
       const feed = raw.length <= MAX_SIZE ? cfg.clean(JSON.parse(raw)) : null;
-      const candidate = feed && { ...next, feed, etag: text(upstream.headers.get("ETag") ?? "", 200), ok_at: now };
+      const candidate = feed && { ...next, cv: cfg.version, feed, etag: text(upstream.headers.get("ETag") ?? "", 200), ok_at: now };
       if (candidate && bytes(candidate) <= MAX_STORED) Object.assign(next, candidate);
     }
   } catch (e) {
