@@ -496,7 +496,7 @@ class ObsRecording:
 
     STATUS_SECONDS = 5  # 对局中多久问一次 OBS 还在不在录
     START_SECONDS = 15  # 让 OBS 开始以后等它真的开始录多久
-    FIND_WAIT_SECONDS = 0.5  # 停录后原路径找不到文件时（如插件按游戏名移走并重命名），最多等多久再找
+    FIND_WAIT_SECONDS = 1.0  # 停录后原路径找不到文件时（如插件按游戏名移走并重命名），最多等多久再找
     FIND_POLL_SECONDS = 0.1
     LABEL = "OBS"  # 日志里"存好了 …（OBS 录的…）"：内置 OBS（obs_engine.EmbeddedRecording）写"内置 OBS"
     # OBS 的设置窗口开着时，"开始录"它收下了（回答成功）、但不开始，也不说为什么（2026-11-29 用户打游戏时碰到：
