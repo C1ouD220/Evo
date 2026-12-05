@@ -529,9 +529,11 @@ class Recorder:
     def _stop_collect(self):
         if self._recording():
             self._stop.set()
-            self._proc.join(timeout=60)  # 等它把没存完的局存好再退出
+            # 等它把没存完的局存好再退出。300 秒是子程序自己设计的等待上限（`match_recording.close(wait=300)`）：
+            # 以前这里只等 60 秒就强杀，正好把"转 MP4、剪高光"砍在半路，留下 .part 或半截 MP4（2026-12-06）
+            self._proc.join(timeout=300)
             if self._proc.is_alive():
-                self.log("记录子程序 60 秒内没有停下，强制结束")
+                self.log("记录子程序 300 秒内没有停下（可能还在转 MP4 或剪高光），强制结束")
                 self._proc.terminate()
 
     def _set_state(self, state):
