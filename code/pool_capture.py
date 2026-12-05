@@ -189,7 +189,7 @@ class PoolCapture:
                 continue
             mask = cell >= self.rules["level"]
             last = self.kp_last.get(name)
-            if last is None or mask.shape != last.shape or float(np.mean(mask != last)) >= self.rules["change"]:
+            if last is None or mask.shape != last.shape or np.count_nonzero(mask != last) / mask.size >= self.rules["change"]:
                 self.kp_last[name] = mask
                 changed = True
         return changed
