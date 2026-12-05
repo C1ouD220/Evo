@@ -11,7 +11,7 @@
 - 删除：MP4、.json、.jpg 一起删；没有口令不让删
 - 批量删除（2026-11-29）：每张卡片一个勾选框；勾的每一局连同高光片段、快速剪辑一起删，没勾的不动，id 不对的不理；
   没有口令不让删；有文件删不掉时那一局留着、说出来
-- 高光片段存在哪（2026-12-06）：新的片段在录像根目录的「高光」文件夹里（和月份文件夹同级），老的还在整局旁边；
+- 高光片段存在哪（2026-12-06）：新的片段在录像根目录的「highlights」文件夹里（和月份文件夹同级），老的还在整局旁边；
   两处都列、和整局是一张卡片，个数、占用大小、播放、缩略图、删除、批量删除都覆盖新文件夹；只录高光（整局删了）的照样列
 - 战绩页：有录像的局多一个"看录像"按钮，指到那个录像；没录像的局没有
 - 设置页"录像"一栏（假的 ffmpeg 和编码器检测）：没有 ffmpeg 时整栏不显示、打不开（正式版）；配置里只有一种格式时不显示编码格式；
@@ -77,7 +77,7 @@ def make_recording(base, started, name, duration, events=(), outages=(), legend=
 
 def make_clip(full, name, index, count, start, end, events=(), of_duration=600, started=None, legend="恶灵", folder=None):
     """一段假的高光片段（highlights.save 存的样子），名字是整局的名字 + "_击杀1" 这样。默认放在整局旁边
-    （2026-12-06 以前的存法，.json 里没有 of_dir）；folder 给「高光」文件夹时是现在的存法，.json 里多一个
+    （2026-12-06 以前的存法，.json 里没有 of_dir）；folder 给「highlights」文件夹时是现在的存法，.json 里多一个
     of_dir（整局在哪个月份文件夹）。full 可以不存在（只录高光）。"""
     clip = Path(folder or full.parent) / f"{full.stem}_{name}.mp4"
     clip.parent.mkdir(parents=True, exist_ok=True)
@@ -337,7 +337,7 @@ def clip_checks(client, token, base, conn):
 
 
 def clip_folder_checks(client, token, base):
-    """新的高光片段存在录像根目录的「高光」文件夹里（2026-12-06 用户定的：不和整局混在月份文件夹里）：
+    """新的高光片段存在录像根目录的「highlights」文件夹里（2026-12-06 用户定的：不和整局混在月份文件夹里）：
     列表上和整局是一张卡片、个数和占用大小都算得上，播放页列得出来、能放、有缩略图、能删；整局留在原来的月份文件夹、
     老的片段（整局旁边的）也照旧在、两处一起列；批量删除两处都删；只录高光（整局删了）的片段照样列、照样放。"""
     import highlights
@@ -350,14 +350,14 @@ def clip_folder_checks(client, token, base):
     old = make_clip(full, "击杀1", 1, 2, 40.0, 70.0, started=start)  # 老位置：和整局放一个月份文件夹（没有 of_dir）
     new = make_clip(full, "击倒1", 2, 2, 240.0, 270.0, started=start, folder=hi)
     new_id = f"{new.parent.name}/{new.stem}"
-    # 只录高光：整局已经删了，片段在「高光」里（.json 里记着整局原来在哪个月份文件夹）
+    # 只录高光：整局已经删了，片段在「highlights」里（.json 里记着整局原来在哪个月份文件夹）
     gone_start = NOW - timedelta(hours=14)
     gone = base / f"{gone_start:%Y-%m}" / f"{gone_start:%Y-%m-%d_%H%M%S}_匹配.mp4"
     gone_gid = f"{gone.parent.name}/{gone.stem}"
     a1 = make_clip(gone, "成盒1", 1, 1, 400.0, 415.0, started=gone_start, folder=hi)
     a1_id = f"{a1.parent.name}/{a1.stem}"
     try:
-        out[f"「高光」文件夹：新的片段在录像根目录下、和月份文件夹同级，老的片段还在整局旁边；两处都找得到"
+        out[f"「highlights」文件夹：新的片段在录像根目录下、和月份文件夹同级，老的片段还在整局旁边；两处都找得到"
             f"（{highlights.folder(full)}，{[c.parent.name for c in highlights.existing(full)]}）"] = (
             hi.is_dir() and new.parent == hi and hi.parent == base and old.parent == full.parent
             and highlights.folder(new) == hi and highlights.existing(full) == [old, new])
@@ -411,7 +411,7 @@ def clip_folder_checks(client, token, base):
         r = client.post("/recordings/delete-many", data={"g": [fid, gone_gid], "token": token})
         raw = client.get(r.headers["Location"]).get_data(as_text=True)
         left = [p for video in (full, old, a1) for p in (video, video.with_suffix(".json"), video.with_suffix(".jpg"))]
-        out["批量删除：整局旁边的老片段和「高光」里的片段一起删（MP4、.json、.jpg），只录高光的那一局也删"] = (
+        out["批量删除：整局旁边的老片段和「highlights」里的片段一起删（MP4、.json、.jpg），只录高光的那一局也删"] = (
             r.status_code == 302 and not any(p.exists() for p in left) and "删掉了 2 局录像" in raw and fid not in raw)
     finally:
         for video in (full, old, new, a1):

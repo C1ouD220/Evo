@@ -6,7 +6,7 @@
 - 接进记录程序（match_recording.py）：开关默认关；一局开始开录、事件（倒地、被扶起、成盒、被复活、冠军、击倒对手、击杀）、
   右上角变了的时刻、结束再录 3 秒、同一局不重开、靶场不留、录不了只说一次
 - 剪高光（highlights.py）：默认勾哪些、前后几秒，算片段（重叠的合成一段、开头挪到关键帧），按事件起名；
-  片段存在录像根目录的「高光」文件夹里（2026-12-06，老的还在整局旁边，两处都找得到、video_files 也列得到）；
+  片段存在录像根目录的「highlights」文件夹里（2026-12-06，老的还在整局旁边，两处都找得到、video_files 也列得到）；
   用 ffmpeg 合成一段像内置 OBS 录的测试录像（显卡编码、B 帧、每 2 秒一个关键帧、第 5 秒嘀一声）再剪：关键帧读得对、
   片段开头是关键帧、画面和原片逐帧一样、时长对、声音对得上；快速剪辑；只录高光切完删整局，没有勾了的事件、切不成时整局留着；
   记录程序里只录高光等击杀读完才剪，整局录像不剪
@@ -729,7 +729,7 @@ def highlight_checks():
 
 
 def folder_checks(tmp):
-    """高光片段存在哪（2026-12-06 用户定的：录像根目录的「高光」文件夹，和月份文件夹同级；2026-12-06 以前的片段
+    """高光片段存在哪（2026-12-06 用户定的：录像根目录的「highlights」文件夹，和月份文件夹同级；2026-12-06 以前的片段
     还在整局旁边的月份文件夹里、不动）：文件夹怎么算、两处都找得到、录像页和硬盘上限用的 video_files 也列得到。不用 ffmpeg。"""
     import highlights
     out = {}
@@ -755,23 +755,23 @@ def folder_checks(tmp):
 
     old = clip(month, "击杀1", 1, 40.0)  # 2026-12-06 以前：和整局放在一个月份文件夹里，.json 里没有 of_dir
     new = clip(base / highlights.HIGHLIGHT_DIR, "击倒1", 2, 240.0, of_dir="2026-12")
-    loose = tmp / "hl-folder-loose" / "match.mp4"  # 不在"年-月"文件夹里（测试、手动放的）：放在它旁边的「高光」里
-    out[f"「高光」文件夹 = 录像根目录下（月份文件夹的上一层）、和月份文件夹同级；不在月份文件夹里的录像放它旁边"
+    loose = tmp / "hl-folder-loose" / "match.mp4"  # 不在"年-月"文件夹里（测试、手动放的）：放在它旁边的「highlights」里
+    out[f"「highlights」文件夹 = 录像根目录下（月份文件夹的上一层）、和月份文件夹同级；不在月份文件夹里的录像放它旁边"
         f"（{highlights.folder(full)}、{highlights.folder(new)}、{highlights.folder(loose)}）"] = (
-        highlights.root(full) == base and highlights.folder(full) == base / "高光"
-        and highlights.root(new) == base and highlights.folder(new) == base / "高光"
-        and highlights.folder(loose) == loose.parent / "高光")
+        highlights.root(full) == base and highlights.folder(full) == base / highlights.HIGHLIGHT_DIR
+        and highlights.root(new) == base and highlights.folder(new) == base / highlights.HIGHLIGHT_DIR
+        and highlights.folder(loose) == loose.parent / highlights.HIGHLIGHT_DIR)
     listed = highlights.existing(full)
-    out[f"老片段（整局旁边）和新片段（「高光」里）两处都找得到，按在整局里的先后排（{[c.name for c in listed]}）"] = (
+    out[f"老片段（整局旁边）和新片段（「highlights」里）两处都找得到，按在整局里的先后排（{[c.name for c in listed]}）"] = (
         listed == [old, new] and highlights.existing(full, edits=False) == [old, new])
     videos = recorder.video_files(base)
-    out[f"录像页、硬盘上限用的 video_files 也列得到「高光」文件夹里的片段（{[p.parent.name for p in videos]}）"] = (
+    out[f"录像页、硬盘上限用的 video_files 也列得到「highlights」文件夹里的片段（{[p.parent.name for p in videos]}）"] = (
         set(videos) == {full, old, new} and recorder.kept(new) is False)
     return out
 
 
 def save_folder_checks(tmp):
-    """save() 把新的片段切到「高光」文件夹里（真剪要 ffmpeg + 显卡编码器，这里把 ffmpeg 那一步换成假的）：
+    """save() 把新的片段切到「highlights」文件夹里（真剪要 ffmpeg + 显卡编码器，这里把 ffmpeg 那一步换成假的）：
     整局留在原来的月份文件夹、片段的 .json 记着 of_dir、切了一半的删掉、切不成整局不动；只录高光切完删整局。"""
     import highlights
     out = {}
@@ -811,7 +811,7 @@ def save_folder_checks(tmp):
         clips = highlights.save("ffmpeg.exe", video, picked, log=said.append)
         clip = clips[0] if clips else None
         sidecar = json.loads(clip.with_suffix(".json").read_text(encoding="utf-8")) if clip else {}
-        out[f"存高光：片段切到录像根目录的「高光」文件夹里（{clip and clip.parent}），整局还在原来的月份文件夹；"
+        out[f"存高光：片段切到录像根目录的「highlights」文件夹里（{clip and clip.parent}），整局还在原来的月份文件夹；"
             f"名字照旧、.json 里记着 of_dir（{sidecar.get('highlight')}）"] = (
             len(clips) == 1 and clip.parent == base / highlights.HIGHLIGHT_DIR and clip.name == video.stem + "_击杀1.mp4"
             and video.exists() and video.parent == month
@@ -820,7 +820,7 @@ def save_folder_checks(tmp):
             and highlights.existing(video) == clips and not list(clip.parent.glob("*.part"))
             and written and all(p.suffix == ".part" for p in written))
         kept = highlights.keep_only("ffmpeg.exe", only, picked, log=said.append)
-        out["只录高光：片段在「高光」里，整局（MP4、.json）删掉，同一个月份文件夹里的别的整局不动"] = (
+        out["只录高光：片段在「highlights」里，整局（MP4、.json）删掉，同一个月份文件夹里的别的整局不动"] = (
             len(kept) == 1 and kept[0].parent == base / highlights.HIGHLIGHT_DIR and not only.exists()
             and not only.with_suffix(".json").exists() and video.exists())
         fail[0] = True
@@ -931,7 +931,7 @@ def highlight_record_checks(ffmpeg, tmp, video, codec="h264"):
     said = []
     clips = highlights.save(ffmpeg, video, picked, log=said.append)
     metas = [json.loads(c.with_suffix(".json").read_text(encoding="utf-8")) for c in clips]
-    out[f"{p}剪出两段，按事件起名（{[c.name for c in clips]}），存在录像根目录的「高光」文件夹里（和月份文件夹同级），"
+    out[f"{p}剪出两段，按事件起名（{[c.name for c in clips]}），存在录像根目录的「highlights」文件夹里（和月份文件夹同级），"
         f"旁边有 .json、缩略图，整局还在原来的月份文件夹"] = (
         [c.name for c in clips] == [video.stem + "_击倒1.mp4", video.stem + "_击杀1.mp4"]
         and all(c.parent.name == highlights.HIGHLIGHT_DIR and c.parent.parent == video.parent.parent for c in clips)
@@ -974,7 +974,7 @@ def highlight_record_checks(ffmpeg, tmp, video, codec="h264"):
         return folder / video.name
     only = copy_to("hl-only")
     kept = highlights.keep_only(ffmpeg, only, picked, log=said.append)
-    out["只录高光：切出高光以后整局删了（MP4、.json 都删），片段存到整局原来那个录像根目录的「高光」文件夹里"] = (
+    out["只录高光：切出高光以后整局删了（MP4、.json 都删），片段存到整局原来那个录像根目录的「highlights」文件夹里"] = (
         len(kept) == 2 and not only.exists() and not only.with_suffix(".json").exists() and all(c.exists() for c in kept)
         and all(c.parent == only.parent.parent / highlights.HIGHLIGHT_DIR for c in kept))
     none = copy_to("hl-none")

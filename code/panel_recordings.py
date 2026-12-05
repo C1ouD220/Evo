@@ -6,7 +6,7 @@
 - 上次 Evo 崩了拼回来的（名字带"_未完成"，没有 .json）也列出来，标"未完成"
 - "批量删除"（2026-11-29 用户要求，delete_many）：点了进入多选，点卡片勾选，底下一条写已选几局、共多大；确认以后勾的每一局
   连同高光片段、快速剪辑一起删（用户定的"这一局全删"）
-播放 /recordings/watch?v=<文件夹/文件名>（年-月，或「高光」）（recordings_watch.html）
+播放 /recordings/watch?v=<文件夹/文件名>（年-月，或「highlights」）（recordings_watch.html）
 - 播放器（不自动播放）、下面自己画的时间轴：事件标在对应的位置（击倒对手、助攻击倒、倒地、被扶起、成盒、被复活、冠军、击杀、助攻），
   断掉的那几段画成斜线；点事件从它前 EVENT_LEAD 秒开始放。挨得很近的几个（相隔不到 GROUP_GAP 的时长、至少 GROUP_MIN_SECONDS 秒，
   在进度条上会叠在一起）合成一个标记：上下分成几段颜色、角上写个数，悬停写出全部，点了从第一个前 EVENT_LEAD 秒开始放（2026-11-21
@@ -14,7 +14,7 @@
 - 网址带 t=秒：从那一刻开始（战绩页以后可以直接跳到某个事件）
 - "在资源管理器中显示"、"删除"（先确认；删 MP4 和同名的 .json、.jpg）
 高光片段（highlights.py，2026-11-21）：片段也是一个录像（旁边的 .json 里有 highlight），按它是哪一局的（highlight.of）
-和整局归成一组。2026-12-06 起新的片段存在录像根目录的「高光」文件夹里（和月份文件夹同级，不和整局放一起），
+和整局归成一组。2026-12-06 起新的片段存在录像根目录的「highlights」文件夹里（和月份文件夹同级，不和整局放一起），
 归组看 .json 的 highlight.of_dir（整局在哪个月份文件夹）；以前的片段还在整局旁边（load 的 group 按片段自己的文件夹算）：
 - 列表一局一张卡片（groups）：有片段的写"高光 N 段"；整局删了（只录高光）的标"只有高光"，点了放第一段
 - 播放页下面"高光片段"：这一局的每一段（缩略图、名字"击杀 1"、在整局里的哪一段、时长、里面的事件），正在放的那段标出来；
@@ -144,7 +144,7 @@ def visible():
 def _videos(base):
     if not base.is_dir():
         return []
-    # 按月份分文件夹里的整局录像 + 「高光」文件夹里的片段（都是一层子文件夹）；_ 开头的临时文件夹不算
+    # 按月份分文件夹里的整局录像 + 「highlights」文件夹里的片段（都是一层子文件夹）；_ 开头的临时文件夹不算
     return recorder.video_files(base)
 
 
@@ -215,7 +215,7 @@ def load(video):
                 "kinds": list(dict.fromkeys(e["css"] for e in events))}
     group = f"{video.parent.name}/{video.stem}"
     if hl and hl.get("of"):
-        # 哪一局：新的片段存在「高光」文件夹里，整局在月份文件夹里，按片段的文件夹归组会分成两张卡片；
+        # 哪一局：新的片段存在「highlights」文件夹里，整局在月份文件夹里，按片段的文件夹归组会分成两张卡片；
         # 看 .json 的 of_dir（2026-12-06 以前的片段没有这一项，和整局放在一起，就用它自己的文件夹）
         of_dir = hl.get("of_dir")
         group = f"{of_dir if isinstance(of_dir, str) and of_dir else video.parent.name}/{Path(hl['of']).stem}"
@@ -334,7 +334,7 @@ def match_links(rows):
 
 
 def _inside(rid):
-    """网址里的录像 id（文件夹/文件名：年-月，或「高光」）→ 录像文件夹里那个 MP4 的路径（文件可能不存在）；
+    """网址里的录像 id（文件夹/文件名：年-月，或「highlights」）→ 录像文件夹里那个 MP4 的路径（文件可能不存在）；
     指到录像文件夹以外、分段文件夹里的返回 None。"""
     if not rid or "\\" in rid or rid.count("/") != 1:
         return None
