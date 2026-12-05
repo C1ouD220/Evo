@@ -496,6 +496,8 @@ class ObsRecording:
 
     STATUS_SECONDS = 5  # 对局中多久问一次 OBS 还在不在录
     START_SECONDS = 15  # 让 OBS 开始以后等它真的开始录多久
+    FIND_WAIT_SECONDS = 2.0  # 停录后原路径找不到文件时（如插件按游戏名移走并重命名），最多等多久再找
+    FIND_POLL_SECONDS = 0.2
     LABEL = "OBS"  # 日志里"存好了 …（OBS 录的…）"：内置 OBS（obs_engine.EmbeddedRecording）写"内置 OBS"
     # OBS 的设置窗口开着时，"开始录"它收下了（回答成功）、但不开始，也不说为什么（2026-11-29 用户打游戏时碰到：
     # Evo 等了 15 秒报"超时"，OBS 的日志里那时正好在改设置）
@@ -515,6 +517,7 @@ class ObsRecording:
         self.lost = False  # 对局中发现 OBS 不录了（玩家停了、OBS 关了）：只说一次
         self.lost_path = None  # 那时 OBS 交出的文件（停下的事件里带着）：一局结束时照常收进 Evo（用户 11-29 定的）
         self._next_status = 0.0
+        self._started_ts = None
 
     def start(self, apex_pid=None):
         """让 OBS 开始录，记下 OBS 开始录的时刻（事件都从这一刻算）。录不了抛 recorder.RecordingUnavailable。"""
@@ -547,6 +550,7 @@ class ObsRecording:
             raise
         self.client = client
         self.started = datetime.now()
+        self._started_ts = time.time()
         self.size = (video.get("outputWidth"), video.get("outputHeight"))
         fps = (video.get("fpsNumerator") or 0) / (video.get("fpsDenominator") or 1)
         self._next_status = time.monotonic() + self.STATUS_SECONDS
@@ -630,13 +634,69 @@ class ObsRecording:
             client.close()
         return Path(path) if path else None
 
+    def _find_moved(self, source, min_mtime=None):
+        """原路径找不到时，在原文件夹及一级子目录里按原文件名主干找回被插件移动/重命名后的文件。"""
+        if not source.stem:
+            return None
+        parent = source.parent
+        if not parent.is_dir():
+            return None
+        stem, suffix = source.stem, source.suffix.lower()
+        dirs = [parent]
+        try:
+            with os.scandir(parent) as it:
+                dirs.extend(Path(e.path) for e in it if e.is_dir(follow_symlinks=False))
+        except OSError:
+            pass
+        found = []
+        for folder in dirs:
+            try:
+                with os.scandir(folder) as it:
+                    for entry in it:
+                        p = Path(entry.path)
+                        # 先在内存里按后缀和文件名主干筛一遍，命中了再去 stat，目录里文件再多也很快
+                        if p.suffix.lower() != suffix or stem not in p.stem:
+                            continue
+                        try:
+                            if not entry.is_file():
+                                continue
+                            mtime = entry.stat().st_mtime
+                        except OSError:
+                            continue
+                        if min_mtime is not None and mtime < min_mtime:
+                            continue
+                        found.append((mtime, -len(p.name), p))
+            except OSError:
+                continue
+        return max(found)[2] if found else None
+
+    def _resolve_output(self, source):
+        """停录后找回录好的文件：先看原路径，找不到则短暂等待并在相邻目录按原文件名主干找回（兼容 Hadowplay 等自动整理插件）。"""
+        if source is None:
+            return None
+        deadline = time.monotonic() + self.FIND_WAIT_SECONDS
+        min_mtime = self._started_ts - 60 if self._started_ts is not None else None
+        while True:
+            if source.is_file():
+                return source
+            moved = self._find_moved(source, min_mtime=min_mtime)
+            if moved is not None:
+                return moved
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return None
+            time.sleep(min(self.FIND_POLL_SECONDS, left))
+
     def finish(self, info=None):
         """让 OBS 停下，把它录的文件原样转成 MP4 存进 Evo 的保存位置、写 .json，删掉 OBS 那边的原文件。
         返回 MP4 的路径；没录到、转不成返回 None（转不成时原文件留在 OBS 那边）。"""
-        source = self._stop()
+        raw = self._stop()
+        source = self._resolve_output(raw)
         if source is None or not source.is_file():
-            self.log("录像：OBS 没有交出录好的文件" + (f"（{source}）" if source else ""))
+            self.log("录像：OBS 没有交出录好的文件" + (f"（{raw}）" if raw else ""))
             return None
+        if source != raw:
+            self.log(f"录像：原位置找不到文件，已从相邻位置找回 {source}")
         if source.stat().st_size == 0:  # 刚开始录 OBS 就没了（它每隔几秒才往文件里写一次）：什么都没录到，空文件删掉
             source.unlink(missing_ok=True)
             self.log("录像：OBS 什么都没录到（刚开始录就停了）")
@@ -702,9 +762,10 @@ class ObsRecording:
 
     def abort(self):
         """不要这一段了（靶场，见 match_recording）：让 OBS 停下，删掉它录的文件（Evo 让它录的，和收进 Evo 以后删原文件一样）。"""
-        source = self._stop()
-        if source is not None:
+        raw = self._stop()
+        target = self._resolve_output(raw) or raw
+        if target is not None:
             try:
-                source.unlink(missing_ok=True)
+                target.unlink(missing_ok=True)
             except OSError as e:
-                self.log(f"录像：OBS 那边的文件删不掉（{e.strerror or e}），还在 {source}")
+                self.log(f"录像：OBS 那边的文件删不掉（{e.strerror or e}），还在 {target}")

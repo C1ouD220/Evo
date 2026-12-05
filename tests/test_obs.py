@@ -22,6 +22,7 @@
 import base64
 import hashlib
 import json
+import os
 import re
 import shutil
 import socket
@@ -508,6 +509,30 @@ def recording_checks(tmp, ffmpeg):
     out[f"兜底：看是不是全黑时出了想不到的错，录像照常存（.json、缩略图都有，不标黑屏），日志说一句（{said}）"] = (
         mp4 is not None and meta.get("video") == mp4.name and "black" not in meta and mp4.with_suffix(".jpg").exists()
         and not source.exists() and len(said) == 1 and "不影响录像" in said[0])
+
+    # 停录后被插件（如 OBS Hadowplay）改名并移进游戏名子目录：原位置没有，从子目录找回并转封装，只删当次原片不动回放文件
+    raw_moved = obs_dir / "2026-12-05 14-46-38.mkv"
+    moved_dir = obs_dir / "Apex Legends"
+    moved_dir.mkdir(exist_ok=True)
+    moved_file = make_obs_file(ffmpeg, moved_dir / "Apex Legends_2026-12-05 14-46-38.mkv")
+    replay_file = moved_dir / "Apex Legends_Replay 2026-12-05 01-02-24.mkv"
+    replay_file.write_bytes(b"keep-replay")
+    obs = FakeObs(output=raw_moved)
+    obs.start()
+    logs = []
+    try:
+        settings["recording_obs"]["port"] = obs.port
+        rec = obs_control.ObsRecording(ffmpeg, recorder.Options(), evo_dir, log=logs.append, settings=settings)
+        rec.start(1234)
+        time.sleep(1.1)
+        mp4 = rec.finish({"mode": "排位", "legend": "恶灵"})
+    finally:
+        obs.close()
+    moved_meta = json.loads(mp4.with_suffix(".json").read_text(encoding="utf-8")) if mp4 else {}
+    out[f"插件把录像移到游戏名子目录并改名：找回并转成 MP4（{mp4 and mp4.name}），只删当次文件、不删回放文件"] = (
+        mp4 is not None and mp4.exists() and not moved_file.exists() and replay_file.exists()
+        and moved_meta.get("obs", {}).get("file") == moved_file.name
+        and any("相邻位置找回" in line for line in logs))
     return out
 
 
@@ -610,6 +635,58 @@ def edge_checks(tmp):
     except recorder.RecordingUnavailable as e:
         said = str(e)
     out[f"没有 ffmpeg（录完要转 MP4）：录不了（{said}）"] = "ffmpeg" in said
+
+    # 插件移动/重命名找回逻辑（不依赖 ffmpeg）：子目录重命名、延迟移动、同目录重命名、旧文件防误判、靶场清理
+    plugin_root = tmp / "plugin_obs"
+    game_dir = plugin_root / "Apex Legends"
+    game_dir.mkdir(parents=True)
+    raw_path = plugin_root / "2026-12-05 14-46-38.mp4"
+    moved_path = game_dir / "Apex Legends_2026-12-05 14-46-38.mp4"
+    replay_path = game_dir / "Apex Legends_Replay 2026-12-05 01-02-24.mp4"
+    replay_path.write_bytes(b"replay")
+    rec = obs_control.ObsRecording("ffmpeg.exe", recorder.Options(), tmp / "plugin_out", log=lambda s: None, settings={})
+    rec._started_ts = time.time()
+    rec.FIND_WAIT_SECONDS, rec.FIND_POLL_SECONDS = 1.0, 0.05
+
+    def delayed_move():
+        time.sleep(0.15)
+        moved_path.write_bytes(b"moved")
+
+    t_move = threading.Thread(target=delayed_move, daemon=True)
+    t_move.start()
+    resolved = rec._resolve_output(raw_path)
+    t_move.join()
+    out["插件延迟 0.15s 将文件重命名移到子目录：等待后找回（不误拿 Replay 文件）"] = (
+        resolved == moved_path and replay_path.exists())
+
+    # 靶场（abort）也会清理被插件移走的当次录像，不动回放文件
+    ranged_moved = FakeObs(output=raw_path)
+    ranged_moved.start()
+    try:
+        rec_abort = obs_control.ObsRecording("ffmpeg.exe", recorder.Options(), tmp / "range_moved", log=lambda s: None,
+                                             settings={"recording_obs": {"port": ranged_moved.port, "password": PASSWORD}})
+        rec_abort.FIND_WAIT_SECONDS = 0.2
+        rec_abort.start()
+        rec_abort.abort()
+    finally:
+        ranged_moved.close()
+    out["靶场被插件移走（abort）：也能找回并只删当次文件，不删回放文件"] = (
+        not moved_path.exists() and replay_path.exists())
+
+    # 同目录重命名（只开文件名整理、不开子目录时）也能找回
+    inplace = plugin_root / "Apex Legends_2026-12-05 15-00-00.mp4"
+    inplace.write_bytes(b"inplace")
+    raw_inplace = plugin_root / "2026-12-05 15-00-00.mp4"
+    out["只重命名不建子目录：同目录找回"] = rec._resolve_output(raw_inplace) == inplace
+
+    # 很久以前的旧文件（早于本次开录）不会被误当成这一局的录像
+    stale_raw = plugin_root / "match.mp4"
+    stale_moved = game_dir / "Apex Legends_match.mp4"
+    stale_moved.write_bytes(b"old")
+    old_ts = time.time() - 3600
+    os.utime(stale_moved, (old_ts, old_ts))
+    rec.FIND_WAIT_SECONDS = 0.1
+    out["早于开录时间的陈旧文件：不会误认"] = rec._resolve_output(stale_raw) is None
     return out
 
 
