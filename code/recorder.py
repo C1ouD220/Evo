@@ -361,7 +361,9 @@ class RecordingUnavailable(Exception):
 
 
 def video_files(out_dir):
-    """录像文件夹里的录像（年-月文件夹里的 MP4）：不算 _ 开头的临时文件夹（内置 OBS 正在录的、以前没拼完的分段）。"""
+    """录像文件夹里的录像：按月份分的文件夹（年-月）里的整局录像，和「高光」文件夹（和月份文件夹同级）里的片段
+    ——都是一层子文件夹，下面这个遍历两处都看得到（2026-12-06 加了「高光」文件夹）。不算 _ 开头的临时文件夹
+    （内置 OBS 正在录的、以前没拼完的分段）。"""
     return [p for p in Path(out_dir).glob("*/*.mp4") if not p.parent.name.startswith(TEMP_PREFIX)]
 
 
