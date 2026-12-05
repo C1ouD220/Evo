@@ -193,37 +193,42 @@ def start_notice_checker(log, notify, stop, game_running, first_delay=NOTICE_FIR
             return
         next_check, said = 0.0, None
         while not stop.is_set():
-            if time.monotonic() >= next_check:
-                next_check = time.monotonic() + NOTICE_EVERY
-                result = notice_check.check()
-                if result is not None:
-                    if result["ok"]:
-                        ids = "、".join(n["id"] for n in result["notices"])
-                        text = f"公告：现在有 {len(result['notices'])} 条（{ids}）" if ids else "公告：现在没有公告"
-                        if result.get("via") == "relay":
-                            text += "（evotracker.cn 连不上，经国内备用线路读的）"
-                        import messages  # 公告也记进消息中心（2026-12-05，组队大厅二期），每条只记一次
+            try:
+                if time.monotonic() >= next_check:
+                    next_check = time.monotonic() + NOTICE_EVERY
+                    result = notice_check.check()
+                    if result is not None:
+                        if result["ok"]:
+                            ids = "、".join(n["id"] for n in result["notices"])
+                            text = f"公告：现在有 {len(result['notices'])} 条（{ids}）" if ids else "公告：现在没有公告"
+                            if result.get("via") == "relay":
+                                text += "（evotracker.cn 连不上，经国内备用线路读的）"
+                            import messages  # 公告也记进消息中心（2026-12-05，组队大厅二期），每条只记一次
 
-                        for n in notice_check.visible():
-                            messages.add("notice", "重要公告" if n["level"] == "important" else "公告", n["text"],
-                                         link=n.get("link"), key=f"notice:{n['id']}")
-                    else:
-                        text = f"公告：没读到（{result['error']}）"
-                    if text != said:
-                        log(text)
-                        said = text
-            pending = notice_check.to_notify()
-            if pending and not game_running():
-                for notice in pending:
-                    notify(notice["text"], "Evo 公告")
-                    notice_check.mark_notified(notice["id"])
-                    log(f"公告：用托盘通知提醒了 {notice['id']}")
-                pending = []
-            wait = NOTICE_GAME_WAIT if pending else max(1.0, next_check - time.monotonic())
-            if notice_check.wake.wait(wait):
-                notice_check.wake.clear()
-                if notice_check.due(NOTICE_AGAIN):
-                    next_check = 0.0
+                            for n in notice_check.visible():
+                                messages.add("notice", "重要公告" if n["level"] == "important" else "公告", n["text"],
+                                             link=n.get("link"), key=f"notice:{n['id']}")
+                        else:
+                            text = f"公告：没读到（{result['error']}）"
+                        if text != said:
+                            log(text)
+                            said = text
+                pending = notice_check.to_notify()
+                if pending and not game_running():
+                    for notice in pending:
+                        notify(notice["text"], "Evo 公告")
+                        notice_check.mark_notified(notice["id"])
+                        log(f"公告：用托盘通知提醒了 {notice['id']}")
+                    pending = []
+                wait = NOTICE_GAME_WAIT if pending else max(1.0, next_check - time.monotonic())
+                if notice_check.wake.wait(wait):
+                    notice_check.wake.clear()
+                    if notice_check.due(NOTICE_AGAIN):
+                        next_check = 0.0
+            except Exception as e:  # noqa: BLE001 线程里抛出去就一辈子不会再检查公告了，而且看不出来（2026-12-06）
+                log(f"公告：检查时出错（{e!r}），过一会儿再试")
+                if stop.wait(60):
+                    return
 
     threading.Thread(target=loop, name="notice-check", daemon=True).start()
 
@@ -291,13 +296,16 @@ def start_telemetry(log, stop, first_delay=STATS_FIRST_DELAY):
         if stop.wait(first_delay):
             return
         while True:
-            import telemetry
+            try:
+                import telemetry
 
-            result = telemetry.send()
-            if result is not None and not result["ok"]:
-                log(f"匿名统计：没发出去（{result['error']}），下次再发")
-            elif result is not None and (result["matches"] or result["ping"]):
-                log(f"匿名统计：发送了 {result['matches']} 局" + ("和今天的日活" if result["ping"] else ""))
+                result = telemetry.send()
+                if result is not None and not result["ok"]:
+                    log(f"匿名统计：没发出去（{result['error']}），下次再发")
+                elif result is not None and (result["matches"] or result["ping"]):
+                    log(f"匿名统计：发送了 {result['matches']} 局" + ("和今天的日活" if result["ping"] else ""))
+            except Exception as e:  # noqa: BLE001 线程里抛出去就再也不会发了，开关还显示"开"，玩家看不出来（2026-12-06）
+                log(f"匿名统计：发送时出错（{e!r}），下次再试")
             if stop.wait(STATS_EVERY):
                 return
 
