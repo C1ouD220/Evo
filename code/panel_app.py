@@ -2500,7 +2500,12 @@ def check_update():
         version = result["latest"]["version"]
         app_settings.set_value("update_dismissed", None)  # 你主动查的：之前点过"以后再说"也重新显示
         app_settings.set_value("update_notified", version)  # 你已经看到了，托盘不用再弹通知
-        flash(f"发现新版本 {version}，点\"下载\"去官网下载。", "ok")
+        # 以前写的是"点「下载」去官网下载"，但页面上没有叫"下载"的按钮：能一键更新时是"立即更新"，
+        # 不能一键更新时是"去官网下载"，玩家照着点不到（2026-12-06 玩家反馈）。
+        # 现在不点名，指到「更新」一栏，并把官网地址写出来（和页面上的"去官网下载"是同一个地址）。
+        # 和别的结果一样回到页面顶部：跳到 #h-update 的话，顶部这条提示就看不到了
+        flash(f"发现新版本 {version}。在下面的「更新」一栏里更新；不能一键更新时去官网下载："
+              f"{update_check.DEFAULT_PAGE}", "ok")
     else:
         flash(f"已经是最新版本（{storage.APP_VERSION}）。", "ok")
     return redirect(url_for("settings"))

@@ -94,10 +94,17 @@ def clean_cdk(text):
     return text if 0 < len(text) <= MAX_CDK and re.fullmatch(r"[\x21-\x7e]+", text) else None
 
 
-def version_tuple(text):
-    """"v0.5.4" 或 "0.5.4" → (0, 5, 4)；格式不对返回 None。"""
-    m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", str(text or "").strip())
-    return tuple(int(x) for x in m.groups()) if m else None
+def version_text(text):
+    """"v0.5.4"、"0.5.4"、"0.7.0b" 都认，返回去掉前面 v 的写法；不是版本号返回 None。
+    认哪些写法、怎么算新旧只看 update_check.version_tuple（那边是唯一的一份，测试版 "0.7.0b" 也认），
+    这里多做的一件事只是去掉 v 前缀（Mirror酱 回的是 "v0.5.4"）。
+    以前这里另写了一份正则，不认带 b 的测试版号：Mirror酱 上出现测试版时这里就报"版本信息格式不对"，
+    国内渠道的一键更新整条失败，而国际渠道同一个版本号照常能更新（2026-12-06）。"""
+    value = str(text or "").strip()
+    if value[:1] in ("v", "V"):
+        value = value[1:]
+    import update_check  # 放进函数：update_check 顶层就 import 本模块，顶层再互相 import 会循环
+    return value if update_check.version_tuple(value) is not None else None
 
 
 def notes(text):
@@ -139,10 +146,10 @@ def latest(key=None, current=APP_VERSION, timeout=TIMEOUT):
         code = data["code"]
         raise MirrorError(ERRORS.get(code, f"Mirror酱 暂时用不了（代码 {code}），请稍后再试"), code)
     info = data.get("data") if isinstance(data.get("data"), dict) else {}
-    version = version_tuple(info.get("version_name"))
+    version = version_text(info.get("version_name"))
     if version is None:
         raise MirrorError("Mirror酱 返回的版本信息格式不对，请稍后再试")
-    return {"version": ".".join(map(str, version)), "notes": notes(info.get("release_note")),
+    return {"version": version, "notes": notes(info.get("release_note")),
             "download": _download(info), "cdk_expires": _date(info.get("cdk_expired_time"))}
 
 

@@ -416,6 +416,7 @@ class GameCamera:
         self.starting = True  # 还在建：只有这时截整个屏幕可以要求新开记录程序（capture.NeedRestart），记录中途不行
         self.failures = self.fallbacks = 0
         self.last_good = None  # 只抓窗口时最近一张像样的新画面（不是空、不是全黑）的时刻
+        self.dark = None  # 刚交出去的那张是不是全黑（算过一次就留着，capture.FreshFrames 直接用，不再扫第二遍）
         self.front_since = self.next_front_check = None  # 没有像样的画面时：Apex 从什么时候起一直在前台
         self.used = set()  # 这次记录用过哪些截法（"本次记录"一行写）
         self.want = DEFAULT
@@ -595,7 +596,9 @@ class GameCamera:
             except Exception as e:  # noqa: BLE001 显卡重置等：退回截整个屏幕
                 self._failed(f"出错（{type(e).__name__}: {e}）")
             else:
-                if frame is not None and not capture.is_black(frame):
+                # 全黑只算一次，留着给 capture.FreshFrames（同一张图不用扫两遍）
+                self.dark = None if frame is None else capture.is_black(frame)
+                if frame is not None and not self.dark:
                     self.last_good, self.front_since = now, None
                 elif self._stuck(now):
                     self._failed(f"已经 {self.NO_FRAME_SECONDS} 秒没截到画面（Apex 一直在前台，可能是独占全屏）",
@@ -609,6 +612,7 @@ class GameCamera:
     def _grab_screen(self, now, new_frame_only):
         """截整个屏幕截一张。出错照旧抛出（记录程序写"截屏出错，跳过"）；dxcam 连续 SCREEN_ERROR_SECONDS 秒每张都出错时
         先重建一次，重建以后还是这样就这次记录改用 mss（见文件开头）。mss 出错（锁屏时 BitBlt 失败等）不换：没有更好的了。"""
+        self.dark = None  # 这张是全屏截的：没算过全黑，让 capture.FreshFrames 自己算
         try:
             frame = self.screen.grab(new_frame_only=new_frame_only)
         except Exception as e:

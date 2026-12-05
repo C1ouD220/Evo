@@ -141,6 +141,7 @@ def snip_from(state, img):
     snip = Snip.__new__(Snip)
     snip.map, snip.sx, snip.box, snip.base = mapping, mapping.sx, state["box"], state["base"]
     snip.x0, snip.y0, snip.img = state["x0"], state["y0"], img
+    snip._thumb = None  # 不走 __init__，缓存的缩略图也要补上，不然调 thumb() 会报错
     return snip
 
 
