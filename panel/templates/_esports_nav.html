@@ -1,11 +1,12 @@
 {# 电竞页左边一栏子页（2026-12-01 用户要的："像设置那样，在侧边栏右侧再生成子项，而不是直接占据左侧侧边栏的空间"）：
-   赛事和直播（esports.html）/ 训练赛积分（esports_scrims.html）。样子和设置页的分类栏一样（共用 .settings-nav）；
-   内容区窄了变成上面一排胶囊。current：现在是哪一页（live / scrims） #}
+   赛事和直播（esports.html）/ 训练赛积分（esports_scrims.html）/ 每周总结（esports_weekly.html，2026-12-05）。
+   样子和设置页的分类栏一样（共用 .settings-nav）；内容区窄了变成上面一排胶囊。current：现在是哪一页（live / scrims / weekly） #}
 {% macro esports_nav(current) %}
 <nav class="settings-nav es-nav" aria-label="电竞">
   <ul>
     <li><a href="{{ url_for('esports.page') }}"{{ ' aria-current="page"'|safe if current == 'live' }}>赛事和直播</a></li>
     <li><a href="{{ url_for('esports.scrims') }}"{{ ' aria-current="page"'|safe if current == 'scrims' }}>训练赛积分</a></li>
+    <li><a href="{{ url_for('esports.weekly') }}"{{ ' aria-current="page"'|safe if current == 'weekly' }}>每周总结</a></li>
   </ul>
 </nav>
 {% endmacro %}

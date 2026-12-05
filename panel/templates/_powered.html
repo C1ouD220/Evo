@@ -1,0 +1,16 @@
+{# 薄荷佬的数据页最底下的署名（训练赛积分、每周总结共用；用户 12-01 定的："Powered by APEX DATA TOOLBOX 薄荷佬"，有设计感、
+   不像超链接；跟在内容最后，滚到底才看到）。整块能点，用玩家的默认浏览器打开他的网站；叶子图标是 Evo 自己画的，没用他的 logo。
+   样式在 style.css"训练赛积分"的 .pw-* #}
+{% macro powered(url) %}
+<footer class="pw">
+  <a class="pw-badge" href="{{ url }}" target="_blank" rel="noopener noreferrer"
+     aria-label="Powered by APEX DATA TOOLBOX 薄荷佬，用浏览器打开他的网站">
+    <svg class="pw-leaf" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19c0-8.5 5.5-13.5 14-14-.5 8.5-5.5 14-14 14Z"></path><path d="M5 19l7.5-7.5"></path></svg>
+    <span class="pw-by" aria-hidden="true">Powered by</span>
+    <span class="pw-name" aria-hidden="true">APEX DATA TOOLBOX</span>
+    <span class="pw-sep" aria-hidden="true"></span>
+    <span class="pw-author" aria-hidden="true">薄荷佬</span>
+    <svg class="pw-go" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 16 16 8"></path><path d="M9.5 8H16v6.5"></path></svg>
+  </a>
+</footer>
+{% endmacro %}
