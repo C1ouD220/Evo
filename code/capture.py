@@ -202,7 +202,10 @@ class FreshFrames:
         frame = self.camera.grab(new_frame_only=True)
         if frame is not None:
             self.last, self.fresh = frame, True
-            self.dark = is_black(frame)
+            # 截屏对象自己算过就沿用：只抓窗口时（wgc_capture.GameCamera）为了判断"Apex 一直在前台却没有画面"
+            # 已经对这张图算过一遍，这里再算一遍是同一张图扫两次（2560×1440 约 46 µs）
+            known = getattr(self.camera, "dark", None)
+            self.dark = is_black(frame) if known is None else bool(known)
             self.black += self.dark
             return frame
         self.fresh = False
