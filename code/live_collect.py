@@ -249,11 +249,16 @@ class SummaryWatcher:
             problems = problems + [note]
         name = f"{self.saved + 1:02d}_{when:%H%M%S}.png"
         image_path = screenshots.path_for(self.run_dir, name)
-        image_path.parent.mkdir(parents=True, exist_ok=True)
-        save_png(image_path, frame)
         skip = skip_fields(self.cfg, mode)
         match = summary_to_match(results, problems, f"{when:%Y-%m-%d %H:%M:%S}", image_path, mode, skip)
+        # 先入库、再存截图（2026-12-06）：截图存不下（磁盘满、被杀毒软件锁住、目录没权限）时，
+        # 以前是这一步的异常把整局一起带走——战绩页看不到这一局，异常还会冲出主循环把记录进程干掉
         match_id = storage.insert_match(self.conn, match)
+        try:
+            image_path.parent.mkdir(parents=True, exist_ok=True)
+            save_png(image_path, frame)
+        except OSError as e:
+            self.log(f"           ⚠ 总结页的截图没存下（{e}），这一局照样记着（同一页再读到时还会试一次）")
         readings, scores = summary_readings(results, skip)
         storage.save_readings(self.conn, match_id, SOURCE_SUMMARY, readings, f"{when:%Y-%m-%d %H:%M:%S}", scores)
         self.saved += 1
