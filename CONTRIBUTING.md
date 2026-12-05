@@ -56,7 +56,7 @@ Evo/
 ├── code/          # 客户端主程序（托盘、截屏、OCR 模型、Flask 面板、pywebview 窗口、云同步等）
 ├── config/        # 识别规则、多语言关键字与参照模板（config/templates/）
 ├── panel/         # 本地 Web 面板模板（panel/templates/）与静态资源（panel/static/）
-├── server/        # Cloudflare Workers 服务端（account / community / pool / stats / team）
+├── server/        # Cloudflare Workers 服务端（account / community / pool / squad / stats / team；relay/ 是香港备用线路的 Caddy 转发配置）
 ├── tools/         # 构建打包（evo.spec, build.py, evo.iss）、发布与 code_map.py 等开发脚本
 ├── tests/         # Python 自动化测试（run_all.py 与 test_*.py）
 ├── docs/          # 架构、识别经验、测试 SOP、审 PR SOP 与代码地图（docs/代码地图.md）
@@ -86,15 +86,20 @@ Evo/
 ### 2. 运行服务端测试（零依赖，所有平台可跑）
 
 ```powershell
+# 每个 server/ 目录都有自己的测试，那个目录里的 test*.mjs 都要跑
 node server/account/test.mjs
 node server/community/test.mjs
 node server/pool/test.mjs
+node server/relay/test.mjs
+node server/squad/test.mjs
 node server/stats/test.mjs
 node server/stats/test_feedback.mjs
 node server/stats/test_logs.mjs
+node server/stats/test_maps.mjs
 node server/stats/test_predator.mjs
 node server/stats/test_scrims.mjs
 node server/team/test.mjs
+# server/team/ 下面还有一批按主题分的 test_*.mjs（成员、主播、赛事、积分、观察者…），动了那边就都跑一遍
 ```
 
 ### 3. 运行 Python 测试（无 `captures/` 时的行为说明）
@@ -119,7 +124,7 @@ node server/team/test.mjs
 
 ### 4. 新增或重命名文件后的代码地图登记
 
-- Evo 使用 `tools/code_map.py` 检查所有纳入 git 的文件是否都在 `SECTIONS` 中分组并附带说明。
+- Evo 使用 `tools/code_map.py` 检查 `code/`、`tools/` 和根目录文档是不是都在 `SECTIONS` 里分好组、每个都有一句说明；`tests/`、`config/`、`panel/templates/` 按文件夹自动列出，不用登记。
 - 如果你新增、删除或重命名了 `code/`、`tools/` 或根目录文档，请同步更新 `tools/code_map.py` 的 `SECTIONS`，并为 `.py` 文件顶部补充简短的一句话中文 docstring，再运行 `python tools/code_map.py` 更新 `docs/代码地图.md`（若仅在本地检查分组是否遗漏，可运行 `python tools/code_map.py --check`）。
 
 ---
