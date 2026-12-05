@@ -930,6 +930,11 @@ export async function handle(request, env, now = Date.now()) {
     }
     if (method !== "POST") return fail("method_not_allowed", 405);
     if (await limited(env.WRITE_LIMITER, who.player)) return fail("too_fast", 429);
+    // 匿名身份是玩家自己生成的（X-Evo-Squad-Key：随便生成一个 43 位串就是新玩家），只按玩家键限速的话，
+    // 换一个串就能接着改——等于没限速。所以匿名的再按真实 IP 限一道（和建车的 CREATE_LIMITER 一个做法；
+    // rateKey 经香港备用线路转发时取的是玩家的真实 IP，见 server/relay/client_ip.js）。
+    // 登录的按账户编号限速就够了，不按 IP 再限一道：同一个 IP 后面可能坐着好几个人（宿舍、网吧）。
+    if (!who.signed && await limited(env.WRITE_LIMITER, `ip:${rateKey(request, env)}`)) return fail("too_fast", 429);
     if (pathname === "/v1/cars") return await createCar(env, request, who, me, now);
     if (car) {
       const id = Number(car[1]);

@@ -419,6 +419,20 @@ check(row(bob).rating_n === 1 && row(alice).cars_n >= 1, "汇总还在");
 const slow = { ...env, WRITE_LIMITER: new FakeLimiter(0) };
 const res = await s.handle(new Request("https://squad.test/v1/cars", { method: "POST", body: "{}", headers: { Authorization: `Bearer ${alice.token}` } }), slow, now);
 check(res.status === 429, "改得太快：429");
+
+// 匿名身份是玩家自己生成的（X-Evo-Squad-Key）：换一个串就是新玩家，不能靠换串绕过限速（2026-12-06）
+const perIp = { ...env, WRITE_LIMITER: new FakeLimiter(1) };
+const rawPost = (headers, bound) => s.handle(new Request("https://squad.test/v1/cars", {
+  method: "POST", body: "{}", headers: { "CF-Connecting-IP": "203.0.113.9", ...headers },
+}), bound, now);
+const firstAnon = (await rawPost({ "X-Evo-Squad-Key": anon().key }, perIp)).status;
+const secondAnon = (await rawPost({ "X-Evo-Squad-Key": anon().key }, perIp)).status;
+check(firstAnon !== 429 && secondAnon === 429, "匿名的换个钥匙也按真实 IP 限速（换串绕不过去）");
+const signedBound = { ...env, WRITE_LIMITER: new FakeLimiter(1) };
+await rawPost({ Authorization: `Bearer ${ACCOUNT.add("ipcheck1@example.com", "甲").token}` }, signedBound);
+await rawPost({ Authorization: `Bearer ${ACCOUNT.add("ipcheck2@example.com", "乙").token}` }, signedBound);
+check([...signedBound.WRITE_LIMITER.counts.keys()].every((k) => !k.startsWith("ip:")),
+  "登录的只按账户编号限速，不按 IP（同一个 IP 后面可能坐着好几个人）");
 cache.clear();
 await call("/v1/cars", null);
 const n1 = DB.one("SELECT COUNT(*) AS n FROM cars WHERE state = 'open'").n;
