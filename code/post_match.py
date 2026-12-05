@@ -770,8 +770,10 @@ class PostMatch:
         elif map_rotation.enabled():
             path = _db_file(self.conn)
             if path:
+                # daemon=True（2026-12-06）：这个线程可能正在等地图轮换（`map_rotation` 最多 15 秒，走备用线路再翻倍），
+                # 不是 daemon 的话游戏关了进程还不退——托盘一直显示"正在记录"，也不会启动新的记录子进程
                 threading.Thread(target=fill_map_later, args=(path, match_id, row["mode"], window, self.log),
-                                 name="fill-map").start()
+                                 name="fill-map", daemon=True).start()
 
     def _hud_counts(self):
         """对局中的数据能不能单独记一局：看到了开局画面，或者看到了结算画面（靶场里的不算）。"""
