@@ -99,10 +99,18 @@ function reply(body, status = 200) {
 }
 
 // 可以为空的短文字（传奇、地图……）；太长、不是文字就当作格式不对
+// 玩家上报的字符串最后会被 tools/stats_report.py 打到维护者的终端里：一个 ESC 序列就能清屏、改标题，
+// 甚至用 OSC52 往剪贴板里写东西；双向控制符还能把表格里的字反过来显示（2026-12-06）。
+// 先把整段转义序列去掉（只去 ESC 会留下 "[2J]0;PWNED" 这种可见残渣），再扫掉剩下的控制字符和零宽 / 双向符。
+const ESCAPE = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[@-Z\\-_]/g;
+const CONTROL = /[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g;
+
 function text(value, max = 40) {
   if (value === null || value === undefined) return null;
-  if (typeof value !== "string" || value.length > max) throw new Bad();
-  return value;
+  if (typeof value !== "string") throw new Bad();
+  const clean = value.replace(ESCAPE, "").replace(CONTROL, "").trim();
+  if (clean.length > max) throw new Bad();
+  return clean;
 }
 
 function pattern(value, re) {

@@ -235,6 +235,24 @@ for (const a of ["auto", "16:9", "16:10", "4:3", "5:4", "21:9", "32:9"]) aspects
 check(Object.entries(aspects).every(([a, code]) => (a === "32:9" ? code === 400 : code === 200)),
       `日活里设置页的画面比例：5:4、21:9 也收，不认识的（32:9）回 400（${JSON.stringify(aspects)}）`);
 
+// ---------- 玩家上报的字符串里有控制字符：2026-12-06 起存进去之前就剥掉 ----------
+// 这些字段最后会被 tools/stats_report.py 打到维护者的终端里：一个 ESC 序列就能清屏、改标题，
+// 甚至用 OSC52 往剪贴板里写东西；双向控制符还能把表格里的字反过来显示
+{
+  const env3 = { DB: new FakeD1() };
+  const id = hex(32);
+  const EVIL = "\x1b[2J\x1b]0;PWNED\x07\u202e";
+  const res = await worker.fetch(new Request("https://stats.test/v1/report", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id, version: "0.7.7", matches: [{
+      k: hex(20), ended_at: "2026-12-06 10:00:00", mode: `${EVIL}ranked`, legend: `${EVIL}恶灵`, tier: `${EVIL}钻石`,
+    }] }),
+  }), env3, {});
+  const row = env3.DB.rows("SELECT legend, tier, mode FROM matches WHERE id = ?", id)[0];
+  check(res.status === 200 && row && row.legend === "恶灵" && row.tier === "钻石" && row.mode === "ranked",
+        `玩家上报的字符串里的控制字符（ESC、OSC、双向）存之前就剥掉了（${JSON.stringify(row)}）`);
+}
+
 // ---------- 每天的电脑和使用情况（profile、daily，2026-11-30）：daily 表一人一天一行，各改各的列，不影响汇总 ----------
 {
   const env2 = { DB: new FakeD1() };
