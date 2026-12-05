@@ -395,13 +395,18 @@ def program_dir_checks():
     locked = fresh("w/Program Files/Evo")
     everyone = "*S-1-1-0"  # 所有人（包括自己）：不许在这个文件夹里建文件，试完再去掉（自己是这个临时文件夹的主人，改得回来）
     denied = subprocess.run(["icacls", str(locked), "/deny", f"{everyone}:(WD)"], capture_output=True).returncode == 0
+    started = time.perf_counter()
     try:
         found = paths.program_dir_unwritable(locked, frozen=True)
         source = paths.program_dir_unwritable(locked, frozen=False)
     finally:
         subprocess.run(["icacls", str(locked), "/remove:d", everyone], capture_output=True)
+    elapsed = time.perf_counter() - started
     out[f"程序文件夹写不进去（真的去掉了写入权限：{denied}）：返回那个文件夹；用源码运行时不提示"] = (
         denied and found == locked and source is None)
+    # 2026-12-05：以前这条路要卡好几分钟（tempfile 在 Windows 上建不了文件时换个名字试 1 万次），
+    # 试一次就够，这里给个上限：慢过 10 秒就是又退回去了
+    out[f"写不进去时马上返回，不卡住（{elapsed:.2f} 秒）"] = elapsed < 10
 
     panel_app.app.config["DB"] = str(_TEMP / "panel-program-dir.db")
     storage.connect(panel_app.app.config["DB"]).close()
