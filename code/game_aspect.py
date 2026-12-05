@@ -71,6 +71,7 @@ BLIND_SECONDS = 30  # 不在对局中、这么多秒没认出任何画面：也�
 CHECK_LIMIT = 10  # 看一眼对不上、启动核对以后，最多再投几票（还定不下来就先照旧）
 MEMORY_NAME = "aspect_memory.json"  # 数据库旁边：看游戏画面认出、换成的比例（下次开 Evo 直接用）
 MEMORY_KEEP = 8  # 最多记几种（视频设置 × 截图大小）
+RECORD_KEEP = 200  # record 文件里最多留几条"比例变了"（见 _write）：不封顶的话长时间记录时文件会一直变大
 WIDE = ("21:9", 2.3, 2.45)  # 宽高比在这两个数之间的都叫 21:9（3440×1440 是 2.39、2560×1080 是 2.37、3840×1600 是 2.4）
 BARS_SECONDS = 1.0  # 记录程序每隔几秒看一眼黑边
 # 识别规则文件（config/aspect.json）：不 import paths.py（见本文件开头），自己找 config 文件夹
@@ -382,6 +383,8 @@ class AspectWatcher:
         self.changes.append({"at": f"{self.now():%Y-%m-%d %H:%M:%S}", "aspect": aspect,
                              "name": name(aspect or self.shot[0] / self.shot[1]), "bars": layout.bars(),
                              "shot": list(self.shot), "log": text})
+        if len(self.changes) > RECORD_KEEP:  # 只留最近这些条（2026-12-06）：切窗口时比例反复抖动也不会一直变大
+            del self.changes[:-RECORD_KEEP]
         try:
             Path(self.record).write_text(json.dumps(
                 {"_说明": "这次记录用的游戏画面比例，每变一次一条（Evo 的记录程序写的，见 game_aspect.py）。aspect 是游戏的宽高比"

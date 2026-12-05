@@ -215,6 +215,17 @@ def rule_checks():
     kept = json.loads(bars_record.read_text(encoding="utf-8"))["changes"]
     out["黑边也记下"] = kept[-1]["bars"] == [0.0, 120 / 1440, 0.0, 120 / 1440] and kept[-1]["log"].startswith("游戏画面：上下各 120")
 
+    # 2026-12-06：record 文件里的 changes 封顶——切窗口时比例反复抖动，以前每变一次就多一条、文件一直变大
+    cap_record = folder / "cap.json"
+    capped = game_aspect.AspectWatcher(log.append, clock=lambda: clock[0], record=cap_record)
+    capped.shot = (2560, 1440)
+    for i in range(game_aspect.RECORD_KEEP + 50):
+        capped._write(f"第 {i} 次")
+    capped_changes = json.loads(cap_record.read_text(encoding="utf-8"))["changes"]
+    out[f"record 文件里的 changes 封顶（{len(capped_changes)} 条）：只留最近的，文件不会一直变大"] = (
+        len(capped_changes) == game_aspect.RECORD_KEEP
+        and capped_changes[-1]["log"] == f"第 {game_aspect.RECORD_KEEP + 49} 次")
+
     only = _TEMP / "prune_only"
     only.mkdir()
     (only / screenshots.ASPECT_RECORD).write_text("{}", encoding="utf-8")

@@ -770,8 +770,11 @@ class PostMatch:
         elif map_rotation.enabled():
             path = _db_file(self.conn)
             if path:
+                # daemon=True（2026-12-06）：记录子进程退出时不等这个线程（它可能还在下载地图轮换，单次最多 15 秒，
+                # 直连不通还要走备用线路）。不设也不会卡住：托盘停记录时最多等子进程 60 秒就强制结束。
+                # 代价：下载还没完就关了游戏的话，这一局的地图不补了（以后也不会再补，留空）
                 threading.Thread(target=fill_map_later, args=(path, match_id, row["mode"], window, self.log),
-                                 name="fill-map").start()
+                                 name="fill-map", daemon=True).start()
 
     def _hud_counts(self):
         """对局中的数据能不能单独记一局：看到了开局画面，或者看到了结算画面（靶场里的不算）。"""

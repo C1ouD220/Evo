@@ -241,6 +241,36 @@ def tray_checks(out, base):
         evo_app.NOTICE_EVERY, evo_app.NOTICE_AGAIN, evo_app.NOTICE_GAME_WAIT = saved
 
 
+def tray_error_checks(out):
+    """settings.json 写不进去（mark_notified 一直抛）时：同一条公告这次运行只弹一次，日志写出错类型、只写一次。"""
+    for key in (notice_check.DISMISSED_KEY, notice_check.NOTIFIED_KEY, notice_check.STATE_KEY):
+        app_settings.set_value(key, None)
+    app_settings.set_value("update_auto", True)
+    serve("/cos/notice.json", [one(nid="t-imp2", level="important", text="重要：写不进设置")])
+    saved, real = evo_app.NOTICE_ERROR_WAIT, notice_check.mark_notified
+    evo_app.NOTICE_ERROR_WAIT = 0.1
+    notes, logs, stop = [], [], threading.Event()
+
+    def refuse(nid):
+        raise PermissionError(13, "拒绝访问。", "settings.json")
+
+    notice_check.mark_notified = refuse
+    try:
+        evo_app.start_notice_checker(logs.append, lambda text, title: notes.append((title, text)), stop,
+                                     lambda: False, first_delay=0)
+        time.sleep(1.2)
+        errors = [line for line in logs if line.startswith("公告：检查时出错")]
+        out["记不上\"已提醒\"（settings.json 写不进去）：同一条这次运行只弹一次，不会每分钟弹"] = (
+            notes == [("Evo 公告", "重要：写不进设置")])
+        out["出错日志带上错误类型和文件名，同样的错只写一次"] = (
+            len(errors) == 1 and "PermissionError" in errors[0] and "settings.json" in errors[0])
+    finally:
+        stop.set()
+        notice_check.wake.set()
+        notice_check.mark_notified = real
+        evo_app.NOTICE_ERROR_WAIT = saved
+
+
 def main():
     print("开发者公告（和检查新版本共用开关、读公告、显示规则、托盘提醒、提示条）")
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -260,6 +290,7 @@ def main():
         show_checks(out, base)
         panel_checks(out)
         tray_checks(out, base)
+        tray_error_checks(out)
     finally:
         notice_check.URLS, panel_app.app.config["DB"] = urls, db
         server.shutdown()
