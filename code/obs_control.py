@@ -496,8 +496,8 @@ class ObsRecording:
 
     STATUS_SECONDS = 5  # 对局中多久问一次 OBS 还在不在录
     START_SECONDS = 15  # 让 OBS 开始以后等它真的开始录多久
-    FIND_WAIT_SECONDS = 2.0  # 停录后原路径找不到文件时（如插件按游戏名移走并重命名），最多等多久再找
-    FIND_POLL_SECONDS = 0.2
+    FIND_WAIT_SECONDS = 0.5  # 停录后原路径找不到文件时（如插件按游戏名移走并重命名），最多等多久再找
+    FIND_POLL_SECONDS = 0.1
     LABEL = "OBS"  # 日志里"存好了 …（OBS 录的…）"：内置 OBS（obs_engine.EmbeddedRecording）写"内置 OBS"
     # OBS 的设置窗口开着时，"开始录"它收下了（回答成功）、但不开始，也不说为什么（2026-11-29 用户打游戏时碰到：
     # Evo 等了 15 秒报"超时"，OBS 的日志里那时正好在改设置）
@@ -635,7 +635,7 @@ class ObsRecording:
         return Path(path) if path else None
 
     def _find_moved(self, source, min_mtime=None):
-        """原路径找不到时，在原文件夹及一级子目录里按原文件名主干找回被插件移动/重命名后的文件。"""
+        """原路径找不到时，在原文件夹及一级子目录（再深层如二级子目录不找，Hadowplay 等插件只建一级子目录）里找回被移动/重命名的文件。"""
         if not source.stem:
             return None
         parent = source.parent
@@ -654,8 +654,10 @@ class ObsRecording:
                 with os.scandir(folder) as it:
                     for entry in it:
                         p = Path(entry.path)
-                        # 先在内存里按后缀和文件名主干筛一遍，命中了再去 stat，目录里文件再多也很快
+                        # 先在内存里按后缀、原文件名主干筛选并排除回放缓存（Replay），命中了再去 stat，目录里文件再多也很快
                         if p.suffix.lower() != suffix or stem not in p.stem:
+                            continue
+                        if "replay" not in stem.lower() and "replay" in p.stem.lower():
                             continue
                         try:
                             if not entry.is_file():

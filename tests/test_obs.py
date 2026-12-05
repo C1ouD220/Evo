@@ -687,6 +687,28 @@ def edge_checks(tmp):
     os.utime(stale_moved, (old_ts, old_ts))
     rec.FIND_WAIT_SECONDS = 0.1
     out["早于开录时间的陈旧文件：不会误认"] = rec._resolve_output(stale_raw) is None
+
+    # 同一秒同时保存的回放缓存（Replay <同时间戳>）即使修改时间更新，也不会被误拿
+    same_sec_raw = plugin_root / "2026-12-06 00-09-30.mp4"
+    same_sec_moved = game_dir / "Apex Legends_2026-12-06 00-09-30.mp4"
+    same_sec_replay = game_dir / "Apex Legends_Replay 2026-12-06 00-09-30.mp4"
+    now_ts = time.time()
+    same_sec_moved.write_bytes(b"match")
+    same_sec_replay.write_bytes(b"replay")
+    os.utime(same_sec_moved, (now_ts, now_ts))
+    os.utime(same_sec_replay, (now_ts + 5, now_ts + 5))
+    out["同秒保存的回放缓存（Replay）：即使更新更长也不会误拿"] = (
+        rec._resolve_output(same_sec_raw) == same_sec_moved and same_sec_replay.exists())
+
+    # 多个非 Replay 候选都含同一主干时，优先选修改时间更新的那个
+    tie_raw = plugin_root / "2026-12-06 00-20-00.mp4"
+    tie_older = plugin_root / "2026-12-06 00-20-00_a.mp4"
+    tie_newer = game_dir / "Apex Legends_2026-12-06 00-20-00_b.mp4"
+    tie_older.write_bytes(b"older")
+    tie_newer.write_bytes(b"newer")
+    os.utime(tie_older, (now_ts, now_ts))
+    os.utime(tie_newer, (now_ts + 5, now_ts + 5))
+    out["多个同主干候选（非 Replay）：优先选修改时间更新的"] = rec._resolve_output(tie_raw) == tie_newer
     return out
 
 
