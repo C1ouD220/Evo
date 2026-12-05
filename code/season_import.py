@@ -26,12 +26,15 @@ def stop():
 
 
 def until():
-    """录到什么时候；没开、设置坏了返回 None。"""
+    """录到什么时候；没开、设置坏了返回 None。带时区的写法（手改、别的程序写的）换算成本地时间再去掉时区——
+    不然 remaining() 拿 datetime.now() 减会抛 TypeError：面板每一页 500，记录程序主循环里
+    seasons.check_mode 那一步也会抛出去（2026-12-06）。"""
     value = app_settings.get(UNTIL_KEY)
     try:
-        return datetime.fromisoformat(value) if value else None
+        moment = datetime.fromisoformat(value) if value else None
     except (TypeError, ValueError):
         return None
+    return moment.astimezone().replace(tzinfo=None) if moment and moment.tzinfo else moment
 
 
 def remaining(now=None):

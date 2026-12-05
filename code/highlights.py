@@ -336,10 +336,16 @@ def keyframes(ffmpeg, video):
 # ---------- 切 ----------
 
 def read_meta(video):
+    """录像旁边同名 .json 的内容；没有、打不开、不是字典都返回 None。
+
+    2026-12-06 加的类型检查：以前 json.loads 的结果原样返回，录像文件夹里混进别的工具写的 `.json`
+    （或者玩家手改成列表/字符串）时，`is_clip` 一 `.get` 就抛 AttributeError——录像页整页 500、
+    播放页 500、点"保存高光"也 500，而且 `prune_unmatched` / `enforce_limit` 会一起停。"""
     try:
-        return json.loads(Path(video).with_suffix(".json").read_text(encoding="utf-8"))
+        data = json.loads(Path(video).with_suffix(".json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+    return data if isinstance(data, dict) else None
 
 
 def is_clip(meta):

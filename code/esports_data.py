@@ -155,10 +155,11 @@ def clean_event(raw):
         return None
     if raw.get("type") not in TYPES or start is None or end is None or end <= start or not isinstance(teams, list):
         return None
-    names = []
+    names, seen = [], set()
     for team in teams:
         team = _text(team, 40)
-        if team is not None and team not in names:
+        if team is not None and team not in seen:  # 用 set 判重：以前是 `team not in names` 线性查，
+            seen.add(team)                          # teams 不封顶时是二次方（80000 个能跑 70 秒，2026-12-06）
             names.append(team)
     event = {"id": eid, "name": name, "type": raw["type"], "stage": stage, "start": start.isoformat(),
              "end": end.isoformat(), "teams": names[:60]}
