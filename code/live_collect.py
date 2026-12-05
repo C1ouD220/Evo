@@ -1206,22 +1206,32 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
         log("已手动停止。")
     finally:
         now = datetime.now()
-        summary.finish()
-        summary.catch_up()
-        in_match.stop(now)
-        recording.close()  # 还在录的拼完，等后台拼 MP4 做完
-        other.leave()
-        post.finish()
-        pool.close()  # 素材池：等后台把对局中的截图写完
-        meter.finish(total())
-        aspect.reset()
-        seasons.stop(now)
-        speed.stop()
-        camera.release()
-        dx_warnings.detach()
-        conn.close()
+
+        def step(what, action):
+            """收尾时一步出错不能把后面全跳过（2026-12-06）：以前是一条线串下来的，`summary.finish()` 一抛，
+            后面的停录像、交数据、关数据库全被跳过——内置 OBS 停不下来、这一局的右上角数据也没交出去。"""
+            try:
+                return action()
+            except Exception as e:  # noqa: BLE001
+                log(f"收尾：{what}出错（{e!r}），接着收别的")
+                return None
+
+        step("停录像、拼 MP4", recording.close)  # 先停录像：最花时间，也最不该被跳过
+        step("收总结页", summary.finish)
+        step("补读总结页", summary.catch_up)
+        step("收对局中那一局", lambda: in_match.stop(now))
+        step("收大厅、经验值页", other.leave)
+        step("交这一局的数据", post.finish)
+        step("收素材池", pool.close)
+        step("收占用统计", lambda: meter.finish(total()))
+        step("收游戏画面比例", aspect.reset)
+        step("收赛季", lambda: seasons.stop(now))
+        step("收速度", speed.stop)
+        step("关截屏", camera.release)
+        step("摘掉 dxcam 的日志", dx_warnings.detach)
+        step("关数据库", conn.close)
         left = sum(1 for p in run_dir.rglob("*") if p.is_file() and p.suffix.lower() in (".png", ".jpg"))
-        screenshots.prune(run_dir)  # 删掉空的分类文件夹；一张截图都没留下时，这次记录的文件夹也删掉
+        step("删空的分类文件夹", lambda: screenshots.prune(run_dir))  # 删掉空的分类文件夹；一张截图都没留下时，这次记录的文件夹也删掉
         saved = total()
         per_call = f"（平均每次 {engine.busy / engine.calls:.2f} 秒）" if engine.calls else ""
         notes = [f"{feed.stale} 次没有新画面，沿用上一张"] if feed.stale else []
