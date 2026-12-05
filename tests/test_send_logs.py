@@ -108,6 +108,10 @@ def pack_checks(info):
     me = os.environ.get("USERNAME") or Path.home().name
     out[f"用户名不在 C:\\Users 下面时也换掉（D:\\{me}\\Evo Tracker Data\\…）"] = (
         send_logs.mask_user(f"D:\\{me}\\Evo Tracker Data\\logs\\evo.log") == "D:\\***\\Evo Tracker Data\\logs\\evo.log")
+    # 只换"夹在路径分隔符之间"的那一段：用户名恰好是 Evo / admin 这类常见词时，正文里同样的字不能一起换掉
+    # （否则日志没法看了，2026-12-06 自动审查的意见）
+    said = f"这里是正文，提到了 {me} 这个名字，但不是路径"
+    out[f"正文里出现同样的字（{me}）不动，只换路径里那一段"] = send_logs.mask_user(said) == said
 
     tmp = Path(tempfile.mkdtemp(prefix="evo-logs-"))
     write_logs(tmp)
