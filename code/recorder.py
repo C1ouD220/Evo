@@ -381,7 +381,7 @@ def enforce_limit(out_dir, max_bytes, log=print):
     videos = sorted(video_files(out_dir), key=lambda p: p.stat().st_mtime)
     hide_sidecars(videos)  # 以前录的旁边的 .json、.jpg 也藏起来（#12）
     total = sum(p.stat().st_size for p in videos)
-    removed = []
+    removed, stuck = [], []
     for video in videos:
         if total <= max_bytes:
             break
@@ -393,7 +393,7 @@ def enforce_limit(out_dir, max_bytes, log=print):
         except OSError as e:
             # 面板正在放、或者玩家自己的播放器开着这个 MP4 时删不掉：跳过它、下次再删。
             # 以前这里没包 try，一次删不掉就把后台线程带走（日志里什么都没有），录像上限形同虚设（2026-12-06）
-            log(f"录像：删不掉 {video.name}（{e}），跳过")
+            stuck.append(f"{video.name}（{e}）")
             continue
         total -= size
         for path in (video.with_suffix(".json"), video.with_suffix(".jpg")):  # 事件、缩略图
@@ -402,6 +402,9 @@ def enforce_limit(out_dir, max_bytes, log=print):
             except OSError:
                 pass
         removed.append(video)
+    if stuck:  # 合成一行：整个文件夹都删不掉时（比如没有权限）不至于每局刷几十行
+        more = " 等" if len(stuck) > 2 else ""
+        log(f"录像：{len(stuck)} 个删不掉（可能正在播放），跳过、下次再删：{'；'.join(stuck[:2])}{more}")
     if removed:
         log(f"录像：超过上限 {max_bytes / 2 ** 30:.0f} GB，删掉最旧的 {len(removed)} 个")
     return removed

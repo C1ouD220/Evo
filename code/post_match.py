@@ -770,8 +770,9 @@ class PostMatch:
         elif map_rotation.enabled():
             path = _db_file(self.conn)
             if path:
-                # daemon=True（2026-12-06）：这个线程可能正在等地图轮换（`map_rotation` 最多 15 秒，走备用线路再翻倍），
-                # 不是 daemon 的话游戏关了进程还不退——托盘一直显示"正在记录"，也不会启动新的记录子进程
+                # daemon=True（2026-12-06）：记录子进程退出时不等这个线程（它可能还在下载地图轮换，单次最多 15 秒，
+                # 直连不通还要走备用线路）。不设也不会卡住：托盘停记录时最多等子进程 60 秒就强制结束。
+                # 代价：下载还没完就关了游戏的话，这一局的地图不补了（以后也不会再补，留空）
                 threading.Thread(target=fill_map_later, args=(path, match_id, row["mode"], window, self.log),
                                  name="fill-map", daemon=True).start()
 

@@ -146,6 +146,19 @@ def pure_checks(tmp):
     out[f"超过上限：删不掉的那一条跳过、后面照删（删了 {[p.name for p in locked_removed]}）"] = (
         [p.name for p in locked_removed] == ["new.mp4"] and (month / "old.mp4").exists()
         and not (month / "new.mp4").exists())
+    # 好几个删不掉时日志只写一行（整个文件夹都删不掉时不至于每局刷几十行）
+    for i, (name, size) in enumerate((("old2", 300), ("new2", 200))):
+        video = month / f"{name}.mp4"
+        video.write_bytes(b"\0" * size)
+        t = time.time() - 500 + i * 10
+        os.utime(video, (t, t))
+    logs = []
+    with open(month / "old.mp4", "rb"), open(month / "old2.mp4", "rb"):
+        locked_removed = recorder.enforce_limit(lib, 400, log=logs.append)
+    stuck_lines = [line for line in logs if "删不掉" in line]
+    out[f"好几个删不掉时日志只写一行（{len(stuck_lines)} 行，删了 {[p.name for p in locked_removed]}）"] = (
+        [p.name for p in locked_removed] == ["new2.mp4"] and len(stuck_lines) == 1
+        and "2 个删不掉" in stuck_lines[0] and "old.mp4" in stuck_lines[0] and "old2.mp4" in stuck_lines[0])
     return out
 
 
