@@ -91,7 +91,7 @@ _playing_lock = threading.Lock()
 # 训练赛积分（/esports/scrims，2026-12-01，和 APEX DATA TOOLBOX · 薄荷佬合作）
 SCRIMS_LIVE = 75 * 60  # 秒：最新的一场最后一局开始以后这么久以内算"进行中"（他的文件里没有状态这一项，先按时间猜，见 todo.md）
 SCRIMS_STALE = 3600  # 秒：统计服务器这么久没从他网站上问成功，写"更新异常"
-SCRIMS_POWERED_URL = "https://bohedata.site"  # 页面最底下的署名点了打开的（他要求至少一个能点到官网的入口）
+SCRIMS_POWERED_URL = "https://www.bohedata.site/"  # 页面最底下的署名点了打开的（他要求至少一个能点到官网的入口；12-05 换成带 www 的，不带的已经解析不到）
 EVENT_CODE_RE = re.compile(r"\s+[0-9a-f]{6}$")  # "INTL LAN cb8203" 末尾的编号（好读的名字等他给）
 log = logging.getLogger("evo")
 _status = {"at": 0.0, "found": {}}  # 上次查到的：{选手 id: live_status 的结果}

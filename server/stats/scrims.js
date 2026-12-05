@@ -1,4 +1,4 @@
-// 训练赛积分（GET /v1/scrims，2026-12-01 用户决定）：和 B站数据区博主薄荷佬（APEX DATA TOOLBOX，https://bohedata.site）合作，
+// 训练赛积分（GET /v1/scrims，2026-12-01 用户决定）：和 B站数据区博主薄荷佬（APEX DATA TOOLBOX，https://www.bohedata.site/）合作，
 // Evo 电竞页的「训练赛积分」子页展示他整理的 Eternal 职业训练赛积分（code/scrims_data.py、panel_esports.scrims）。
 //
 // - 数据：他网站上公开的 weekly_pulse_eternal_live.json（UPSTREAM）。他同意由 Evo 的服务器定时读、转存一份给 Evo 玩家，

@@ -157,7 +157,7 @@ def checks():
     out["队名只当纯文字显示"] = "<b>坏名字</b>" not in first and "&lt;b&gt;坏名字&lt;/b&gt;" in first
     badge = between(first, '<footer class="pw">', "</footer>")
     out["页面最底下：Powered by APEX DATA TOOLBOX 薄荷佬，点了用浏览器打开他的网站，不是普通的超链接样式"] = (
-        'href="https://bohedata.site"' in badge and 'target="_blank"' in badge and "Powered by" in badge
+        'href="https://www.bohedata.site/"' in badge and 'target="_blank"' in badge and "Powered by" in badge
         and "APEX DATA TOOLBOX" in badge and "薄荷佬" in badge and "text-link" not in badge
         and first.index('<footer class="pw">') > first.index("</table>"))
     out["写上游来源：Eternal 职业训练赛"] = "Eternal 职业训练赛" in words
