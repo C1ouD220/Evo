@@ -160,6 +160,31 @@ def pure_checks(tmp):
     out[f"好几个删不掉时日志只写一行（{len(stuck_lines)} 行，删了 {[p.name for p in locked_removed]}）"] = (
         [p.name for p in locked_removed] == ["new2.mp4"] and len(stuck_lines) == 1
         and "2 个删不掉" in stuck_lines[0] and "old.mp4" in stuck_lines[0] and "old2.mp4" in stuck_lines[0])
+
+    # 2026-12-06：片段搬到「highlights」文件夹以后，硬盘上限这一套也得看得到它们——
+    # 算进已用的空间、从最旧的删起，自己剪的（快速剪辑）照旧不删
+    lib = tmp / "lib-highlights"
+    import highlights  # 这个文件里都是用到时才导入（和别的检查函数一样）
+    month, hl = lib / "2026-11", lib / highlights.HIGHLIGHT_DIR
+    month.mkdir(parents=True)
+    hl.mkdir(parents=True)
+    for i, (path, size, meta) in enumerate([
+            (hl / "a_击杀1.mp4", 300, {"highlight": {"of": "a.mp4", "kind": "kill"}}),   # 最旧：删
+            (hl / "b_剪辑1.mp4", 200, {"highlight": {"of": "b.mp4", "kind": "edit"}}),   # 自己剪的：不删
+            (month / "b.mp4", 100, {})]):
+        path.write_bytes(b"\0" * size)
+        path.with_suffix(".json").write_text(json.dumps(meta), encoding="utf-8")
+        t = time.time() - 1000 + i * 10
+        os.utime(path, (t, t))
+    videos_hl = recorder.video_files(lib)
+    listed_hl = sorted({p.parent.name for p in videos_hl})
+    removed = recorder.enforce_limit(lib, 400, log=lambda *_: None)
+    out[f"超过上限：「highlights」里的片段也列得到（{listed_hl}，{len(videos_hl)} 个）、算进已用的空间、"
+        f"从最旧的删起，自己剪的照旧不删"] = (
+        listed_hl == sorted({"2026-11", highlights.HIGHLIGHT_DIR}) and len(videos_hl) == 3
+        and [p.name for p in removed] == ["a_击杀1.mp4"]
+        and not (hl / "a_击杀1.json").exists() and recorder.kept(hl / "b_剪辑1.mp4")
+        and (hl / "b_剪辑1.mp4").exists() and (month / "b.mp4").exists())
     return out
 
 
