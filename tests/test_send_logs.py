@@ -104,6 +104,10 @@ def pack_checks(info):
              "E:\\Evo Tracker Data\\logs": "E:\\Evo Tracker Data\\logs", "C:\\Program Files\\Evo": "C:\\Program Files\\Evo"}
     out["路径里的 Windows 用户名换成 ***（反斜杠、正斜杠、JSON 里的双反斜杠、带空格），别的路径不动"] = all(
         send_logs.mask_user(k) == v for k, v in cases.items())
+    # 2026-12-06：数据文件夹默认就在程序旁边，装在 D:\<用户名>\Evo 的玩家以前整条路径带着真实姓名传上去
+    me = os.environ.get("USERNAME") or Path.home().name
+    out[f"用户名不在 C:\\Users 下面时也换掉（D:\\{me}\\Evo Tracker Data\\…）"] = (
+        send_logs.mask_user(f"D:\\{me}\\Evo Tracker Data\\logs\\evo.log") == "D:\\***\\Evo Tracker Data\\logs\\evo.log")
 
     tmp = Path(tempfile.mkdtemp(prefix="evo-logs-"))
     write_logs(tmp)
