@@ -2541,14 +2541,14 @@ def update_channel():
     app_settings.set_value(mirrorchyan.CHANNEL_KEY, choice)
     typed = request.form.get("cdk", "").strip()
     if request.form.get("clear") == "1":
-        app_settings.set_value(mirrorchyan.CDK_KEY, None)
+        mirrorchyan.clear_cdk()  # 加密文件和以前明文的都删（2026-12-06 起 CDK 不再明文存 settings.json）
         app_settings.set_value(mirrorchyan.CHECK_KEY, None)
         return setting_saved("已清除 Mirror酱 CDK", anchor="#h-update", reload=True)
     if choice == "cn" and typed:
         key = mirrorchyan.clean_cdk(typed)
         if key is None:
             return setting_saved("没有保存：CDK 的格式不对（不能有空格，最长 128 个字符）", error=True, anchor="#h-update")
-        app_settings.set_value(mirrorchyan.CDK_KEY, key)
+        mirrorchyan.save_cdk(key)  # 加密存到数据文件夹，不写进 settings.json（2026-12-06）
         result = mirrorchyan.check_cdk(key)
         if result["ok"]:
             return setting_saved("已改用国内渠道，CDK 有效" + (f"，到 {result['expires']} 到期" if result["expires"] else ""),

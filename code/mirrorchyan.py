@@ -40,9 +40,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime
+from pathlib import Path
 
 import app_settings
-from storage import APP_VERSION
+import secret_store
+from storage import APP_VERSION, DB_PATH
 
 API = os.environ.get("EVO_MIRRORCHYAN_URL", "https://mirrorchyan.com/api/resources/Evo/latest")
 # 用 EVO_MIRRORCHYAN_URL 换成本机的测试地址时，也接受从同一台主机（http 也行）下载，方便不联网测试
@@ -51,6 +53,7 @@ PARAMS = {"os": "windows", "arch": "amd64", "user_agent": "evo_desktop"}  # user
 # 设置页"了解 Mirror酱"：Mirror酱 上 Evo 的页面（source 让 Mirror酱 统计玩家从哪里点进去付费的）
 PAGE = "https://mirrorchyan.com/zh/projects?rid=Evo&source=evo_settings"
 CHANNEL_KEY, CDK_KEY, CHECK_KEY = "update_channel", "mirrorchyan_cdk", "mirrorchyan_cdk_check"
+CDK_FILE = "mirrorchyan_cdk.bin"  # 数据库旁边：CDK 加密后的文件（CDK_KEY 那项只在老版本里是明文，现在只留空）
 NOTICE_KEY = "mirrorchyan_notice_off"  # 设置页点"国内渠道"时弹出的说明，点过"不再提示"就是 True
 TIMEOUT = 15  # 秒，和检查 latest.json 一样
 MAX_BYTES = 256 * 1024  # 回答里有更新日志，一般几 KB
@@ -82,10 +85,38 @@ def channel():
     return "cn" if app_settings.get(CHANNEL_KEY) == "cn" else "global"
 
 
+def _cdk_path():
+    """CDK 加密文件放哪：数据库旁边（和 B站登录的 bilibili_login.bin 一样，见 secret_store.py）。"""
+    return Path(DB_PATH).parent / CDK_FILE
+
+
 def cdk():
-    """玩家填的 CDK；没填返回 None。"""
-    value = app_settings.get(CDK_KEY)
-    return value.strip() if isinstance(value, str) and value.strip() else None
+    """玩家填的 CDK；没填返回 None。
+
+    2026-12-06 起存在数据文件夹里、用 Windows 的数据保护加密（和 B站/斗鱼登录一样）：CDK 是玩家花钱买的，
+    以前明文存在 settings.json 里，备份或拷走数据文件夹时会把付费密钥一起带走。"""
+    found = secret_store.load(_cdk_path())
+    value = found.get("cdk") if isinstance(found, dict) else None
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    # 以前明文存在 settings.json 的 mirrorchyan_cdk：搬到加密文件里，然后把明文那一项删掉
+    legacy = app_settings.get(CDK_KEY)
+    if isinstance(legacy, str) and legacy.strip():
+        save_cdk(legacy.strip())
+        return legacy.strip()
+    return None
+
+
+def save_cdk(key):
+    """存 CDK：加密写到数据文件夹，不写进 settings.json（顺手把以前明文那项删掉）。"""
+    secret_store.save(_cdk_path(), {"cdk": key})
+    app_settings.set_value(CDK_KEY, None)
+
+
+def clear_cdk():
+    """清除 CDK：加密文件和以前明文的都删。"""
+    secret_store.forget(_cdk_path())
+    app_settings.set_value(CDK_KEY, None)
 
 
 def clean_cdk(text):

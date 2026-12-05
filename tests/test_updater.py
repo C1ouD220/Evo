@@ -864,7 +864,7 @@ def start_guard_checks(base):
             lambda: updater.start_download(old), "不用更新")
         out["国际渠道没有安装包信息：点立即更新报错，不能下"] = raises(
             lambda: updater.start_download({**latest, "download": None}), "不能从国际渠道一键更新")
-        app_settings.set_value(mirrorchyan.CDK_KEY, None)
+        mirrorchyan.clear_cdk()
         out["国内渠道没填 CDK：点立即更新报错，不能下"] = raises(
             lambda: updater.start_download(latest, "cn"), "CDK")
     return out
