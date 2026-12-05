@@ -557,7 +557,7 @@ function headerInt(request, name, [low, high]) {
 async function putBackup(env, request, me) {
   const device = request.headers.get("X-Evo-Device") || "";
   if (!DEVICE.test(device)) return fail("bad_request");
-  if (device !== me.session.device) return fail("signed_out", 401);
+  if (device !== me.session.device) return fail("device_mismatch", 401);
   const body = await readCapped(request, MAX_BACKUP);
   if (body === null) return fail("too_big", 413);
   if (body.length < 18 || body[0] !== 0x1f || body[1] !== 0x8b) return fail("bad_request");  // 不是 gzip

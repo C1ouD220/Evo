@@ -51,6 +51,7 @@ class Server:
         cls.logins = []         # 登录请求的内容
         cls.nick_at = {}        # 账户编号 → 上次改昵称的时刻（毫秒；注册时那个不算）
         cls.now_ms = None       # 冒充的"现在"（毫秒）；None 是真的现在
+        cls.device_mismatch = False  # True：传备份时当我们是"另一台电脑"（回 401 device_mismatch）
 
 
 NICK_WAIT_MS = 30 * 86400 * 1000  # 昵称 30 天只能改一次（2026-12-05 用户定的，和 worker.js 一样）
@@ -143,6 +144,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             Server.tokens = {k: v for k, v in Server.tokens.items() if v != me["id"]}
             return self._send(200, {"ok": True, "backups": n})
         if method == "PUT" and url.path == "/v1/backup":
+            if Server.device_mismatch:  # 2026-12-06：设备编号对不上，和"钥匙失效"分开回
+                return self._send(401, {"ok": False, "error": "device_mismatch"})
             head = {k: self.headers.get(k) for k in ("X-Evo-Device", "X-Evo-Label", "X-Evo-Matches", "X-Evo-Last",
                                                     "X-Evo-Version", "X-Evo-Schema", "Content-Type")}
             Server.backups[(me["id"], head["X-Evo-Device"], "2026-12-01")] = (raw, head)
@@ -291,6 +294,24 @@ def backup_checks():
                                                  and head["X-Evo-Schema"] == str(storage.SCHEMA_VERSION)
                                                  and urllib.parse.unquote(head["X-Evo-Label"]) == account.device_label())
     out["传上去的和本机打的包一样"] = sent == data
+    # 2026-12-06：设备编号对不上 != 登录失效。以前服务器把这一种也回 signed_out，客户端收到 401 就把本机的
+    # 登录信息删了——玩家被登出、还得重新收验证码，真正的原因也被掩盖成"还没登录"
+    Server.device_mismatch = True
+    with mock.patch.object(game_detect, "game_running", return_value=False):
+        try:
+            cloud_backup.backup_now(force=True)
+        except account.AccountError as e:
+            said = str(e)
+        else:
+            said = ""
+    Server.device_mismatch = False
+    with mock.patch.object(game_detect, "game_running", return_value=False):
+        try:
+            retried = cloud_backup.backup_now(force=True)
+        except account.AccountError:
+            retried = None
+    out["设备编号对不上：写明原因、不退出登录；编号恢复了照常能传（2026-12-06）"] = (
+        "备份编号" in said and account.state() is not None and (retried or {}).get("ok") is True)
     last = cloud_backup.last()
     out["记下上次传的"] = last["hash"] == info["hash"] and last["matches"] == 4 and last["day"] == "2026-12-01"
     calls = len(Server.calls)

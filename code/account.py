@@ -49,6 +49,9 @@ ERRORS = {
     "too_many_tries": "输错太多次，这个验证码作废了，重新发一个",
     "bad_request": "请求的格式不对",
     "signed_out": "登录已失效，请重新登录",
+    # 2026-12-06：和"钥匙失效"分开。这台电脑的备份编号和登录时那台不一样（换过数据文件夹、清过 settings.json、
+    # 重装过），钥匙本身还是好的，只是这份备份不能记在这把钥匙名下
+    "device_mismatch": "这台电脑的备份编号和登录时的不一样（换过数据文件夹或重装过），重新登录一次就好",
     "bad_nickname": "昵称不能是空的",
     "nickname_too_long": f"昵称最多 {NICK_MAX} 个字",
     "nickname_wait": "昵称 30 天只能改一次",  # 2026-12-05 用户定的（组队大厅会公开昵称）；服务器带上 until 时写哪天能再改
@@ -172,7 +175,9 @@ def call(method, path, body=None, data=None, headers=None, raw=False, timeout=TI
             reply = json.loads(e.read(MAX_REPLY).decode("utf-8"))
         except (OSError, ValueError):
             reply = {}
-        if e.code == 401 and signed:
+        if e.code == 401 and signed and not (isinstance(reply, dict) and reply.get("error") == "device_mismatch"):
+            # 只有"钥匙真的失效了"才删本机的登录信息。设备编号对不上时钥匙是好的，删了就得重新收验证码，
+            # 还会把真正的原因掩盖成"还没登录"（2026-12-06；服务器为此把这一种从 signed_out 改成 device_mismatch）
             forget()
         raise _error(reply, e.code) from e
     except OSError as e:
