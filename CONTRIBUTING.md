@@ -57,9 +57,9 @@ Evo/
 ├── config/        # 识别规则、多语言关键字与参照模板（config/templates/）
 ├── panel/         # 本地 Web 面板模板（panel/templates/）与静态资源（panel/static/）
 ├── server/        # Cloudflare Workers 服务端（account / community / pool / squad / stats / team；relay/ 是香港备用线路的 Caddy 转发配置）
-├── tools/         # 构建打包（evo.spec, build.py, evo.iss）、发布与 code_map.py 等开发脚本
+├── tools/         # 构建打包（evo.spec, build.py, evo.iss）、发布等开发脚本
 ├── tests/         # Python 自动化测试（run_all.py 与 test_*.py）
-├── docs/          # 架构、识别经验、测试 SOP、审 PR SOP 与代码地图（docs/代码地图.md）
+├── docs/          # 架构、识别经验、测试 SOP 与审 PR SOP
 └── release/       # 发版说明与更新内容模板
 ```
 
@@ -111,7 +111,6 @@ node server/team/test.mjs
 - 运行单项测试（以独立单元或页面逻辑测试为例）：
   ```powershell
   python tests/test_mode_stats.py
-  python tests/test_code_map.py
   ```
 - 运行模型相关或全量测试（全量约 4 分钟，维护者发版时会跑）：
   ```powershell
@@ -121,11 +120,6 @@ node server/team/test.mjs
 - 什么时候跑哪一档，见 [docs/测试SOP.md](docs/测试SOP.md)。
 - **关于跳过（`SKIP_CODE = 3`）**：缺少本地 `captures/` 的测试会返回退出码 `3` 并显示 `⏭ 跳过`。请注意「跳过不等于通过」；在 PR 中汇报测试结果时，请写明哪些测试实际通过、哪些因缺少截图跳过。
 - **模块隔离要求**：测试可以 `import` 项目代码，但 **`code/` 绝不能 `import tests`**（否则 PyInstaller 会将测试打包进安装包）。
-
-### 4. 新增或重命名文件后的代码地图登记
-
-- Evo 使用 `tools/code_map.py` 检查纳入 git 的每个文件都被 `SECTIONS` 里的某一条认领：`code/`、`tools/` 和根目录文档每个文件单独一行、带一句说明；其余多数按通配或整个文件夹认领（如 `tests/test_*.py`、`config/`、`docs/`、`server/squad/`），新加同类文件不用改，新建文件夹时要加一条。
-- 如果你新增、删除或重命名了 `code/`、`tools/` 或根目录文档，请同步更新 `tools/code_map.py` 的 `SECTIONS`，并为 `.py` 文件顶部补充简短的一句话中文 docstring，再运行 `python tools/code_map.py` 更新 `docs/代码地图.md`（若仅在本地检查分组是否遗漏，可运行 `python tools/code_map.py --check`）。
 
 ---
 
