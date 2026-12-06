@@ -122,6 +122,14 @@ def save_png(path, frame):
     cv2.imencode(".png", frame)[1].tofile(path)
 
 
+def drop_shot(path):
+    """截图没存下时把这个（可能写了一半的）文件删掉：留着只会变成战绩页上的一个坏图标（2026-12-06）。"""
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 class SummaryWatcher:
     """总结页：名次、击杀/助攻/击倒、伤害都读到了，并且连续两次相同（名次会晚 1–2 秒滑进来，数字也可能有动画），
     就保存截图、把这一局写进数据库（冠军的总结页没有名次：其他数字连续两次相同、顶部是"捍卫者"就算读全）。还没读全就离开了、等太久、或者停止记录时，用读得最全的一次存下，标记"待确认"
@@ -258,7 +266,11 @@ class SummaryWatcher:
             image_path.parent.mkdir(parents=True, exist_ok=True)
             save_png(image_path, frame)
         except OSError as e:
-            self.log(f"           ⚠ 总结页的截图没存下（{e}），这一局照样记着（同一页再读到时还会试一次）")
+            # 截图没存下时把这一局的截图位置清空（2026-12-06）：不然战绩页按这个位置去找一个不存在的文件，
+            # 显示的是个坏图标。之后又读到同一页、补全数字时如果这次存下了，位置会照原路径写回去
+            self.log(f"           ⚠ 总结页的截图没存下（{e}），这一局照样记着，截图位置先清空")
+            drop_shot(image_path)
+            storage.update_match(self.conn, match_id, {"evidence_path": None})
         readings, scores = summary_readings(results, skip)
         storage.save_readings(self.conn, match_id, SOURCE_SUMMARY, readings, f"{when:%Y-%m-%d %H:%M:%S}", scores)
         self.saved += 1
@@ -315,8 +327,18 @@ class SummaryWatcher:
         skip = skip_fields(self.cfg, mode)
         if numbers_changed:
             problems = summary_problems(merged)
-            save_png(self.last_saved_image, frame)
-            fields = summary_to_match(merged, problems, None, self.last_saved_image, mode, skip)
+            # 补的那张截图也可能存不下（磁盘满、被杀毒软件锁住、目录没权限）。以前这里没包 try：一个 OSError 冲出
+            # 主循环，记录进程整个被带走，连这次补上的项也一起丢了（2026-12-06）。现在失败只记日志，项照样写进库；
+            # 截图位置清空（tofile 已经把这一格截断了，留着就是坏图标）。位置照旧记在 self.last_saved_image 里，
+            # 以后某一页存下了会照原路径写回去
+            shot_kept = True
+            try:
+                save_png(self.last_saved_image, frame)
+            except OSError as e:
+                shot_kept = False
+                self.log(f"           ⚠ 补全时总结页的截图没存下（{e}），补上的项照常写进库，截图位置清空")
+                drop_shot(self.last_saved_image)
+            fields = summary_to_match(merged, problems, None, self.last_saved_image if shot_kept else None, mode, skip)
             del fields["ended_at"]
             fields.pop("mode", None)
         else:
