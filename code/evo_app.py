@@ -597,6 +597,9 @@ class PanelServer:
             if self._window is not None and self._window.is_alive():
                 self._focus.set()  # 已经开着：调到最前面
                 return url
+            import notice_center  # 新开窗口（不是调到前面）：窗口画的第一页弹公告卡片（2026-12-07 用户定的）
+
+            notice_center.request_open()
             if self._no_webview2 and not webview2.available():  # 用户后来自己装好了，就照常打开窗口
                 webbrowser.open(url)
                 return url

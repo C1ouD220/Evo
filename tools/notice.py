@@ -1,6 +1,6 @@
-"""发开发者公告：Evo 窗口顶部显示，重要的再用托盘通知提醒一次（格式和 Evo 怎么读见 code/notice_check.py）。
+"""发开发者公告：在 Evo 窗口的公告卡片里显示（notice_center.py），重要的再用托盘通知提醒一次（格式和 Evo 怎么读见 code/notice_check.py）。
 
-    python tools/notice.py "公告正文"                          发一条普通公告（只在 Evo 窗口里显示）
+    python tools/notice.py "公告正文"                          发一条普通公告（只在 Evo 的公告卡片里显示）
     python tools/notice.py "公告正文" --important              重要公告：也用托盘通知提醒一次（Apex 开着时等关了游戏再弹）
         可以加：--link https://evotracker.cn/……（只能是自己的网站）、--until 2026-11-05（过了这天不显示）、
                 --versions "<=0.5.0"（只给这些版本看，逗号隔开的都要满足，如 ">=0.5.1,<0.6.0"）

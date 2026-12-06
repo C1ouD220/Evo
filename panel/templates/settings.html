@@ -607,6 +607,13 @@
           {{ upd.actions(job, newest) }}
         </div>
       </div>
+      {# 公告卡片（_notice_center.html）：点了"在新版本更新之前保持关闭"以后，从这里还能打开看 #}
+      <div class="setting">
+        <div class="setting-text">
+          <div class="setting-name" id="notice-center-name">公告和更新日志</div>
+        </div>
+        <button type="button" class="btn" data-notice-center-open aria-haspopup="dialog" aria-describedby="notice-center-name">查看</button>
+      </div>
     </section>
 
     <p class="setting-desc coming">每局结束后的通知、性能模式等功能还在开发中，做好后会出现在这里。</p>
