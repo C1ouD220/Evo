@@ -173,6 +173,58 @@ def beep_time(ffmpeg, path):
     return None
 
 
+def favorite_checks(tmp):
+    """收藏覆盖整局和高光，超过容量或不满足保留条件时照样保留。"""
+    from unittest.mock import patch
+
+    import highlights
+
+    month = tmp / "favorite-library" / "2026-12"
+    month.mkdir(parents=True)
+    full, clip, orphan, legacy, unknown = [month / f"{name}.mp4" for name in
+                                           ("match", "match_击杀1", "missing_击杀1", "legacy", "unknown")]
+    for video in (full, clip, orphan, legacy, unknown):
+        video.write_bytes(b"mp4")
+    recorder.write_sidecar(full, {"events": [{"t": 1, "kind": "dead"}]})
+    recorder.write_sidecar(clip, {"highlight": {"of": full.name, "kind": "kill"}})
+    recorder.write_sidecar(orphan, {"highlight": {"of": "missing.mp4", "kind": "kill"}})
+    unknown.with_suffix(".json").write_text("{", encoding="utf-8")
+    marker = full.with_suffix(".favorite")
+    missing_full = orphan.with_name("missing.mp4")
+    with recorder.library_lock(full):
+        recorder.set_favorite(full, True)
+        recorder.set_favorite(full, True)
+        recorder.set_favorite(missing_full, True)
+    rules = {"enabled": True, "events": ["champion"], "min_kills": 1}
+    quiet = lambda *_: None
+
+    out = {"收藏标记是隐藏的，同一局重复收藏也能读出": recorder.is_favorite(full) and recorder.is_hidden(marker)}
+    out["按条件清理：已收藏的落地成盒录像也保留"] = highlights.prune_unmatched(full, rules, log=quiet) and full.exists()
+    with recorder.library_lock(full):
+        recorder.set_favorite(full, False)
+
+    def finish_highlights(*args):
+        with recorder.library_lock(full):
+            recorder.set_favorite(full, True)
+        return [clip]
+
+    with patch.object(highlights, "save", side_effect=finish_highlights) as save:
+        clips = highlights.keep_only(None, full, {}, log=quiet)
+    out["只录高光：剪高光期间收藏的整局仍然保留"] = save.called and clips == [clip] and full.exists()
+    with patch.object(highlights, "save", return_value=[]):
+        clips = highlights.keep_only(None, full, {}, log=quiet)
+    out["只录高光：没有高光时仍然保留收藏的整局"] = clips == [] and full.exists()
+
+    removed = recorder.enforce_limit(month.parent, 0, log=quiet)
+    out["超过容量：收藏的整局、片段及只有片段的局保留；无法确认归属时保留；无 .json 的旧录像照常清理"] = (
+        removed == [legacy] and all(video.exists() for video in (full, clip, orphan, unknown)))
+    with recorder.library_lock(full):
+        recorder.set_favorite(full, False)
+    removed = recorder.enforce_limit(month.parent, 0, log=quiet)
+    out["取消收藏后：整局及其高光恢复自动清理"] = set(removed) == {full, clip} and orphan.exists()
+    return out
+
+
 def make_test_video(ffmpeg, folder, codec="h264", seconds=9.0, beep_at=5.0):
     """合成一段像内置 OBS 录的测试录像，放在 folder\\2026-11\\：testsrc2 640×360 60 帧，显卡编码、B 帧、每 2 秒一个关键帧，
     第 beep_at 秒嘀一声（AAC），+faststart（和内置 OBS 录完转 MP4 时一样）；旁边的 .json 照内置 OBS 写（倒地 1.6 秒、击杀 5.6 秒）。
@@ -1417,6 +1469,7 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         tmp = Path(folder)
         checks = pure_checks(tmp)
+        checks.update(favorite_checks(tmp))
         checks.update(highlight_checks())
         checks.update(match_checks(tmp))
         checks.update(mode_filter_checks(tmp))

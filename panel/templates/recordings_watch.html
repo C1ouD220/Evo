@@ -8,9 +8,10 @@
    整局录像上"保存高光"（已经存过的不能再点，用户定的） #}
 
 {% block content %}
+{% set favorite_filter = '1' if favorites_only else none %}
 <section class="card rec-watch" aria-labelledby="h-watch">
   <div class="rec-watch-head">
-    <a class="btn-text rec-back" href="{{ url_for('recordings.page') }}">
+    <a class="btn-text rec-back" href="{{ url_for('recordings.page', favorites=favorite_filter) }}">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg>
       录像
     </a>
@@ -121,7 +122,7 @@
   <section class="rec-edit" id="rec-edit" aria-labelledby="h-edit" hidden
            data-keys="{{ edit.keyframes | tojson | forceescape }}" data-suggested="{{ edit.suggested | tojson | forceescape }}"
            data-max="{{ edit.max_pieces }}" data-min="{{ edit.min_seconds }}" data-v="{{ item.id }}"
-           data-action="{{ url_for('recordings.save_edit') }}" data-token="{{ token }}">
+           data-action="{{ url_for('recordings.save_edit', favorites=favorite_filter) }}" data-token="{{ token }}">
     <div class="rec-edit-head">
       <div>
         <h3 id="h-edit">快速剪辑</h3>
@@ -221,11 +222,12 @@
       <h3 id="h-clips">{{ '高光和剪辑' if clips | selectattr('clip.edit') | list else '高光片段' }}{% if clips %} <span class="num muted">{{ clips | length }}</span>{% endif %}</h3>
       {% if clips %}<span class="note">共 <span class="num">{{ clip_total }}</span> · <span class="num">{{ clip_size }}</span></span>{% endif %}
       <div class="rec-clips-actions">
-        {% if item.clip and full_id %}<a class="btn" href="{{ url_for('recordings.watch', v=full_id) }}">看整局</a>{% endif %}
+        {% if item.clip and full_id %}<a class="btn" href="{{ url_for('recordings.watch', v=full_id, favorites=favorite_filter) }}">看整局</a>{% endif %}
         {% if can_save %}
         <form method="post" action="{{ url_for('recordings.save_clips') }}" id="rec-save-clips">
           <input type="hidden" name="token" value="{{ token }}">
           <input type="hidden" name="v" value="{{ item.id }}">
+          {% if favorites_only %}<input type="hidden" name="favorites" value="1">{% endif %}
           <button type="submit" class="btn" {{ 'disabled' if saved_auto }}>{{ '已保存高光' if saved_auto else '保存高光' }}</button>
         </form>
         {% endif %}
@@ -236,7 +238,7 @@
     <ul class="rec-clip-grid" role="list">
       {% for c in clips %}{% set now = c.id == item.id %}
       <li>
-        <a class="rec-clip{{ ' current' if now }}" href="{{ url_for('recordings.watch', v=c.id) }}"{% if now %} aria-current="page"{% endif %}>
+        <a class="rec-clip{{ ' current' if now }}" href="{{ url_for('recordings.watch', v=c.id, favorites=favorite_filter) }}"{% if now %} aria-current="page"{% endif %}>
           <span class="rec-clip-thumb">
             <img src="{{ url_for('recordings.thumb', v=c.id) }}" alt="" width="240" height="135" loading="lazy" onerror="this.classList.add('missing')">
             <span class="rec-duration num">{{ c.clock }}</span>
@@ -271,6 +273,7 @@
           data-confirm="{{ ('确定删除这个剪辑吗？' if item.clip.edit else '确定删除这一段高光吗？') ~ item.path.name ~ '（' ~ item.size_text ~ '）会从电脑上删掉，不能恢复。' }}">
       <input type="hidden" name="token" value="{{ token }}">
       <input type="hidden" name="v" value="{{ item.id }}">
+      {% if favorites_only %}<input type="hidden" name="favorites" value="1">{% endif %}
       {% if full_id or others %}<input type="hidden" name="back" value="{{ full_id or others[0].id }}">{% endif %}
       <button type="submit" class="btn btn-danger">{{ '删除这个剪辑' if item.clip.edit else '删除这一段' }}</button>
     </form>
@@ -279,6 +282,7 @@
           data-confirm="{{ '确定删除这个录像吗？' ~ item.path.name ~ '（' ~ item.size_text ~ '）会从电脑上删掉，不能恢复。' ~ ('高光片段不删，还留着。' if clips else '') }}">
       <input type="hidden" name="token" value="{{ token }}">
       <input type="hidden" name="v" value="{{ item.id }}">
+      {% if favorites_only %}<input type="hidden" name="favorites" value="1">{% endif %}
       <button type="submit" class="btn btn-danger">删除</button>
     </form>
     {% endif %}

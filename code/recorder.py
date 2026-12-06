@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import sys
+from contextlib import contextmanager
 from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
@@ -365,19 +366,77 @@ def video_files(out_dir):
     return [p for p in Path(out_dir).glob("*/*.mp4") if not p.parent.name.startswith(TEMP_PREFIX)]
 
 
+def group_path(video, meta):
+    """一局的整局录像路径。高光的 highlight.of 只接受同一月份文件夹里的 MP4 文件名。"""
+    video = Path(video)
+    highlight = meta.get("highlight") if isinstance(meta, dict) else None
+    name = highlight.get("of") if isinstance(highlight, dict) else None
+    if isinstance(name, str) and re.fullmatch(r'[^\\/:*?"<>|\x00-\x1f]+\.mp4', name, re.IGNORECASE):
+        return video.with_name(name)
+    return video
+
+
+def is_favorite(full):
+    """整局旁边的收藏标记也保护它的片段，只有高光时也能收藏。"""
+    try:
+        Path(full).with_suffix(".favorite").lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def set_favorite(full, enabled):
+    """调用方持有 library_lock：收藏标记独立于会被赛后识别更新的 .json。"""
+    marker = Path(full).with_suffix(".favorite")
+    if not enabled:
+        marker.unlink(missing_ok=True)
+        return
+    try:
+        with marker.open("xb"):
+            pass
+    except FileExistsError:
+        return
+    set_hidden(marker)
+
+
+@contextmanager
+def library_lock(video):
+    """面板和录像进程共用录像目录下的锁，让收藏与最后一次删除检查排队。锁不可用时由调用方报错或跳过。"""
+    import msvcrt
+
+    lock_path = Path(video).parent.parent / ".evo-recordings.lock"
+    with lock_path.open("a+b") as lock:
+        set_hidden(lock_path)
+        lock.seek(0)
+        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        try:
+            yield
+        finally:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+
+
 def kept(video):
-    """玩家自己剪的（快速剪辑，旁边 .json 的 highlight.kind 是 KEEP_KIND）：超过上限时不自动删。"""
+    """超过上限时保留已收藏的整局和片段、快速剪辑，以及暂时无法确认归属的录像。"""
     try:
         meta = json.loads(Path(video).with_suffix(".json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return is_favorite(video)
     except (OSError, ValueError):
-        return False
-    hl = meta.get("highlight") if isinstance(meta, dict) else None
-    return isinstance(hl, dict) and hl.get("kind") == KEEP_KIND
+        return True
+    if not isinstance(meta, dict):
+        return True
+    hl = meta.get("highlight")
+    if hl is None:
+        return is_favorite(video)
+    if not isinstance(hl, dict) or hl.get("kind") == KEEP_KIND:
+        return True
+    group = group_path(video, meta)
+    return group == Path(video) or is_favorite(group)
 
 
 def enforce_limit(out_dir, max_bytes, log=print):
     """录像文件夹超过上限时，从最旧的录像删起（MP4 和同名的 .json、.jpg 一起删），直到不超过。返回删掉的 MP4。
-    玩家自己剪的（快速剪辑，kept）算进已用的空间，但不删（2026-11-26 用户定的：很可能要留着分享），只删整局和自动剪的高光。"""
+    快速剪辑与收藏的整局及片段算进已用的空间，清理时跳过。"""
     videos = sorted(video_files(out_dir), key=lambda p: p.stat().st_mtime)
     hide_sidecars(videos)  # 以前录的旁边的 .json、.jpg 也藏起来（#12）
     total = sum(p.stat().st_size for p in videos)
@@ -385,22 +444,23 @@ def enforce_limit(out_dir, max_bytes, log=print):
     for video in videos:
         if total <= max_bytes:
             break
-        if kept(video):
-            continue
         try:
-            size = video.stat().st_size
-            video.unlink()
+            with library_lock(video):
+                if kept(video):
+                    continue
+                size = video.stat().st_size
+                video.unlink()
+                for path in (video.with_suffix(".json"), video.with_suffix(".jpg")):  # 事件、缩略图
+                    try:
+                        path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
         except OSError as e:
             # 面板正在放、或者玩家自己的播放器开着这个 MP4 时删不掉：跳过它、下次再删。
             # 以前这里没包 try，一次删不掉就把后台线程带走（日志里什么都没有），录像上限形同虚设（2026-12-06）
             stuck.append(f"{video.name}（{e}）")
             continue
         total -= size
-        for path in (video.with_suffix(".json"), video.with_suffix(".jpg")):  # 事件、缩略图
-            try:
-                path.unlink(missing_ok=True)
-            except OSError:
-                pass
         removed.append(video)
     if stuck:  # 合成一行：整个文件夹都删不掉时（比如没有权限）不至于每局刷几十行
         more = " 等" if len(stuck) > 2 else ""

@@ -337,7 +337,7 @@
     <input type="hidden" name="token" value="{{ token }}">
     <div class="setting-text">
       <label class="setting-name" for="rec-limit">硬盘上限</label>
-      <div class="setting-desc" id="rec-limit-desc">当前有 <span class="num">{{ rec.count }}</span> 个录像，共 <span class="num">{{ rec.used }}</span>{% if rec.free %}，{{ rec.free }}{% endif %}。超过上限时，录完一局从最旧的删起</div>
+      <div class="setting-desc" id="rec-limit-desc">当前有 <span class="num">{{ rec.count }}</span> 个录像，共 <span class="num">{{ rec.used }}</span>{% if rec.free %}，{{ rec.free }}{% endif %}。超过上限时，录完一局从最旧的删起，跳过收藏和快速剪辑</div>
       {{ note(rec, "limit") }}
       <div class="setting-desc autosave-status" id="rec-limit-status" data-autosave-status role="status" aria-live="polite"></div>
     </div>

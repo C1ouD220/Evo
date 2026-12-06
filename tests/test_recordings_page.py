@@ -331,6 +331,55 @@ def clip_checks(client, token, base, conn):
     return out
 
 
+def favorite_checks(client, token, base):
+    base = base / "favorites"
+    full = make_recording(base, NOW, "收藏整局", 60)
+    clip = make_clip(full, "击杀1", 1, 1, 5, 15)
+    clip_source = make_recording(base, NOW - timedelta(hours=1), "只有高光", 60)
+    only_clip = make_clip(clip_source, "击杀1", 1, 1, 5, 15, started=NOW - timedelta(hours=1))
+    clip_source.unlink()
+    ordinary = make_recording(base, NOW - timedelta(hours=2), "旧录像", 60, sidecar=False)
+    group = f"{full.parent.name}/{full.stem}"
+    clip_group = f"{clip_source.parent.name}/{clip_source.stem}"
+    ordinary_group = f"{ordinary.parent.name}/{ordinary.stem}"
+
+    def post(gid, value="1", **fields):
+        return client.post("/recordings/favorite", data={"g": gid, "favorite": value, **fields})
+
+    def shown():
+        raw = client.get("/recordings?favorites=1").get_data(as_text=True)
+        return [html.unescape(g) for g in re.findall(r'<li data-group="([^"]+)"', raw)]
+
+    out = {}
+    with mock.patch.object(panel_recordings, "folder", return_value=base):
+        denied = post(group)
+        bad_value = post(group, "yes", token=token)
+        missing = post("../outside", token=token)
+        out["录像收藏：没有口令、非法状态或无效路径均不能收藏"] = (
+            denied.status_code == 403 and bad_value.status_code == 400
+            and missing.status_code == 302 and shown() == [])
+        star = post(group, token=token)
+        retry = post(group, token=token)
+        post(clip_group, token=token)
+        post(ordinary_group, token=token)
+        out["录像收藏：按对局筛选，整局、只有高光和没有 .json 的旧录像都能收藏，重试不反转状态"] = (
+            star.status_code == retry.status_code == 302 and shown() == [group, clip_group, ordinary_group])
+        with mock.patch.object(recorder, "is_favorite", side_effect=PermissionError):
+            unavailable = client.get("/recordings")
+        out["录像收藏：收藏状态读不到时仍能查看录像，并写明原因"] = (
+            unavailable.status_code == 200 and "收藏状态读不到" in unavailable.get_data(as_text=True))
+        r = post(ordinary_group, "0", token=token, favorites="1")
+        out["录像收藏：取消后留在收藏筛选，录像文件仍存在"] = (
+            r.headers.get("Location") == "/recordings?favorites=1" and shown() == [group, clip_group] and ordinary.exists())
+        client.post("/recordings/delete", data={"v": group, "token": token})
+        out["录像收藏：手动删整局后仍保护同局片段，有片段的收藏卡继续显示"] = (
+            not full.exists() and clip.exists() and group in shown())
+        client.post("/recordings/delete-many", data={"g": [group, clip_group], "token": token})
+        out["录像收藏：手动删整张卡后移除收藏记录，普通录像保留"] = (
+            not clip.exists() and not only_clip.exists() and ordinary.exists() and not list(base.glob("*/*.favorite")))
+    return out
+
+
 def bulk_delete_checks(client, token, base):
     """列表页的"批量删除"（2026-11-29）：每张卡片一个勾选框（值是这一局的 id，带上多大、几段高光、几个剪辑），
     勾的每一局连同高光片段、快速剪辑一起删；没勾的不动；id 不对的不理；有文件删不掉时那一局留着、说出来。"""
@@ -1307,6 +1356,7 @@ def checks(extra=None):
     out.update(edit_page_checks(client, token, base))
     out.update(show_checks(client, token, base))
     out.update(bulk_delete_checks(client, token, base))
+    out.update(favorite_checks(client, token, base))
 
     r = client.post("/recordings/delete", data={"v": rid})
     still = new.exists()

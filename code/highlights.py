@@ -147,17 +147,18 @@ def matches_keep(events, rules):
 
 def prune_unmatched(video, rules, log=print):
     """整局模式开启了保留条件时：读 .json 里的事件，满足任一条件保留（返回 True），否则删掉整局 MP4 及旁边的 .json、.jpg
-    （返回 False）。读不到 .json（如未完成录像）时不删。"""
+    （返回 False）。读不到 .json（如未完成录像）或已收藏时不删。"""
     if not rules or not rules.get("enabled"):
         return True
     video = Path(video)
     meta = read_meta(video)
-    if meta is None or is_clip(meta):
+    if not isinstance(meta, dict) or is_clip(meta):
         return True
     if matches_keep(meta.get("events") or [], rules):
         return True
     try:
-        _remove(video)
+        if not _remove(video):
+            return True
     except OSError as e:
         log(f"录像：这一局没满足保留条件（{describe_keep(rules)}），整局删不掉（{e}），留着")
         return True
@@ -369,8 +370,13 @@ def glob_escape(text):
 
 
 def _remove(path):
-    for p in (path, path.with_suffix(".json"), path.with_suffix(".jpg")):
-        p.unlink(missing_ok=True)
+    """收尾自动删除整局之前再检查收藏状态，留给面板的响应时间不包含剪高光。"""
+    with recorder.library_lock(path):
+        if recorder.is_favorite(path):
+            return False
+        for p in (path, path.with_suffix(".json"), path.with_suffix(".jpg")):
+            p.unlink(missing_ok=True)
+        return True
 
 
 def save(ffmpeg, video, picked, log=print):
@@ -428,10 +434,9 @@ def save(ffmpeg, video, picked, log=print):
             **{k: meta.get(k) for k in ("options", "encoder", "b_frames", "size", "bitrate", "audio")},
             **({"black": True} if meta.get("black") else {}),  # 整局录出来是黑的（录像页标出来）
         }
+        clip_meta["duration"] = round(recorder.mp4_duration(part) or end - start, 2)
         recorder.write_sidecar(out, clip_meta)
         part.replace(out)  # 先写好 .json 再改名：面板看到这个 MP4 时它已经是一段高光
-        clip_meta["duration"] = round(recorder.mp4_duration(out) or end - start, 2)
-        recorder.write_sidecar(out, clip_meta)
         main = next(e for e in seg["hits"] if e["kind"] == kind)
         recorder.make_thumbnail(ffmpeg, out, min(max(0.0, main["t"] - start - 1), clip_meta["duration"]))
         clips.append(out)
@@ -443,27 +448,22 @@ def save(ffmpeg, video, picked, log=print):
 def keep_only(ffmpeg, video, picked, log=print):
     """录制模式"只录高光"：切出高光以后删掉整局（MP4 和旁边的 .json、.jpg）。一个勾了的事件都没有：整局也删掉
     （2026-12-01 用户改的，反馈版 #43"选了只录高光，还是有几百 MB 的整局录像"；2026-11-21 定的是整局留着）；
-    切不成留着。返回片段的路径。"""
+    切不成或整局已收藏时留着。返回片段的路径。"""
     video = Path(video)
     try:
         clips = save(ffmpeg, video, picked, log)
     except HighlightError as e:
         log(f"录像：剪高光没成（{e}），整局留着")
         return []
-    if not clips:
-        try:
-            _remove(video)
-        except OSError as e:
-            log(f"录像：这一局没有勾了的事件，整局删不掉（{e}），留着")
-            return []
-        log(f"录像：这一局没有勾了的事件，录制模式是只录高光，整局删了（{video.name}）")
-        return []
     try:
-        _remove(video)
+        if not _remove(video):
+            return clips
     except OSError as e:
-        log(f"录像：高光存好了，整局删不掉（{e}），留着")
+        reason = "高光存好了" if clips else "这一局没有勾了的事件"
+        log(f"录像：{reason}，整局删不掉（{e}），留着")
         return clips
-    log(f"录像：只录高光，整局删了（{video.name}）")
+    reason = "只录高光" if clips else "这一局没有勾了的事件，录制模式是只录高光"
+    log(f"录像：{reason}，整局删了（{video.name}）")
     return clips
 
 
@@ -565,10 +565,9 @@ def save_edit(ffmpeg, video, pieces, log=print):
         **{k: meta.get(k) for k in ("options", "encoder", "b_frames", "size", "bitrate", "audio")},
         **({"black": True} if meta.get("black") else {}),
     }
+    clip_meta["duration"] = round(recorder.mp4_duration(part) or at, 2)
     recorder.write_sidecar(out, clip_meta)
     part.replace(out)  # 先写好 .json 再改名：面板看到这个 MP4 时它已经是一个剪辑
-    clip_meta["duration"] = round(recorder.mp4_duration(out) or at, 2)
-    recorder.write_sidecar(out, clip_meta)
     recorder.make_thumbnail(ffmpeg, out, min(recorder.thumbnail_time(sorted(mapped, key=lambda e: e["t"]), clip_meta["duration"]),
                                              max(0.0, clip_meta["duration"] - 0.1)))
     log(f"录像：剪好了 {out.name}（{len(cuts)} 段，共 {clip_meta['duration']:.0f} 秒）")
