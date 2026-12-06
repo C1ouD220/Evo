@@ -529,8 +529,8 @@ def recording_checks(tmp, ffmpeg):
     finally:
         obs.close()
     moved_meta = json.loads(mp4.with_suffix(".json").read_text(encoding="utf-8")) if mp4 else {}
-    out[f"插件把录像移到游戏名子目录并改名：找回并转成 MP4（{mp4 and mp4.name}），只删当次文件、不删回放文件"] = (
-        mp4 is not None and mp4.exists() and not moved_file.exists() and replay_file.exists()
+    out[f"插件把录像移到游戏名子目录并改名：找回并转成 MP4（{mp4 and mp4.name}），保留找回源、不删回放文件"] = (
+        mp4 is not None and mp4.exists() and moved_file.exists() and replay_file.exists()
         and moved_meta.get("obs", {}).get("file") == moved_file.name
         and any("相邻位置找回" in line for line in logs))
     return out
@@ -659,19 +659,22 @@ def edge_checks(tmp):
     out["插件延迟 0.15s 将文件重命名移到子目录：等待后找回（不误拿 Replay 文件）"] = (
         resolved == moved_path and replay_path.exists())
 
-    # 靶场（abort）也会清理被插件移走的当次录像，不动回放文件
-    ranged_moved = FakeObs(output=raw_path)
+    # abort 只删除 OBS 明确交出的原路径，即使有同名恢复候选也不猜删。
+    exact_source = plugin_root / "abort.mp4"
+    exact_source.write_bytes(b"exact")
+    guessed_source = game_dir / "Apex Legends_abort.mp4"
+    guessed_source.write_bytes(b"candidate")
+    ranged_moved = FakeObs(output=exact_source)
     ranged_moved.start()
     try:
         rec_abort = obs_control.ObsRecording("ffmpeg.exe", recorder.Options(), tmp / "range_moved", log=lambda s: None,
                                              settings={"recording_obs": {"port": ranged_moved.port, "password": PASSWORD}})
-        rec_abort.FIND_WAIT_SECONDS = 0.2
         rec_abort.start()
         rec_abort.abort()
     finally:
         ranged_moved.close()
-    out["靶场被插件移走（abort）：也能找回并只删当次文件，不删回放文件"] = (
-        not moved_path.exists() and replay_path.exists())
+    out["靶场 abort：只删 OBS 明确交出的原路径，不误删整理目录里的候选"] = (
+        not exact_source.exists() and guessed_source.exists())
 
     # 同目录重命名（只开文件名整理、不开子目录时）也能找回
     inplace = plugin_root / "Apex Legends_2026-12-05 15-00-00.mp4"
@@ -708,7 +711,7 @@ def edge_checks(tmp):
     tie_newer.write_bytes(b"newer")
     os.utime(tie_older, (now_ts, now_ts))
     os.utime(tie_newer, (now_ts + 5, now_ts + 5))
-    out["多个同主干候选（非 Replay）：优先选修改时间更新的"] = rec._resolve_output(tie_raw) == tie_newer
+    out["多个同主干候选：拒绝猜测，不按修改时间选择"] = rec._resolve_output(tie_raw) is None
     return out
 
 

@@ -634,50 +634,74 @@ class ObsRecording:
             client.close()
         return Path(path) if path else None
 
-    def _find_moved(self, source, min_mtime=None):
-        """原路径找不到时，在原文件夹及一级子目录（再深层如二级子目录不找，Hadowplay 等插件只建一级子目录）里找回被移动/重命名的文件。"""
-        if not source.stem:
+    @staticmethod
+    def _reparse(path):
+        """不进入符号链接、junction 或 Windows reparse point。"""
+        try:
+            info = os.stat(path, follow_symlinks=False)
+        except OSError:
             return None
-        parent = source.parent
-        if not parent.is_dir():
+        return bool(getattr(info, "st_file_attributes", 0) & 0x400)
+
+    def _find_moved(self, source, min_mtime=None):
+        """在原目录及一级普通子目录找唯一的、同后缀完整 stem 候选。"""
+        if not source.stem or self._reparse(source.parent) is not False or not source.parent.is_dir():
             return None
         stem, suffix = source.stem, source.suffix.lower()
-        dirs = [parent]
+        folders = [source.parent]
         try:
-            with os.scandir(parent) as it:
-                dirs.extend(Path(e.path) for e in it if e.is_dir(follow_symlinks=False))
+            with os.scandir(source.parent) as it:
+                for entry in it:
+                    if entry.is_symlink():
+                        continue
+                    reparse = self._reparse(entry.path)
+                    if reparse is None:
+                        return None
+                    if reparse:
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        folders.append(Path(entry.path))
         except OSError:
-            pass
+            return None
         found = []
-        for folder in dirs:
+        for folder in folders:
             try:
                 with os.scandir(folder) as it:
                     for entry in it:
-                        p = Path(entry.path)
-                        # 先在内存里按后缀、原文件名主干筛选并排除回放缓存（Replay），命中了再去 stat，目录里文件再多也很快
-                        if p.suffix.lower() != suffix or stem not in p.stem:
+                        if entry.is_symlink():
                             continue
-                        if "replay" not in stem.lower() and "replay" in p.stem.lower():
+                        reparse = self._reparse(entry.path)
+                        if reparse is None:
+                            return None
+                        if reparse or not entry.is_file(follow_symlinks=False):
+                            continue
+                        p = Path(entry.path)
+                        if p.suffix.lower() != suffix:
+                            continue
+                        candidate_stem = p.stem
+                        if not (candidate_stem == stem or candidate_stem.endswith("_" + stem)):
+                            continue
+                        # Preserve the existing Replay exclusion, but only when the source is not itself Replay.
+                        if "replay" not in stem.lower() and "replay" in candidate_stem.lower():
                             continue
                         try:
-                            if not entry.is_file():
-                                continue
-                            mtime = entry.stat().st_mtime
+                            mtime = entry.stat(follow_symlinks=False).st_mtime
                         except OSError:
-                            continue
+                            return None
                         if min_mtime is not None and mtime < min_mtime:
                             continue
-                        found.append((mtime, -len(p.name), p))
+                        found.append(p)
             except OSError:
-                continue
-        return max(found)[2] if found else None
+                return None
+        return found[0] if len(found) == 1 else None
 
     def _resolve_output(self, source):
-        """停录后找回录好的文件：先看原路径，找不到则短暂等待并在相邻目录按原文件名主干找回（兼容 Hadowplay 等自动整理插件）。"""
+        """先看 OBS 原路径；缺失时短暂等待唯一可信的相邻候选。"""
         if source is None:
             return None
         deadline = time.monotonic() + self.FIND_WAIT_SECONDS
-        min_mtime = self._started_ts - 60 if self._started_ts is not None else None
+        started_ts = getattr(self, "_started_ts", None)
+        min_mtime = started_ts - 60 if started_ts is not None else None
         while True:
             if source.is_file():
                 return source
@@ -700,7 +724,10 @@ class ObsRecording:
         if source != raw:
             self.log(f"录像：原位置找不到文件，已从相邻位置找回 {source}")
         if source.stat().st_size == 0:  # 刚开始录 OBS 就没了（它每隔几秒才往文件里写一次）：什么都没录到，空文件删掉
-            source.unlink(missing_ok=True)
+            if source == raw:
+                source.unlink(missing_ok=True)
+            else:
+                self.log(f"录像：找回的文件是空的，原文件保留在 {source}")
             self.log("录像：OBS 什么都没录到（刚开始录就停了）")
             return None
         info = info or {}
@@ -748,7 +775,10 @@ class ObsRecording:
         recorder.make_thumbnail(self.ffmpeg, out, recorder.thumbnail_time(meta["events"], meta["duration"]))
         recorder.write_sidecar(out, meta)
         try:
-            source.unlink()
+            if source == raw:
+                source.unlink()
+            else:
+                self.log(f"录像：找回的录像原文件保留在 {source}，未自动删除")
         except OSError as e:
             self.log(f"录像：OBS 那边的原文件删不掉（{e.strerror or e}），还在 {source}")
         early = f"，OBS 中途被停了，只有前 {meta['duration']:.0f} 秒" if self.lost else ""
@@ -763,11 +793,10 @@ class ObsRecording:
                 "在 Windows 设置 → 系统 → 屏幕 → 显示卡 里把 OBS 设成「节能」再试")
 
     def abort(self):
-        """不要这一段了（靶场，见 match_recording）：让 OBS 停下，删掉它录的文件（Evo 让它录的，和收进 Evo 以后删原文件一样）。"""
-        raw = self._stop()
-        target = self._resolve_output(raw) or raw
-        if target is not None:
+        """不要这一段了（靶场，见 match_recording）：只删 OBS 明确交出的原路径。"""
+        source = self._stop()
+        if source is not None:
             try:
-                target.unlink(missing_ok=True)
+                source.unlink(missing_ok=True)
             except OSError as e:
-                self.log(f"录像：OBS 那边的文件删不掉（{e.strerror or e}），还在 {target}")
+                self.log(f"录像：OBS 那边的文件删不掉（{e.strerror or e}），还在 {source}")
