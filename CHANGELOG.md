@@ -1,6 +1,6 @@
 # 更新日志
 
-Evo（for Apex Legends）各正式版本的玩家向更新记录，与 `release/更新内容.txt` 保持同步。测试版（版本号带 `b`）与完整开发记录见 [claude/progress.md](claude/progress.md)。
+Evo（for Apex Legends）各正式版本的玩家向更新记录，与 `release/更新内容.txt` 保持同步。
 
 ## [0.8.3] - 2026-12-05
 
