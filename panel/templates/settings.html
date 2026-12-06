@@ -316,7 +316,6 @@
             <button type="submit" class="btn">打开文件夹</button>
           </form>
           <a class="btn" href="{{ url_for('export') }}">导出全部 CSV</a>
-          <button type="button" class="btn btn-primary" id="phone-transfer-open" aria-haspopup="dialog">传到手机</button>
         </div>
       </div>
       {# 更改数据位置（data_move.py）：平时收起；点了"下一步"检查过一次，回到这一页时展开、显示结果 #}
@@ -368,6 +367,16 @@
         </div>
         {% endif %}
       </details>
+      {# 传到手机（phone_transfer.py、_phone_transfer.html）：安卓版 Evo Tracker 扫码，经局域网收到和"导出全部 CSV"同一份战绩 #}
+      <div class="setting">
+        <div class="setting-text">
+          <div class="setting-name">传到手机</div>
+          <div class="setting-desc">用安卓版 Evo Tracker（测试版）扫码，接收全部战绩。手机和电脑要连同一个 Wi-Fi</div>
+        </div>
+        <div class="setting-actions">
+          <button type="button" class="btn" id="phone-transfer-open" aria-haspopup="dialog">显示二维码</button>
+        </div>
+      </div>
       <div class="setting">
         <div class="setting-text">
           <div class="setting-name">截图</div>

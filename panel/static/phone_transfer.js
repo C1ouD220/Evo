@@ -43,7 +43,7 @@
       }
       const remaining = Math.ceil((deadline - Date.now()) / 1000);
       if (data.state !== "waiting" || remaining <= 0) {
-        finish("二维码已失效，请重新生成。", true);
+        finish("二维码已失效，请重新生成。手机扫了却连不上的话，看看手机和电脑是不是连着同一个 Wi-Fi，或者 Windows 防火墙有没有拦住 Evo。", true);
         return;
       }
       timer = setTimeout(() => poll(id, deadline), 1000);

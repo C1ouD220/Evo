@@ -1,4 +1,7 @@
-"""设置页扫码传战绩：校验同一份 CSV、一次性凭证、取消和超时。"""
+"""设置页扫码传战绩：校验同一份 CSV、一次性凭证、取消和超时。
+
+弹窗 panel/static/phone_transfer.js、panel/templates/_phone_transfer.html 调的就是这里测的接口。
+"""
 
 import base64
 from contextlib import closing

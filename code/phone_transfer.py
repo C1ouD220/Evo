@@ -170,6 +170,7 @@ class Transfer:
             while self.state() == "waiting":
                 self.server.handle_request()
         finally:
-            self.server.server_close()
+            # 先清掉战绩再关端口：端口一关，内存里的这份 CSV 一定已经清了
             self.payload = b""
             self.connection = None
+            self.server.server_close()
