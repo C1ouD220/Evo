@@ -725,11 +725,11 @@ class ScreenWatcher:
             if screen is not None and self.keep_all:
                 name = f"{screen}_{now:%H%M%S}_enter.png"
                 self.enter_path = screenshots.path_for(self.run_dir, name)
-                self.enter_path.parent.mkdir(parents=True, exist_ok=True)
                 if _shot(self.enter_path, frame, self.log):
                     self.log(f"[{now:%H:%M:%S}] 进入{self._label(screen)}，已存截图")
                 else:
                     self.log(f"[{now:%H:%M:%S}] 进入{self._label(screen)}，截图没存下")
+                    self.enter_path = None  # 没存下：离开时别把一个不存在的位置交出去当证据
             elif screen is not None:
                 self.log(f"[{now:%H:%M:%S}] 进入{self._label(screen)}")
             self.current, self.frames, self.placement = screen, 0, None
@@ -754,7 +754,6 @@ class ScreenWatcher:
             if (self.frames > 1) if self.keep_all else read_last:
                 name = f"{self.current}_{last_time:%H%M%S}_leave.png"
                 path = screenshots.path_for(self.run_dir, name)
-                path.parent.mkdir(parents=True, exist_ok=True)
                 if _shot(path, last_frame, self.log):
                     self.log(f"[{last_time:%H:%M:%S}] 离开{self._label(self.current)}，已存最后一帧")
                 else:

@@ -90,6 +90,7 @@ def checks():
         out[f"重试 {app_settings.REPLACE_TRIES} 次仍失败：抛出原来那个 PermissionError"] = (
         isinstance(failed, PermissionError) and len(replace.calls) == app_settings.REPLACE_TRIES)
         out["写不进去时原来的 settings.json 一个字节都没动"] = path.read_text(encoding="utf-8") == before
+        out["写不进去时这次的临时文件删掉了（不留 settings.json.*.tmp）"] = not list(tmp.glob("*.tmp"))
 
         # 先 flush + fsync 再 replace
         events = []

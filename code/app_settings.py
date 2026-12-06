@@ -19,7 +19,7 @@ SETTINGS_PATH = DATA_DIR / "settings.json"
 _lock = threading.Lock()  # 托盘的后台线程和面板会同时写（如检查更新），一次只让一个改，免得互相覆盖
 REPLACE_TRIES = 5  # os.replace 失败（别的进程正开着这个文件）时试几次
 # 复核算过：3 次 × 30ms 只等 60ms，杀软/网盘占着文件 250ms 就写不进去，比原来的 write_text 还差；
-# 5 × 50ms = 最坏 250ms，够等到对方关掉，又不至于把界面卡住（只在写设置时发生）
+# 5 次、中间等 4 回 × 50ms = 最坏约 200 毫秒，够等到对方关掉，又不至于把界面卡住（只在写设置时发生）
 REPLACE_WAIT = 0.05  # 每次之间等多久（秒）：别的进程读完就关，等 50ms 足够，写设置不能卡住界面
 log = logging.getLogger("evo")
 
@@ -65,11 +65,6 @@ def _replace(temp):
             if attempt == REPLACE_TRIES - 1:
                 raise
             time.sleep(REPLACE_WAIT)
-    # 试完了还是换不过去：把这次留下的临时文件删掉（复核指出没人清），再把原来的异常抛出去
-    try:
-        temp.unlink(missing_ok=True)
-    except OSError:
-        pass
 
 
 def set_value(key, value):
@@ -80,5 +75,13 @@ def set_value(key, value):
         # 先写临时文件再换过去（原子）：写到一半断电 / 被杀，不会留下一个截断的 settings.json。
         # 名字带进程号：托盘、记录、窗口三个进程同时写时各有各的 .tmp，不会互相盖（以前共用 settings.json.tmp）
         temp = SETTINGS_PATH.with_name(f"{SETTINGS_PATH.name}.{os.getpid()}.tmp")
-        _write_temp(temp, json.dumps(data, ensure_ascii=False, indent=2))
-        _replace(temp)
+        try:
+            _write_temp(temp, json.dumps(data, ensure_ascii=False, indent=2))
+            _replace(temp)
+        except Exception:
+            # 写不进去（磁盘满、一直换不过去）：先删掉这次的临时文件，再把原来的异常抛出去，不留垃圾
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
