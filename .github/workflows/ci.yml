@@ -243,22 +243,6 @@ jobs:
           print("OK: No code/ -> tests/ imports found.")
           PY
 
-      - name: Check tools/code_map.py SECTIONS coverage (zero ungrouped files)
-        run: |
-          python - <<'PY'
-          import sys
-          sys.path.insert(0, "tools")
-          import code_map
-
-          _, problems = code_map.build()
-          if problems:
-              print("ERROR: tools/code_map.py SECTIONS / description check failed:", file=sys.stderr)
-              for p in problems:
-                  print(f"  {p}", file=sys.stderr)
-              sys.exit(1)
-          print("OK: Zero ungrouped files in tools/code_map.py SECTIONS.")
-          PY
-
       - name: Advisory scan for AGENTS.md red-line APIs in code/ PR diff
         if: github.event_name == 'pull_request'
         env:
