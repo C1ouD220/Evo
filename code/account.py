@@ -139,12 +139,17 @@ def device_id():
     settings.json 丢了、重装以后也还对得上，不用重新收验证码（2026-12-06 维护者提的）。
     没登录时用 settings.json 的 account_device，第一次用到时随机生成。"""
     data = _load()
-    for value in ((data or {}).get("device"), app_settings.get(DEVICE_KEY)):
-        if _is_device(value):
-            return value
-    value = secrets.token_hex(16)
-    app_settings.set_value(DEVICE_KEY, value)
-    if data is not None:  # 登录着但没有编号（老版本存的钥匙）：顺手补进 account_login.bin；写不进去也照样能用这一份
+    saved = (data or {}).get("device")
+    if _is_device(saved):
+        return saved
+    value = app_settings.get(DEVICE_KEY)
+    if not _is_device(value):
+        value = secrets.token_hex(16)
+        app_settings.set_value(DEVICE_KEY, value)
+    # 登录着、但 account_login.bin 里没有编号（老版本存的钥匙），或者和 settings 那份不一样：顺手补进去，
+    # 这样 settings.json 丢了也还对得上。复核指出以前在 settings 那条分支直接 return，只有"重新登录过"的人
+    # 才迁移，现役老玩家一个都没动（2026-12-06）。写不进去也照样能用这一份。
+    if data is not None and saved != value:
         try:
             _save({**data, "device": value})
         except OSError:

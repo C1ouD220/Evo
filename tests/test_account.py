@@ -221,6 +221,14 @@ def account_checks():
     out["登录：设备编号一起存进 account_login.bin（加密文件里看不到明文编号）"] = (
         (account._load() or {}).get("device") == sent["device"]
         and sent["device"].encode() not in account.STORE.read_bytes())
+    # 2026-12-06 复核指出的分支：老版本存的钥匙里没有 device，以前走到 settings 那条就直接 return、从没回写，
+    # 于是"settings.json 丢了也能备份"只对重新登录过的人生效。现在返回 settings 那份时也补写。
+    account._save({k: v for k, v in (account._load() or {}).items() if k != "device"})  # 退回老钥匙
+    got = account.device_id()                        # 这一次应该补进 bin
+    app_settings.set_value("account_device", None)   # settings.json 丢了
+    out["老钥匙（bin 里没有编号）：取一次就补写进去，settings.json 丢了也还是同一个编号"] = (
+        got == sent["device"] and (account._load() or {}).get("device") == got
+        and account.device_id() == got)
 
     out["改昵称：空的本机就挡掉"] = _raises(lambda: account.set_nickname("  "), "昵称不能是空的")
     out["改昵称：太长本机就挡掉"] = _raises(lambda: account.set_nickname("一" * 17), "昵称最多 16 个字")
