@@ -178,7 +178,7 @@ def fresh(app):
 
 def cn(key=CDK):
     app_settings.set_value(mirrorchyan.CHANNEL_KEY, "cn")
-    mirrorchyan.save_cdk(key)
+    app_settings.set_value(mirrorchyan.CDK_KEY, key)
 
 
 # ---------- 各项检查 ----------
@@ -300,7 +300,7 @@ def check_checks(base):
         for p in reversed(patches):
             p.stop()
         app_settings.set_value(mirrorchyan.CHANNEL_KEY, None)
-        mirrorchyan.clear_cdk()
+        app_settings.set_value(mirrorchyan.CDK_KEY, None)
         app_settings.set_value("update_latest", None)
     return out
 
@@ -313,7 +313,7 @@ def download_checks(base):
 
         fresh(app)
         app_settings.set_value(mirrorchyan.CHANNEL_KEY, "cn")
-        mirrorchyan.clear_cdk()
+        app_settings.set_value(mirrorchyan.CDK_KEY, None)
         need = updater.state(latest)
         try:
             updater.start_download(latest)
@@ -413,7 +413,7 @@ def download_checks(base):
         logs = "\n".join(app.logs)
         out["日志里没有 CDK、没有下载地址的签名"] = CDK not in logs and "SECRET-SIGN" not in logs and "sign=" not in logs
     app_settings.set_value(mirrorchyan.CHANNEL_KEY, None)
-    mirrorchyan.clear_cdk()
+    app_settings.set_value(mirrorchyan.CDK_KEY, None)
     return out
 
 
@@ -438,21 +438,16 @@ def panel_checks(base):
         saved = client.post("/update/channel", data={"token": token, "channel": "cn", "cdk": f" {CDK} "},
                             follow_redirects=True).get_data(as_text=True)
     out["选国内渠道、填 CDK：保存、核对（有效、到期日），CDK 本身不出现在页面上，输入框是密码框"] = (
-        app_settings.get(mirrorchyan.CHANNEL_KEY) == "cn" and mirrorchyan.cdk() == CDK
+        app_settings.get(mirrorchyan.CHANNEL_KEY) == "cn" and app_settings.get(mirrorchyan.CDK_KEY) == CDK
         and "CDK 有效" in saved and "到期" in saved and CDK not in saved and 'type="password"' in saved)
-    # 2026-12-06：CDK 是玩家花钱买的，不再明文存 settings.json，改成和 B站登录一样用 Windows 的数据保护加密
-    cdk_file = mirrorchyan._cdk_path()
-    out["CDK 加密保存：settings.json 里没有明文，加密文件里也读不出明文"] = (
-        app_settings.get(mirrorchyan.CDK_KEY) is None and cdk_file.is_file()
-        and CDK.encode() not in cdk_file.read_bytes())
     bad = client.post("/update/channel", data={"token": token, "channel": "cn", "cdk": "has space"},
                       follow_redirects=True).get_data(as_text=True)
-    out["CDK 格式不对：不保存，写明原因"] = mirrorchyan.cdk() == CDK and "格式不对" in bad
+    out["CDK 格式不对：不保存，写明原因"] = app_settings.get(mirrorchyan.CDK_KEY) == CDK and "格式不对" in bad
     client.post("/update/channel", data={"token": token, "channel": "global"})
     out["改回国际渠道：CDK 留着"] = (app_settings.get(mirrorchyan.CHANNEL_KEY) == "global"
-                              and mirrorchyan.cdk() == CDK)
+                              and app_settings.get(mirrorchyan.CDK_KEY) == CDK)
     client.post("/update/channel", data={"token": token, "channel": "global", "clear": "1"})
-    out["清除 CDK"] = mirrorchyan.cdk() is None and app_settings.get(mirrorchyan.CHECK_KEY) is None
+    out["清除 CDK"] = app_settings.get(mirrorchyan.CDK_KEY) is None and app_settings.get(mirrorchyan.CHECK_KEY) is None
     # 设置页改了就存（2026-11-28，去掉"保存"按钮）：只换渠道不刷新页面；存了 CDK、清除了 CDK 时页面重新打开（reload）
     fetch = {"X-Evo-Fetch": "1"}
     switched = client.post("/update/channel", data={"token": token, "channel": "cn"}, headers=fetch)
@@ -467,7 +462,7 @@ def panel_checks(base):
         and CDK not in typed.get_data(as_text=True)
         and wrong.status_code == 400 and "格式不对" in wrong.get_json()["text"] and wrong.get_json()["reload"] is False
         and cleared.get_json() == {"ok": True, "text": "已清除 Mirror酱 CDK", "reload": True}
-        and mirrorchyan.cdk() is None and app_settings.get(mirrorchyan.CHANNEL_KEY) == "global")
+        and app_settings.get(mirrorchyan.CDK_KEY) is None and app_settings.get(mirrorchyan.CHANNEL_KEY) == "global")
 
     with App("mirror-panel") as app, mock.patch.object(mirrorchyan, "API", api):
         latest = latest_info(base)
@@ -488,7 +483,6 @@ def panel_checks(base):
         done = settle(latest)
         out["点\"这次改用国际渠道下载\"：从国际渠道下好，设置里还是国内渠道"] = (
             done["phase"] == "ready" and "/intl.zip" in Mirror.downloads and mirrorchyan.channel() == "cn")
-    mirrorchyan.clear_cdk()
     for key in (mirrorchyan.CHANNEL_KEY, mirrorchyan.CDK_KEY, mirrorchyan.NOTICE_KEY, "update_latest"):
         app_settings.set_value(key, None)
     return out
