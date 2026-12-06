@@ -80,7 +80,7 @@ SECTIONS = [
         "code/sounds.py",
         "code/webview2.py", "code/update_check.py", "code/update_patch.py", "code/updater.py", "code/mirrorchyan.py",
         "code/telemetry.py", "code/pc_info.py", "code/notice_check.py", "code/net_route.py", "code/send_logs.py",
-        "code/installed.py",
+        "code/installed.py", "code/phone_transfer.py",
         ("server/stats/", "匿名统计的服务器（Cloudflare Worker + D1）：worker.js 收数据、给汇总（按天增量算），schema.sql 建表，"
                           "test.mjs 汇总的测试（node server/stats/test.mjs），logs.js 收设置页「发送日志」发来的压缩包（存进不公开的 R2，"
                           "测试 node server/stats/test_logs.mjs），feedback.js 反馈版（发帖、顶、举报，列表有缓存；表在 feedback.sql，"
