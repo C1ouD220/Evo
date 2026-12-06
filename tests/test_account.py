@@ -6,6 +6,8 @@
 - 登录钥匙失效（服务器回 401）：本机退出登录
 - 改昵称（本机先挡掉空的、太长的；30 天只能改一次，注册时的不算、改成一样的不算，没到时间说哪天能再改）、换邮箱、在别处改了昵称打开账户页时跟着变、退出、注销
 - 云备份：压缩包里是数据库和展示名；没变就不传；离上次不到 3 小时、Apex 开着都不传；带上设备编号、局数、表结构版本
+- 设备编号：登录时一起存进 account_login.bin，settings.json 里的丢了、重装以后也照样能备份；对不上时不退出登录
+  （401 device_mismatch），只提示在账户页退出登录再用邮箱验证码登录一次（2026-12-06）
 - 恢复：恢复前另存这台电脑的数据库、恢复后对局和展示名都回来；坏的备份不动这台电脑的数据库；Apex 开着不能恢复
 - 账户页：没登录是填邮箱登录；登录（建议的昵称）、换头像（传奇头像 + 颜色、自己的图片）、"打开 Evo 时先看"、立即备份、改昵称（点保存、先确认；改过以后输入框锁住、写哪天能再改）、退出；
   侧边栏的账户块跟着变；设置页不再有"账号"一栏
@@ -215,6 +217,10 @@ def account_checks():
     stored = account.STORE.read_bytes()
     out["登录钥匙用 Windows 加密存着（文件里看不到钥匙和邮箱）"] = (account.STORE.exists() and b"me@qq.com" not in stored
                                                      and account.token().encode() not in stored)
+    # 2026-12-06：设备编号登录时一起存进 account_login.bin（settings.json 丢了、重装以后也还对得上，不用重新收验证码）
+    out["登录：设备编号一起存进 account_login.bin（加密文件里看不到明文编号）"] = (
+        (account._load() or {}).get("device") == sent["device"]
+        and sent["device"].encode() not in account.STORE.read_bytes())
 
     out["改昵称：空的本机就挡掉"] = _raises(lambda: account.set_nickname("  "), "昵称不能是空的")
     out["改昵称：太长本机就挡掉"] = _raises(lambda: account.set_nickname("一" * 17), "昵称最多 16 个字")
@@ -312,6 +318,19 @@ def backup_checks():
             retried = None
     out["设备编号对不上：写明原因、不退出登录；编号恢复了照常能传（2026-12-06）"] = (
         "备份编号" in said and account.state() is not None and (retried or {}).get("ok") is True)
+    out["设备编号对不上：提示在账户页点「退出登录」，再用邮箱验证码登录一次"] = (
+        "在账户页点\"退出登录\"，再用邮箱验证码登录一次" in said)
+    # 2026-12-06 维护者要的：settings.json 里的设备编号丢了（换过数据文件夹、重装过）也照样能备份——
+    # 登录时一起存进 account_login.bin 的那份还在，不用重新收验证码
+    device = account.device_id()
+    app_settings.set_value(account.DEVICE_KEY, None)
+    with mock.patch.object(game_detect, "game_running", return_value=False):
+        loose = cloud_backup.backup_now(force=True)
+    out["settings.json 里的设备编号丢了：用 account_login.bin 里的那份，备份照样成功（2026-12-06）"] = (
+        (loose or {}).get("ok") is True and app_settings.get(account.DEVICE_KEY) is None
+        and account.device_id() == device
+        and Server.backups.get((me["id"], device, "2026-12-01")) is not None)
+    app_settings.set_value(account.DEVICE_KEY, device)
     last = cloud_backup.last()
     out["记下上次传的"] = last["hash"] == info["hash"] and last["matches"] == 4 and last["day"] == "2026-12-01"
     calls = len(Server.calls)
