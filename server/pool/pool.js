@@ -46,9 +46,6 @@ export const TYPES = {
   "image/webp": { kind: "image", ext: "webp", max: 20 * MB },
   "video/mp4": { kind: "clip", ext: "mp4", max: 95 * MB },  // 一个请求最多 100 MB（域名的套餐定的），留点余地
 };
-// R2 的 put 带 sha256 选项时，校验和对不上会抛错，错里带这几个字眼。认不出来就按"暂时故障"处理，
-// 见下面 upload 的 catch（2026-12-06：认不出来时回 400 会让 Evo 把好素材永久丢掉）
-const CHECKSUM_HINT = /sha-?256|checksum|digest|hash/i;
 export const MAX_META = 8192;       // X-Pool-Meta 解开以后最多几个字（JSON）
 export const PAGE_SIZE = 50;
 export const BOARD_SIZE = 100;
@@ -520,17 +517,11 @@ async function upload(env, request, who) {
       customMetadata: { account: who.id, id },
     });
   } catch (e) {
-    // 先说流里自己查出来的：文件头不对、太大、长度不对——这一份确实是坏的，照旧回 4xx
-    // （Evo 收到 400 / 413 / 415 会记下来、以后不再传这一份）
     if (problem) return fail(problem, problem === "too_large" ? 413 : 400);
-    // 走到这里说明流本身是好的，是 R2 没能把这份存下来。原因有两种，分不干净：
-    //   ① 校验和对不上（这一份确实不该收）；② R2 超时 / 5xx / 网络（过一会儿重传就好）。
-    // 以前一律回 400 bad_sha256，于是 ② 也被 Evo 当成"这一份永久不收"直接扔掉，素材就没了（2026-12-06）。
-    // 现在：R2 的报错里认得出是校验和问题的照旧回 400；认不出就按"可能是暂时的"回 503——
-    // Evo 收到 5xx 是"这一轮先停、过一会儿再传"，不会丢。
-    const text = String((e && e.message) || "");
-    if (CHECKSUM_HINT.test(text)) return fail("bad_sha256", 400);
-    console.error("pool: R2 没能存下这一份", text);
+    // Workers R2 将错误码放在消息末尾；只把 InvalidDigest 和 BadDigest 判为永久拒收。
+    const code = /\((\d+)\)\s*$/.exec(String(e?.message ?? ""))?.[1];
+    if (code === "10014" || code === "10037") return fail("bad_sha256", 400);
+    console.error("pool: R2 写入失败，等客户端重试", code ?? "unknown");
     return fail("busy", 503);
   }
 
