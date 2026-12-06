@@ -4,7 +4,7 @@
 录一局的不在这里：录制策略"Evo"用 Evo 带的精简 OBS 录（obs_engine.EmbeddedRecording，2026-11-30 起），"OBS"用玩家自己的 OBS 录
 （obs_control.ObsRecording）。0.7.0–0.7.6 Evo 自己用 ffmpeg 抓画面（Windows Graphics Capture / 桌面复制）、显卡编码、分段写、
 拼 MP4（recorder.Recording），2026-11-30 用户定了换成内置 OBS 以后删掉了（A 卡、驱动版本、5060 这些兼容性问题交给 OBS），
-做法和踩过的坑在 git 历史和 docs/录屏实测.md 里。ffmpeg.exe 照旧带着（tools/build_ffmpeg.py 编的精简版）：转 MP4、剪高光、截缩略图。
+做法和踩过的坑在 git 历史里。ffmpeg.exe 照旧带着（tools/build_ffmpeg.py 编的精简版）：转 MP4、剪高光、截缩略图。
 """
 
 import ctypes
