@@ -234,7 +234,7 @@
     <div class="setting">
       <div class="setting-text">
         <label class="setting-name" for="rec-codec">编码格式</label>
-        <div class="setting-desc">RTX 40系/RX 7000 系及以后的电脑推荐使用AV1，存储空间更省</div>
+        <div class="setting-desc">AV1虽然在储存空间上会更省，但是其录制的MP4格式不被微信和QQ等主流平台识别，因此推荐使用H.264录制</div>
         {# 不能选的原因写在这里，不写进选项：选项一长下拉框就被撑宽，左边这几行挤成一窄条（2026-11-26） #}
         <div class="setting-desc" id="rec-codec-why">{% for one in rec.codecs if not one.ready %}{{ one.why }}{% if not loop.last %}<br>{% endif %}{% endfor %}</div>
       </div>
