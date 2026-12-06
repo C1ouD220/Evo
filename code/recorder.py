@@ -287,11 +287,16 @@ def write_sidecar(video, meta):
     path = Path(video).with_suffix(".json")
     set_hidden(path, False)
     temp = path.with_name(path.name + ".tmp")
-    temp.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
     try:
+        temp.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
         _replace(temp, path)  # 换过去的是个新文件，隐藏属性要在换完以后重设
     except OSError:
         temp.unlink(missing_ok=True)  # 换不过去：别把写了一半的 .tmp 留在录像文件夹里
+        # 原来那个 .json 别因为这次失败变成可见的（复核 2026-12-06）；设不回去也照样抛出原来那个异常
+        try:
+            set_hidden(path, True)
+        except OSError:
+            pass
         raise
     set_hidden(path, True)
     return path

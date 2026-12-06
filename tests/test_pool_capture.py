@@ -219,7 +219,7 @@ def checks():
         mapping == {key: {"id": 42, "lang": "zh-CN", "aspect": "16:9"}} and len(finals) == 1
         and finals[0]["screen"] == "hud_top" and (finals[0]["width"], finals[0]["height"]) == (60, 20)
         and list(folder.glob("*.png")))
-    out["日志里说这一局存了几张"] = any("这一局存了" in line for line in log)
+    out["日志里说这一局排了几张"] = any("这一局排了" in line for line in log)
     out["一局结束没出错：日志里没有出错"] = not any("出错" in line for line in log)
     im.started = datetime(2026, 12, 2, 20, 30)
     play(cap, clock, im, 0.3)

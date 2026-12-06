@@ -514,9 +514,17 @@ class MatchRecorder:
             events += [{"t": t, "kind": kind, key: k, "count": n} for t, k, n in found]
             if found:
                 said.append(f"{len(found)} 次{label}")
-        if events and add_events(job["path"], events, log=self.log):
-            self.log(f"录像：标上了 {'、'.join(said)}（读了 {len(job['values'])} 块右上角）")
-        if job["keep_only"] is not None:  # 只录高光：击杀、助攻都标上了，现在剪（几秒，放后台）
+        marked = True
+        if events:
+            marked = add_events(job["path"], events, log=self.log)
+            if marked:
+                self.log(f"录像：标上了 {'、'.join(said)}（读了 {len(job['values'])} 块右上角）")
+        if not marked:
+            # 事件没写进 .json：这时候**不能**剪高光、也不能按条件删整局——这两步都读硬盘上的 .json，
+            # 里面没有击杀/助攻，这一局会被当成"没满足条件"整局删掉（复核 2026-12-06）。整局留着，
+            # 下次清理还有机会（.json 在，事件就没有）。
+            self.log("录像：事件没写进 .json，这一局先不剪高光、也不按条件删（整局留着）")
+        elif job["keep_only"] is not None:  # 只录高光：击杀、助攻都标上了，现在剪（几秒，放后台）
             self._background(lambda: self._keep_only(job), "录像剪高光")
         elif job.get("keep_rules") is not None:  # 整局按条件保留：击杀、助攻读完以后看留不留
             # value 是 read_kp 一块的结果 {kills, assists}：读不出时该项是 None，整块出错时是 {}。

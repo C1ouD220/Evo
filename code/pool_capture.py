@@ -134,7 +134,8 @@ class PoolCapture:
         if self.top is not None:  # in_match.tops 里的 hud.Snip：img 是原分辨率的那一块
             self._queue(self.top.img, {"screen": "hud_top", "reason": "hud_final"}, ".png", datetime.now(), self.clock())
         if self.count:
-            self.log(f"           素材池：这一局存了 {self.count} 张，关了游戏以后传")
+            # 说的是"排上队"多少张：后台没存成的会在 _missed 里扣，收尾那行日志写的是真实张数
+            self.log(f"           素材池：这一局排了 {self.count} 张，关了游戏以后传")
 
     def close(self, wait=30):
         """停止记录时：等后台把还没写完的写完。"""
@@ -260,7 +261,8 @@ class PoolCapture:
         e：异常，或者一句说明（往日志里写的话）。"""
         self.saved = max(0, self.saved - 1)
         what = e if isinstance(e, str) else repr(e)
-        key = e if isinstance(e, str) else type(e).__name__
+        # 去重键带上 errno：EACCES 和 ENOSPC 都是 OSError，只按类型名去重会把第二种错吞掉（复核 2026-12-06）
+        key = e if isinstance(e, str) else (type(e).__name__, getattr(e, "errno", None))
         if key in self.errors:
             return
         self.errors.add(key)
