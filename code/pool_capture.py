@@ -11,7 +11,8 @@
   托盘传的时候按它带上这一局的答案（读出来的、玩家改过的）；这一局的总结页截图也按它填上语言、比例（设置里是"自动识别"的玩家，
   托盘自己不知道这一局是什么语言）
 - 一局最多存 MAX_PER_MATCH 张；队列里攒了 MAX_QUEUE 张还没传（一直没关游戏、连不上）就先不存
-- 素材池是可选的：这里出错只写日志（同一种错一次记录只写一次详情）、这一局不再存，不让记录程序停下来。0.8.1、0.8.2 每局彻底
+- 素材池是可选的：这里出错只写日志（同一种错一次记录只写一次详情，后台存图线程也一样，那张不算进"存了 N 张"）、
+  这一局不再存，不让记录程序停下来。0.8.1、0.8.2 每局彻底
   结束时都报错（右上角那一块是 hud.Snip、当成了整张图），整个记录程序崩掉、60 秒后才重启：没记下这一局的编号（对局中的图
   都不带答案、等满一天才传），重启前错过了下一局的大厅和开局画面（2026-12-05 查到）
 - 整屏存成 JPG（质量 85；PNG 慢十倍、大五倍），在后台线程里压缩、写盘，主循环只多复制一下画面（只用主循环已经截到的那一张，
@@ -70,7 +71,7 @@ class PoolCapture:
         self.mapped = set()
         self.jobs = queue.Queue(QUEUE_SIZE)
         self.worker = None
-        self.saved = 0  # 这次记录一共交给后台几张（日志用）
+        self.saved = 0  # 这次记录真写进硬盘几张（日志用；后台没成的会在 _missed 里扣回去）
         self.aspect = ""  # 这一局最后存的那张的画面比例（记进 matches.json）
         self.dropped = 0  # 后台排满了没存的
         self.times = {"encode": [], "write": []}  # 每张压缩、写盘花的毫秒
@@ -236,6 +237,7 @@ class PoolCapture:
                     ok, data = cv2.imencode(ext, image, params)
                     del image  # 压完马上放掉整屏
                     if not ok:
+                        self._missed("压不出这张图")
                         continue
                     t2 = time.perf_counter()
                     tmp = self.dir / f"{name}{ext}.tmp"
@@ -247,12 +249,23 @@ class PoolCapture:
                     if ext == ".jpg":
                         self.times["encode"].append((t2 - t) * 1000)
                         self.times["write"].append((time.perf_counter() - t2) * 1000)
-                except OSError as e:
-                    self.log(f"           素材池：存不了对局中的截图（{e}）")
                 except Exception as e:  # noqa: BLE001 别的异常也不能把线程带走：带走以后这一趟记录剩下的素材全静默丢（2026-12-06）
-                    self.log(f"           素材池：存这一张时出错（{e!r}），跳过")
+                    self._missed(e)
         finally:
             self.worker = None  # 线程退出（正常停或意外）以后允许下一次再起一个
+
+    def _missed(self, e):
+        """后台存这一张没成（写盘出错、压不出图）：这张不算进"存了 N 张"（_queue 交进来时已经加过 1，
+        见 _queue）；照 _failed 那样同一种错这次记录只写一次详情。线程本身不能因为这一张停下来。
+        e：异常，或者一句说明（往日志里写的话）。"""
+        self.saved = max(0, self.saved - 1)
+        what = e if isinstance(e, str) else repr(e)
+        key = e if isinstance(e, str) else type(e).__name__
+        if key in self.errors:
+            return
+        self.errors.add(key)
+        detail = "" if isinstance(e, str) else f"\n{traceback.format_exc().rstrip()}"
+        self.log(f"           素材池：存不了一张（{what}），这一张不算、接着存后面的{detail}")
 
     def _write_map(self, key, match):
         """match：{"id": 写进数据库的本机编号, "lang": 认出的游戏语言, "aspect": 画面比例}。"""
