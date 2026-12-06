@@ -11,7 +11,7 @@ Evo（for Apex Legends，AGPL-3.0）是面向 PC 玩家的轻量桌面战绩记�
 2. **轻量运行**：对局 `0.3s` 循环严禁 OCR、网络或阻塞 IO；后台低占用、界面保持 WebView2；新增依赖前说明体积与内存影响，并同步 `requirements.txt` / `requirements-dev.txt`。
 3. **数据可信与配置驱动**：识别不清留空（`None`）标「待确认」，严禁填 `0`；规则/阈值/关键字放 `config/`；无真实未裁剪截图不凭猜测适配新比例或语言（仅允许已用截图验证的纯缩放换算），缺素材标 `waiting-screenshots` 请玩家补充。
 4. **联网、底座与界面**：连 `evotracker.cn` 一律走 `net_route.urlopen`（同步 `HK_HOSTS`/`HK_PATHS`、`server/relay/Caddyfile`，新限速 Worker 用 `server/relay/client_ip.js`）；改表结构须递增 `SCHEMA_VERSION` 并在 `MIGRATIONS` 只加列/加表；`code/` 禁 `import tests`；改底座（托盘/进程/数据库/更新/打包）前先说明改动、原因与玩家影响；改前端沿用现有样式变量与深浅主题，优先用 `ui-ux-pro-max` skill（缺失时先暂停提醒）。
-5. **开源与隐私边界**：AGPL-3.0；禁提交 `captures/`、`data/`、`*.db`、`miniprogram/`、`site/`、密钥及真实玩家信息；**新增联网地址或采集项时提醒维护者核对根目录 `PRIVACY.md`，模型未经批准不得修改 `PRIVACY.md`**；玩家文案不强调“不联网、数据只在本机”。
+5. **开源与隐私边界**：AGPL-3.0；禁提交 `captures/`、`data/`、`*.db`、`miniprogram/`、`site/`、密钥及真实玩家信息；**新增联网地址或采集项时提醒维护者核对根目录 `PRIVACY.md`，模型未经批准不得修改 `PRIVACY.md`**。
 
 ## 目录与按需阅读路由
 
@@ -36,11 +36,11 @@ Evo（for Apex Legends，AGPL-3.0）是面向 PC 玩家的轻量桌面战绩记�
 
 ## 文档与交互纪律
 
-- 回答用简体中文、说人话；每次给可复制的 PowerShell 复现命令并注明看哪儿。
+- 回答用简体中文、说人话。
 - 改前先说明计划，需拍板处先问清再动手，改完如实列实测项与跳过项。
 - 改文档**直接覆盖现状，禁按日期追加流水账**（历史交给 `git log` 与 `CHANGELOG.md`）；勿删改 `captures/`。
 
 ## 分支与协作
 
-- 全员直接向 `main` 提 PR（外部从 fork 提）；普通修改不强制 worktree，隔离审阅或并行任务可用 worktree。
-- 推前先 `git fetch` 对齐 `main` 并列待推提交；提交推荐 `<模块>：<说明>`（或 `type(scope): <说明>`），单 PR 只做一件事。
+- 外部贡献者与日常改动**优先向 `beta` 分支提 PR，不要直接向 `main` 提交**（外部从 fork 提；有 write 权限的协作者可合并进 `beta` 试错验证，`main` 为受保护稳定分支，测稳后仅由 Owner 把关合入）；普通修改不强制 worktree，隔离审阅或并行任务可用 worktree。
+- 推前先 `git fetch` 对齐目标分支并列待推提交；提交推荐 `<模块>：<说明>`（或 `type(scope): <说明>`），单 PR 只做一件事。

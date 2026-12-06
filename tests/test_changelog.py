@@ -393,7 +393,7 @@ def check_pr1_contracts(tmp):
 
     path_draft, path_stats = changelog.draft_notes(since="v0.8.0", repo=path_repo)
 
-    # 3. --auto 一步自动生成（含 >10 条自动截断）
+    # 3. --auto 只写草稿（含 >10 条自动截断），不修改 CHANGELOG.md
     auto_repo = tmp / "auto_repo"
     auto_repo.mkdir()
     _git(auto_repo, "init")
@@ -410,33 +410,30 @@ def check_pr1_contracts(tmp):
 
     auto_notes = tmp / "auto_notes.txt"
     auto_log = tmp / "AUTO_CHANGELOG.md"
+    auto_log.write_text("UNTOUCHED_CHANGELOG\n", encoding="utf-8")
     with mock.patch.object(changelog, "ROOT", auto_repo):
         rc_auto = changelog.main([
-            "--auto", "--force", "--version", "0.9.1", "--date", "2026-12-05",
+            "--auto", "--force",
             "--notes", str(auto_notes), "--output", str(auto_log),
         ])
     auto_notes_items = changelog.parse_notes_file(auto_notes) if auto_notes.is_file() else []
     auto_notes_text = auto_notes.read_text(encoding="utf-8") if auto_notes.is_file() else ""
-    auto_log_text = auto_log.read_text(encoding="utf-8") if auto_log.is_file() else ""
-    auto_check_errs = changelog.check_all(
-        notes_path=auto_notes, changelog_path=auto_log, version="0.9.1", strict_version=True
-    )
+    auto_log_untouched = auto_log.read_text(encoding="utf-8") == "UNTOUCHED_CHANGELOG\n"
+    auto_notes_errs = changelog.validate_notes(auto_notes_items)
 
-    # 4. --auto 校验前置 + 原子写入保护：非法版本号或写入中断都不破坏已有 notes 文件；且无已删文件硬编码
+    # 4. --auto 覆盖保护 + 原子写入保护：未加 --force 或写入中断都不破坏已有 notes 文件；且无已删文件硬编码
     guard_notes = tmp / "guard_notes.txt"
     guard_notes.write_text("KEEP_ME\n", encoding="utf-8")
     with mock.patch.object(changelog, "ROOT", auto_repo):
-        rc_bad_ver = changelog.main([
-            "--auto", "--force", "--version", "bad-ver",
-            "--notes", str(guard_notes), "--output", str(auto_log),
+        rc_no_force = changelog.main([
+            "--auto", "--notes", str(guard_notes), "--output", str(auto_log),
         ])
     guard_intact = guard_notes.read_text(encoding="utf-8") == "KEEP_ME\n"
     atomic_err_caught = False
     with mock.patch.object(changelog.os, "replace", side_effect=OSError("disk full")):
         try:
             changelog.auto_changelog(
-                version="0.9.2", day="2026-12-05", notes_path=guard_notes,
-                changelog_path=auto_log, repo=auto_repo, force=True,
+                notes_path=guard_notes, repo=auto_repo, force=True,
             )
         except OSError:
             atomic_err_caught = True
@@ -466,16 +463,16 @@ def check_pr1_contracts(tmp):
             and changelog.is_internal_paths(["AGENTS.md", "tools/release.py", ".github/workflows/ci.yml"])
             and not changelog.is_internal_paths(["docs/a.md", "code/panel_app.py"])
         ),
-        "--auto 一步自动生成（12 条截断为 10 条、2 条移入注释区、CHANGELOG 严格校验通过）": (
+        "--auto 仅自动起草草稿（12 条截断为 10 条、2 条移入注释区、不修改 CHANGELOG.md）": (
             rc_auto == 0
             and len(auto_notes_items) == 10
             and "# 超出 10 条上限（已跳过）：" in auto_notes_text
             and auto_notes_text.count("# 跳过：") == 2
-            and "## [0.9.1] - 2026-12-05" in auto_log_text
-            and auto_check_errs == []
+            and auto_log_untouched
+            and auto_notes_errs == []
         ),
-        "--auto 非法版本或写入异常均不破坏已有文件，且 changelog.py 无已删文件硬编码": (
-            rc_bad_ver == 1 and guard_intact and atomic_intact and no_hardcoded_deleted
+        "--auto 未加 --force 或写入异常均不破坏已有文件，且 changelog.py 无已删文件硬编码": (
+            rc_no_force == 1 and guard_intact and atomic_intact and no_hardcoded_deleted
         ),
     }
 

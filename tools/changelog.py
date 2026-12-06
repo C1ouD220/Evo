@@ -3,7 +3,7 @@
 纯 Python 标准库实现（不依赖 Node.js 或第三方包），支持解析 Evo 中文“模块：说明”提交与 type(scope) PR 标题：
 - python tools/changelog.py --draft [--since v0.8.0] [--write] [--force]
 - python tools/changelog.py --sync [--version 0.8.1] [--date 2026-12-03]
-- python tools/changelog.py --auto [--since v0.8.0] [--version 0.8.1] [--date 2026-12-03] [--force]
+- python tools/changelog.py --auto [--since v0.8.0] [--force]
 - python tools/changelog.py --check [--strict-version]
 """
 
@@ -559,32 +559,17 @@ def _truncate_note(text, max_len=MAX_NOTE_LEN):
 
 
 def auto_changelog(
-    version=None,
-    day=None,
     since=None,
     until="HEAD",
     notes_path=NOTES_FILE,
-    changelog_path=CHANGELOG_FILE,
     repo=ROOT,
     force=False,
 ):
-    """一步从 git 提交起草更新内容（自动截断至 <=10 条、单条 <=200 字）并同步进 CHANGELOG.md。
+    """自动从 git 提交起草更新内容并原子写入 notes_path（截断至 <=10 条、单条 <=200 字，不改 CHANGELOG.md）。
 
-    返回 (status, stats, written_count, overflow_count)。
+    返回 (stats, written_count, overflow_count)。
     """
     notes_path = Path(notes_path)
-    changelog_path = Path(changelog_path)
-    ver = str(APP_VERSION if version is None else version).strip()
-    is_beta = update_check.is_test_version(ver)
-    if not is_beta and not STABLE_TAG_RE.fullmatch(f"v{ver}"):
-        raise ChangelogError(f"版本号格式不对（应为 X.Y.Z）：{ver}")
-    if day is not None:
-        date.fromisoformat(str(day).strip())
-    if not is_beta and changelog_path.is_file():
-        _, _, parse_problems = parse_changelog(changelog_path.read_text(encoding="utf-8-sig"))
-        if parse_problems:
-            raise ChangelogError("现有 CHANGELOG.md 结构有误：\n- " + "\n- ".join(parse_problems))
-
     draft_text, stats = draft_notes(since=since, until=until, repo=repo)
     candidates = [_truncate_note(line) for line in parse_notes(draft_text)]
     if not candidates:
@@ -615,14 +600,7 @@ def auto_changelog(
         out_lines.extend(ignored_comments)
 
     _atomic_write_text(notes_path, "\n".join(out_lines) + "\n")
-
-    status, _ = sync_changelog(
-        version=version,
-        day=day,
-        notes_path=notes_path,
-        changelog_path=changelog_path,
-    )
-    return status, stats, len(kept), len(overflow)
+    return stats, len(kept), len(overflow)
 
 
 def date_warnings(version=None, changelog_path=CHANGELOG_FILE, today=None):
@@ -713,7 +691,7 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--draft", action="store_true", help="从 git 提交记录起草 release/更新内容.txt")
     mode.add_argument("--sync", action="store_true", help="将 release/更新内容.txt 幂等同步到 CHANGELOG.md")
-    mode.add_argument("--auto", action="store_true", help="一步自动从 git 提交起草更新内容并同步到 CHANGELOG.md")
+    mode.add_argument("--auto", action="store_true", help="自动从 git 提交起草并截断 release/更新内容.txt（不改 CHANGELOG.md）")
     mode.add_argument("--check", action="store_true", help="校验 release/更新内容.txt 与 CHANGELOG.md 格式和一致性")
 
     parser.add_argument("--since", help="--draft/--auto 用：起始 git 引用（默认最新正式版标签 vX.Y.Z）")
@@ -721,8 +699,8 @@ def main(argv=None):
     parser.add_argument("--write", action="store_true", help="--draft 用：写入 release/更新内容.txt")
     parser.add_argument("--force", action="store_true", help="--draft --write/--auto 用：允许覆盖已有内容")
 
-    parser.add_argument("--version", help="--sync/--auto/--check 用：版本号（默认 code/storage.py 的 APP_VERSION）")
-    parser.add_argument("--date", help="--sync/--auto 用：发布日期 YYYY-MM-DD（默认今天）")
+    parser.add_argument("--version", help="--sync/--check 用：版本号（默认 code/storage.py 的 APP_VERSION）")
+    parser.add_argument("--date", help="--sync 用：发布日期 YYYY-MM-DD（默认今天）")
     parser.add_argument("--notes", type=Path, default=NOTES_FILE, help="更新内容文件路径（默认 release/更新内容.txt）")
     parser.add_argument("--output", "--changelog", dest="changelog", type=Path, default=CHANGELOG_FILE,
                         help="CHANGELOG.md 路径（默认根目录 CHANGELOG.md）")
@@ -768,27 +746,17 @@ def main(argv=None):
             return 0
 
         if args.auto:
-            ver = args.version or APP_VERSION
-            status, stats, written_count, overflow_count = auto_changelog(
-                version=ver,
-                day=args.date,
+            stats, written_count, overflow_count = auto_changelog(
                 since=args.since,
                 until=args.until,
                 notes_path=args.notes,
-                changelog_path=args.changelog,
                 repo=ROOT,
                 force=args.force,
             )
             overflow_msg = f"，超出上限跳过 {overflow_count} 条" if overflow_count else ""
-            if status == "skipped_beta":
-                sync_msg = f"；{ver} 是测试版，跳过写入 {args.changelog}"
-            elif status == "unchanged":
-                sync_msg = f"；{args.changelog} 已是 {ver} 最新内容"
-            else:
-                sync_msg = f"，并同步 {ver} 到 {args.changelog}"
             print(
-                f"✅ 已自动生成 {args.notes}（写入 {written_count} 条{overflow_msg}，"
-                f"扫描 {stats['total']} 条提交）{sync_msg}"
+                f"✅ 已自动起草 {args.notes}（写入 {written_count} 条{overflow_msg}，"
+                f"扫描 {stats['total']} 条提交；未修改 CHANGELOG.md）"
             )
             return 0
 
