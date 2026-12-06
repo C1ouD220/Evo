@@ -107,8 +107,11 @@ def count_events(values, max_jump=5):
 kill_events = count_events  # 以前的名字
 
 
-def add_events(video, events):
-    """往录像旁边的 .json 里加事件（时刻是从开始录算起的秒数，换成 MP4 里的位置），按时间排好。成功返回 True。"""
+def add_events(video, events, log=None):
+    """往录像旁边的 .json 里加事件（时刻是从开始录算起的秒数，换成 MP4 里的位置），按时间排好。成功返回 True。
+
+    写不进去（.json 被谁占着、盘满、权限）返回 False、日志里说一行（log 不给就只返回 False）：以前 write_sidecar
+    抛的 PermissionError 没人接，记录程序整个停下、60 秒后才重启（2026-12-06 维护者反映的）。"""
     sidecar = Path(video).with_suffix(".json")
     try:
         meta = json.loads(sidecar.read_text(encoding="utf-8"))
@@ -121,7 +124,12 @@ def add_events(video, events):
         if not added:
             return False
     meta["events"] = sorted(meta.get("events", []) + added, key=lambda e: e["t"])
-    recorder.write_sidecar(video, meta)  # 设成隐藏（#12）；已经隐藏的照样写得进
+    try:
+        recorder.write_sidecar(video, meta)  # 设成隐藏（#12）；已经隐藏的照样写得进
+    except OSError as e:  # 重试几次还是换不过去（见 recorder._replace）：这一局少标几件事，不带走记录程序
+        if log is not None:
+            log(f"录像：往 .json 里加事件写不进去（{e!r}），这一局少标几件事，接着记录")
+        return False
     return True
 
 
@@ -506,7 +514,7 @@ class MatchRecorder:
             events += [{"t": t, "kind": kind, key: k, "count": n} for t, k, n in found]
             if found:
                 said.append(f"{len(found)} 次{label}")
-        if events and add_events(job["path"], events):
+        if events and add_events(job["path"], events, log=self.log):
             self.log(f"录像：标上了 {'、'.join(said)}（读了 {len(job['values'])} 块右上角）")
         if job["keep_only"] is not None:  # 只录高光：击杀、助攻都标上了，现在剪（几秒，放后台）
             self._background(lambda: self._keep_only(job), "录像剪高光")

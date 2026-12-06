@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,6 +36,7 @@ CUSTOM = "custom"  # 画质"自定义"：按玩家选的码率（kbps）录（20
 TEMP_PREFIX = "_"
 KEEP_KIND = "edit"  # 旁边 .json 的 highlight.kind 是它的录像（快速剪辑，highlights.save_edit）超过上限时不自动删（kept）
 CREATE_NO_WINDOW = 0x08000000
+SIDECAR_TRIES, SIDECAR_WAIT = 4, 0.02  # 换 .json 时碰到别人正在读它：隔 20 毫秒再试，最多 4 次（见 _replace）
 
 
 def load_rules():
@@ -286,9 +288,27 @@ def write_sidecar(video, meta):
     set_hidden(path, False)
     temp = path.with_name(path.name + ".tmp")
     temp.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
-    temp.replace(path)  # 换过去的是个新文件，隐藏属性要在换完以后重设
+    try:
+        _replace(temp, path)  # 换过去的是个新文件，隐藏属性要在换完以后重设
+    except OSError:
+        temp.unlink(missing_ok=True)  # 换不过去：别把写了一半的 .tmp 留在录像文件夹里
+        raise
     set_hidden(path, True)
     return path
+
+
+def _replace(temp, path, tries=SIDECAR_TRIES, wait=SIDECAR_WAIT):
+    """把 temp 换到 path 上（os.replace）。别人正打开着 path 读（录像页、资源管理器、记录程序自己在读另一局的 .json）
+    时 Windows 上 os.replace 抛 PermissionError，以前直接把 add_events 带崩、记录程序整个停下（2026-12-06 维护者
+    反映的）；隔 20 毫秒再试，最多 4 次。还是不行就抛出去，由调用方决定（add_events 接住、记一行日志）。"""
+    for attempt in range(1, tries + 1):
+        try:
+            os.replace(temp, path)
+            return
+        except PermissionError:
+            if attempt >= tries:
+                raise
+            time.sleep(wait)
 
 
 def hide_sidecars(videos):
