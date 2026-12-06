@@ -40,9 +40,9 @@ def run(frames, keep_all):
     saved = []
     original = live_collect.save_png
 
-    def spy(path, frame):
+    def spy(path, frame, log=None):
         saved.append(Path(path).name)
-        original(path, frame)
+        return original(path, frame, log)
 
     with mock.patch.object(live_collect, "save_png", spy):
         rows, _, log = run_collect(frames, picture, keep_all=keep_all)
@@ -63,9 +63,9 @@ def run_switch(frames, start, flip_at):
     saved = []
     original = live_collect.save_png
 
-    def spy(path, frame):
+    def spy(path, frame, log=None):
         saved.append((Path(path), fed["time"]))
-        original(path, frame)
+        return original(path, frame, log)
 
     def switch():
         return start if fed["time"] < flip_at else not start
