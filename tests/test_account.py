@@ -32,7 +32,9 @@ import account
 import app_settings
 import cloud_backup
 import game_detect
+import match_sync
 import storage
+from paths import DB_PATH
 
 os.environ["no_proxy"] = "127.0.0.1,localhost"
 
@@ -50,6 +52,8 @@ class Server:
         cls.backups = {}        # (账户, 电脑, 日期) → (字节, 头)
         cls.logins = []         # 登录请求的内容
         cls.nick_at = {}        # 账户编号 → 上次改昵称的时刻（毫秒；注册时那个不算）
+        cls.sync_uploads = []
+        cls.fail_sync = False
         cls.now_ms = None       # 冒充的"现在"（毫秒）；None 是真的现在
 
 
@@ -142,6 +146,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             Server.accounts.pop(me["id"])
             Server.tokens = {k: v for k, v in Server.tokens.items() if v != me["id"]}
             return self._send(200, {"ok": True, "backups": n})
+        if method == "PUT" and url.path == "/v1/matches":
+            Server.sync_uploads.append((me["id"], body))
+            if Server.fail_sync:
+                return self._send(503, {"ok": False, "error": "busy"})
+            return self._send(200, {"ok": True})
         if method == "PUT" and url.path == "/v1/backup":
             head = {k: self.headers.get(k) for k in ("X-Evo-Device", "X-Evo-Label", "X-Evo-Matches", "X-Evo-Last",
                                                     "X-Evo-Version", "X-Evo-Schema", "Content-Type")}
@@ -372,6 +381,13 @@ def panel_checks():
     out["登录了：头像、昵称、打码的邮箱、云备份、退出、注销；页面顶部说已登录"] = (
         "已登录：" in page and 'id="h-backup"' in page and 'id="av-open"' in page and "m***@qq.com" in page
         and 'id="logout-form"' in page and 'id="delete-open"' in page and 'value="测试玩家甲"' in page)
+    unsigned = client.post("/account/match-sync", data={"enabled": "1"})
+    enabled = client.post("/account/match-sync", data={"token": token, "enabled": "1"}, headers=fetch)
+    matching = match_sync.enabled(account.state()["id"])
+    paused = client.post("/account/match-sync", data={"token": token, "enabled": "0"}, headers=fetch)
+    out["账户页的手机同步默认关闭，开启和暂停只针对登录账户"] = (
+        'id="match-sync-toggle" aria-pressed="false"' in page and unsigned.status_code == 403
+        and enabled.get_json()["ok"] and matching and paused.get_json()["ok"] and not match_sync.enabled(account.state()["id"]))
     dialog = re.search(r'id="delete-dialog".*?</dialog>', page, re.S)
     out["注销确认框：说清楚会删掉账户和备份、素材池里传的截图和数据、分享的启动项方案和赞踩（服务器注销时先删那两边）"] = (
         dialog is not None and all(text in dialog.group(0) for text in (
@@ -615,6 +631,52 @@ def login_prompt_checks():
     return out
 
 
+def match_sync_checks():
+    out = {}
+    db_path = DB_PATH.with_name("phone-sync-test.db")
+    account.send_code("phone-sync@evo.example")
+    identity = account.login("phone-sync@evo.example", "123456")["id"]
+    conn = storage.connect(db_path)
+    sender = match_sync.Sender(db_path)
+    stop = threading.Event()
+    device = account.device_id()
+    try:
+        match_id = add_match(conn, "2026-12-06 10:00:00")
+        storage.update_match(conn, match_id, {"evidence_path": "private-path"})
+        out["手机战绩默认关闭：不上传历史"] = sender.run(identity, device, stop) == 0 and not Server.sync_uploads
+        app_settings.set_value(match_sync.SETTING, identity)
+        add_match(conn, "2026-12-06 10:20:00")
+        out["首次发送历史，新字段白名单排除截图路径"] = (
+            sender.run(identity, device, stop) == 2
+            and "evidence_path" not in Server.sync_uploads[-1][1]["changes"][0]["record"])
+        out["数据库没变时不发请求"] = sender.run(identity, device, stop) == 0 and len(Server.sync_uploads) == 1
+        storage.update_match(conn, match_id, {"kills": 8})
+        Server.fail_sync = True
+        try:
+            sender.run(identity, device, stop)
+        except account.AccountError:
+            pass
+        finally:
+            Server.fail_sync = False
+        storage.delete_match(conn, match_id)
+        sender.close()
+        sender.run(identity, device, stop)
+        attempted, retried, deleted = [item[1] for item in Server.sync_uploads[-3:]]
+        out["断线后重启重试同一批，随后发送删除"] = (
+            attempted == retried and retried["changes"][0]["record"]["kills"] == 8
+            and deleted["generation"] > retried["generation"] and deleted["changes"] == [{"id": match_id, "record": None}])
+        try:
+            account.call("PUT", "/v1/matches", {"changes": []}, account_id="wrong-account")
+        except account.AccountError as error:
+            out["切换账户后不把旧账户变更发给新账户"] = error.code == "signed_out" and len(Server.sync_uploads) == 4
+    finally:
+        sender.close()
+        conn.close()
+        account.logout()
+        app_settings.set_value(match_sync.SETTING, None)
+    return out
+
+
 def main():
     print("Evo 账户和云备份（登录、钥匙失效、改昵称、换邮箱、退出、注销、备份、没变不传、恢复、坏的备份、合并、账户页、侧边栏的账户块、关闭登录提示）")
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -622,7 +684,8 @@ def main():
     url = account.ACCOUNT_URL
     account.ACCOUNT_URL = f"http://127.0.0.1:{server.server_address[1]}"  # 绝不连到真正的账户服务器
     try:
-        checks = {**account_checks(), **backup_checks(), **panel_checks(), **merge_checks(), **login_prompt_checks()}
+        checks = {**account_checks(), **backup_checks(), **panel_checks(), **merge_checks(), **login_prompt_checks(),
+                  **match_sync_checks()}
     finally:
         account.ACCOUNT_URL = url
         server.shutdown()

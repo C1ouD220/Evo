@@ -105,6 +105,20 @@
     </section>
     {% endif %}
 
+    {% if me %}
+    <section class="card settings-card" aria-labelledby="h-match-sync">
+      <h2 id="h-match-sync">手机战绩同步</h2>
+      <div class="setting">
+        <div class="setting-text">
+          <div class="setting-name">自动同步战绩</div>
+          <div class="setting-desc">开启后，Evo 会上传历史战绩和之后的对局变更。用同一邮箱登录安卓版即可查看。暂停上传后，已同步的战绩仍可查看。</div>
+          <div class="setting-desc acct-status" id="match-sync-status" role="status">{% if match_sync_enabled and match_sync_text %}上次发送战绩 {{ match_sync_text }}{% elif match_sync_enabled %}等待首次同步{% endif %}</div>
+        </div>
+        <div class="setting-actions"><button type="button" class="btn" id="match-sync-toggle" aria-pressed="{{ 'true' if match_sync_enabled else 'false' }}">{{ '暂停同步' if match_sync_enabled else '开启同步' }}</button></div>
+      </div>
+    </section>
+    {% endif %}
+
     {# 微信小程序（_cloud.html、panel_cloud.py；2026-12-01 用户要的，从设置页"常规"下面挪过来）：放在左栏最下面，跟云备份挨着。
        绑定微信不用登录，没登录也显示；打包时去掉了 panel_cloud 就没有这一块 #}
     {% if cloud_view is defined %}{% include "_cloud.html" %}{% endif %}
@@ -340,6 +354,7 @@
     <p>下面这些都会删掉，<strong>不能恢复</strong>：</p>
     <ul class="dialog-list">
       <li>云端的账户（{{ me.masked }}）和所有电脑的备份</li>
+      <li>已同步到手机的云端战绩</li>
       <li>你传到 Evo 素材池的截图和数据</li>
       <li>你分享的启动项方案，和你点过的赞、踩</li>
       <li>你在组队大厅的车、申请、评分和鸽子</li>
@@ -502,6 +517,20 @@
     {% if me %}
     post("{{ url_for('account.refresh') }}", {}).then(function (d) { if (d.ok && d.changed) location.reload(); });
     {% endif %}
+
+    var syncBtn = document.getElementById("match-sync-toggle");
+    if (syncBtn) syncBtn.addEventListener("click", function () {
+      var enabled = syncBtn.getAttribute("aria-pressed") !== "true";
+      busy(syncBtn, true);
+      post("{{ url_for('account.phone_sync') }}", { enabled: enabled ? "1" : "0" }).then(function (d) {
+        busy(syncBtn, false);
+        if (d.ok) {
+          syncBtn.setAttribute("aria-pressed", String(enabled));
+          syncBtn.textContent = enabled ? "暂停同步" : "开启同步";
+        }
+        say(document.getElementById("match-sync-status"), d.text, !d.ok);
+      });
+    });
 
     // ---------- 云备份 ----------
     var backupBtn = document.getElementById("backup-now");

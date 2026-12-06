@@ -19,6 +19,7 @@ from flask import Blueprint, abort, flash, jsonify, redirect, render_template, r
 import account
 import app_settings
 import cloud_backup
+import match_sync
 import screenshots
 from account import AccountError
 from paths import CONFIG_DIR, DB_PATH, PANEL_DIR
@@ -122,12 +123,26 @@ def page():
     return render_template("account.html", me=me, accounts=game_accounts(), backup=backup,
                            nick_wait=account.nick_time_text(wait) if wait else None,
                            backup_text=_when(backup.get("at")) if backup else None,
+                           match_sync_enabled=bool(me and match_sync.enabled(me["id"])),
+                           match_sync_text=_when(match_sync.status(me["id"])) if me else None,
                            default_view=str(view) if view is not None else "recent",
                            legends=LEGENDS, ranks=RANKS, colors=AVATAR_COLORS,
                            has_photo=PHOTO_PATH.is_file(),
                            photo_version=int(PHOTO_PATH.stat().st_mtime) if PHOTO_PATH.is_file() else 0,
                            total=match_total() if me else 0,
                            keep_shots=screenshots.keep_all() or screenshots.in_project())
+
+
+@bp.post("/account/match-sync")
+def phone_sync():
+    me = account.state()
+    if not me:
+        return _fail(AccountError("请先登录 Evo 账户", code="signed_out"), 401)
+    value = request.form.get("enabled")
+    if value not in ("1", "0"):
+        abort(400)
+    app_settings.set_value(match_sync.SETTING, me["id"] if value == "1" else None)
+    return _ok("已开启手机战绩同步" if value == "1" else "已暂停这台电脑上传战绩")
 
 
 # ---------- 登录 ----------

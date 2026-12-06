@@ -66,7 +66,7 @@ SECTIONS = [
                           "自动取消、鸽子、评分、消息（托盘来取），worker.js 外壳、定时任务和只能经 service binding 调的 AccountHooks，"
                           "legends.js 认得的传奇编号，schema.sql 建表，test.mjs 测试（node server/squad/test.mjs，假的 D1 等在 fakes.mjs），"
                           "dev.mjs 本机试用的服务器（带几个假玩家和车，node server/squad/dev.mjs），wrangler.toml 部署配置")]),
-    ("页面", "Evo 账户和云备份", ["code/panel_account.py", "code/account.py", "code/cloud_backup.py"]),
+    ("页面", "Evo 账户和云备份", ["code/panel_account.py", "code/account.py", "code/cloud_backup.py", "code/match_sync.py"]),
     ("页面", "素材池（帮 Evo 变得更准）", ["code/panel_pool.py", "code/pool_upload.py"]),
     ("页面", "赞助位", ["code/panel_promo.py", "code/promo_data.py", "tools/promo.py"]),
     ("页面", "模板（panel/templates/）", ["panel/templates/*.html", "panel/templates/share/*.svg"]),

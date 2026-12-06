@@ -151,7 +151,7 @@ def _error(reply, status=None):
     return AccountError(text, code=code, **{k: v for k, v in reply.items() if k not in ("ok", "error")})
 
 
-def call(method, path, body=None, data=None, headers=None, raw=False, timeout=TIMEOUT, signed=True):
+def call(method, path, body=None, data=None, headers=None, raw=False, timeout=TIMEOUT, signed=True, account_id=None):
     """调账户服务器。body 是 JSON（字典），data 是原样的字节（上传备份）；raw=True 时返回回答的字节（下载备份）。
     signed：带上登录钥匙。服务器说钥匙不对（401）时删掉本机的登录信息。出错抛 AccountError。"""
     head = {"Accept": "application/json", "User-Agent": f"Evo/{storage.APP_VERSION}", **(headers or {})}
@@ -159,9 +159,10 @@ def call(method, path, body=None, data=None, headers=None, raw=False, timeout=TI
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
         head["Content-Type"] = "application/json"
     if signed:
-        key = token()
-        if key is None:
+        identity = _load()
+        if identity is None or (account_id is not None and identity["id"] != account_id):
             raise AccountError("还没登录", code="signed_out")
+        key = identity["token"]
         head["Authorization"] = f"Bearer {key}"
     request = urllib.request.Request(ACCOUNT_URL + path, data=data, method=method, headers=head)
     try:
@@ -173,7 +174,10 @@ def call(method, path, body=None, data=None, headers=None, raw=False, timeout=TI
         except (OSError, ValueError):
             reply = {}
         if e.code == 401 and signed:
-            forget()
+            with _lock:
+                if token() == key:
+                    secret_store.forget(STORE)
+                    _cache.update(mtime=None, data=None)
         raise _error(reply, e.code) from e
     except OSError as e:
         raise AccountError(f"连不上账户服务器（{net_route.describe(e)}）") from e
