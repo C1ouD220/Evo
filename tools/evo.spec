@@ -25,6 +25,8 @@ datas = [
 datas += [(os.path.join(ROOT, path), os.path.dirname(path)) for path in ASSETS if path]  # 图标、传奇头像、段位徽章、提示音
 datas += collect_data_files("rapidocr")      # 识别模型（.onnx）和识别引擎的配置（.yaml）
 datas += copy_metadata("pystray")            # pystray 的许可证信息（LGPL 要求）
+datas += copy_metadata("cryptography")      # 局域网传战绩用的临时证书
+datas += copy_metadata("psutil")            # 局域网适配器和子网
 
 a = Analysis(
     [os.path.join(CODE, "evo_app.py")],
