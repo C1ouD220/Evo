@@ -1,4 +1,4 @@
-"""Evo 账户（2026-12-01 用户决定做账户系统，见 claude/todo.md"账户系统（Evo 账户）"）：用邮箱验证码登录 account.evotracker.cn
+"""Evo 账户（2026-12-01 用户决定做账户系统）：用邮箱验证码登录 account.evotracker.cn
 （服务器在 server/account/worker.js）。账户页、侧边栏的账户块用它（panel_account.py），云备份（cloud_backup.py）用它的登录钥匙。
 不登录和以前完全一样，一个请求都不发。
 

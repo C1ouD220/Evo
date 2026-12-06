@@ -12,7 +12,7 @@
 
   "stall_seconds": 5,
   "stall_seconds_window": 30,
-  "_说明_stall_seconds": "ffmpeg 这么久没出新帧就算卡住，结束它重开（切窗口、切显示模式、管理员确认框时桌面复制会失效，ffmpeg 直接退出，见 docs/录屏实测.md）。只抓游戏窗口时画面不动就没有新帧（游戏最小化、停在不动的画面），门槛放宽到 stall_seconds_window",
+  "_说明_stall_seconds": "ffmpeg 这么久没出新帧就算卡住，结束它重开（切窗口、切显示模式、管理员确认框时桌面复制会失效，ffmpeg 直接退出）。只抓游戏窗口时画面不动就没有新帧（游戏最小化、停在不动的画面），门槛放宽到 stall_seconds_window",
 
   "restart_wait_seconds": [0, 0.5, 1, 2, 5],
   "_说明_restart_wait_seconds": "连续重开时每次之前等多久（第一次马上重开常被拒：Windows 还没切换完，2026-11-19 实测），用完了就一直按最后一个数等",
@@ -35,7 +35,7 @@
   "_说明_obs_encoders": "内置 OBS 录（obs_engine.py，2026-11-30）时每种编码格式按这个顺序挑 OBS 的编码器（和 encoders 一样 NVIDIA > AMD > Intel），用第一个这台电脑的 OBS 列出来的（先启动一次读它日志里的 Available Encoders）。obs_encoder_settings 是给 OBS 编码器的设置，照 Evo 自己给 ffmpeg 的（recorder.encoder_args：N 卡 p4、VBR，A 卡 balanced、VBR 峰值，Intel 中档）；码率、最高码率（1.5 倍）、关键帧间隔（keyframe_seconds）、B 帧（b_frames）由 obs_engine 按设置页算好加上。名字是 2026-11-30 从 OBS 33.0.1 的插件里读的",
 
   "b_frames": {"nvenc": 3, "amf": 2},
-  "_说明_b_frames": "每两张参照帧之间最多插几个 B 帧（按显卡厂家，没写的不开）。B 帧前后两张都能借，同样码率更清楚、文件不变大。2026-11-21 实测（docs/录屏实测.md「B 帧」：11-20 那局缩成 1080p 60 帧、压成标准档 5.6 Mbps 和原片比 VMAF）：N 卡开 3 个（加 b_ref_mode middle）搜东西这类慢画面 92.8 → 94.1，打架 84.7 → 84.4（不变）；AMD 核显开 2 个慢画面 90.2 → 92.1、打架 78.1 → 80.1。Intel（qsv）没测过，先不开。检测编码器时开了 B 帧编不了（老显卡），自动不开（recorder.pick_encoder）",
+  "_说明_b_frames": "每两张参照帧之间最多插几个 B 帧（按显卡厂家，没写的不开）。B 帧前后两张都能借，同样码率更清楚、文件不变大。2026-11-21 实测（11-20 那局缩成 1080p 60 帧、压成标准档 5.6 Mbps 和原片比 VMAF）：N 卡开 3 个（加 b_ref_mode middle）搜东西这类慢画面 92.8 → 94.1，打架 84.7 → 84.4（不变）；AMD 核显开 2 个慢画面 90.2 → 92.1、打架 78.1 → 80.1。Intel（qsv）没测过，先不开。检测编码器时开了 B 帧编不了（老显卡），自动不开（recorder.pick_encoder）",
 
   "sizes": {"native": null, "1080p": [1920, 1080], "720p": [1280, 720]},
   "_说明_sizes": "设置页的分辨率：native = 和游戏窗口一样大；别的是 Windows Graphics Capture 抓的时候就缩成这么大",

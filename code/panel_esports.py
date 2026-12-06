@@ -89,7 +89,7 @@ _playing = {}  # 格子 → 正在中转的那一路（每格一次只播一路�
 _chats = {}    # 格子 → 正在转的那一路抖音弹幕（同上，每格一次只转一路）
 _playing_lock = threading.Lock()
 # 训练赛积分（/esports/scrims，2026-12-01，和 APEX DATA TOOLBOX · 薄荷佬合作）
-SCRIMS_LIVE = 75 * 60  # 秒：最新的一场最后一局开始以后这么久以内算"进行中"（他的文件里没有状态这一项，先按时间猜，见 todo.md）
+SCRIMS_LIVE = 75 * 60  # 秒：最新的一场最后一局开始以后这么久以内算"进行中"（他的文件里没有状态这一项，先按时间猜）
 SCRIMS_STALE = 3600  # 秒：统计服务器这么久没从他网站上问成功，写"更新异常"
 SCRIMS_POWERED_URL = "https://bohedata.site"  # 页面最底下的署名点了打开的（他要求至少一个能点到官网的入口）
 EVENT_CODE_RE = re.compile(r"\s+[0-9a-f]{6}$")  # "INTL LAN cb8203" 末尾的编号（好读的名字等他给）

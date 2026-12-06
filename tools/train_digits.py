@@ -2,7 +2,6 @@
 
 小模型：把一小条数字（缩成高 H、宽 W 的灰度图）整条读出来（卷积 + 双向 GRU + CTC），只认 0–9 和 + -，
 也会读出"空的"（这一块没有数字）。约 0.5 MB，导出成 ONNX，在 Evo 里用安装包本来就有的 onnxruntime 跑（1 个线程）。
-见 claude/todo.md"哪些识别换成自己训练的小模型"。
 
 训练要的 PyTorch（显卡版）装在单独的 .venv-train 里，只在开发电脑上，不进 Evo 自己的环境、不进安装包。
 运行都用 Evo 自己的 Python：训练时才把 .venv-train 里的库加进来（use_train_env；用 .venv-train 自己的 python.exe

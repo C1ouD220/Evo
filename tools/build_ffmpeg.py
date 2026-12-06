@@ -34,7 +34,7 @@ WORK = ROOT / "build" / "ffmpeg"  # 源码、编译的中间文件（build/ 不�
 OUT = ROOT / "dist" / "ffmpeg"  # 编好的（dist/ 不进 git）
 MSYS2 = Path(os.environ.get("MSYS2_ROOT", r"E:\msys64"))
 
-VERSION = "9.0.2"  # 和第 0 步实测用的 Gyan 版一样（docs/录屏实测.md）
+VERSION = "9.0.2"  # 和第 0 步实测用的 Gyan 版一样
 SOURCE_URL = f"https://ffmpeg.org/releases/ffmpeg-{VERSION}.tar.xz"
 SOURCE_SHA256 = "8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e"
 
@@ -50,7 +50,7 @@ NV_MIN_DRIVER = "531.61"  # 这个版本的头文件编出来，nvenc 要求的�
 
 # 对 ffmpeg 源码的改动（LGPL：改过的文件里写明谁、哪天、改了什么；BUILD.txt 里也列出来）。每一项：(文件, 原来的, 改成的)。
 # 原来的那几行找不到（换了 ffmpeg 版本）就停下：要重新看还要不要改、怎么改，不要悄悄漏掉。
-# 2026-11-28（docs/录屏实测.md 最后一节）：抓到的画面（显卡里的纹理）只能当"渲染目标"、不能读。NVIDIA 的编码器不在乎；
+# 2026-11-28：抓到的画面（显卡里的纹理）只能当"渲染目标"、不能读。NVIDIA 的编码器不在乎；
 # AMD 的编码器（AMF）要先在显卡上把 BGRA 转成 NV12，读不了就报 SubmitInput() failed with error 18，A 卡一局都录不了。
 # 加上 D3D11_BIND_SHADER_RESOURCE（能读）就好，N 卡照旧。ffmpeg 的开发版（2026-11-28 看的）也还没改
 EVO_NOTE = "    /* Evo 2026-11-28: add SHADER_RESOURCE so the AMD encoder (AMF) can read it (https://github.com/Evo-Apex/Evo) */\n"

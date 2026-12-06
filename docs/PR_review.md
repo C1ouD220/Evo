@@ -5,12 +5,12 @@
 ## 1. 先看清是什么 PR
 
 - `gh pr view <N>`、`gh pr diff <N> --name-only`：谁提的、合进哪个分支、改了哪些文件
-- 流程对不对：外部贡献者与日常改动优先对 `beta` 提 PR，不直接向 `main` 提交（`beta` 用于集成试错，有 write 权限的协作者可合并；`main` 测稳后仅由 Owner 合入）；wzx 自己想的功能要先有用户同意过的 Issue
-- 先在 GitHub Issues / 已有 PR 中搜这件事：用户可能已经定过做法，或者说过不要
+- 流程对不对：所有 PR 都先合进 `beta`（2026-12-06 起；有写权限的协作者可以把 PR 合进 `beta`），`beta` 测稳以后维护者再合进 `main`；指向 `main` 的 PR 请作者改成 `beta`（`gh pr edit <N> --base beta`）。wzx 自己想的功能要先有用户同意过的 Issue
+- 在 `git log` 里搜这件事（`git log --all -i --grep=关键词`），也看看有没有相关的 Issue、PR：用户可能已经定过做法，或者说过不要
 
 ## 2. 拉到本机（不碰正式数据）
 
-- 隔离审阅 PR 允许开一个单独的 worktree，不直接切主仓分支（普通本地修改不强制）：
+- 开一个单独的 worktree，不在主文件夹（`<主仓路径>`）里切分支（别的窗口可能正在改）：
   ```
   git fetch origin pull/<N>/head:pr-<N>
   git worktree add ../Evo-pr<N> pr-<N>
@@ -46,7 +46,7 @@
 
 - 照[测试SOP](测试SOP.md)挑。作者那里没有截图，所以改了模型、`storage.py` 的，在本机跑全部 `python tests/run_all.py`（放在后台跑）
 - "⏭ 跳过"不算通过；作者说他跑过的测试，我们也自己再跑一次
-- 在 worktree 里跑，"源码运行"那一组的"截图在项目的 captures/"一项一定不过：链接被解析成了 `<主仓路径>\captures`，和 PR 无关。在 `<主仓路径>` 的 `main` 上跑一次 `tests/test_source_run.py`，通过就行
+- 在 worktree 里跑，"源码运行"那一组的"截图在项目的 captures/"一项一定不过：链接被解析成了 `<主仓路径>\captures`，和 PR 无关。在主文件夹 `<主仓路径>` 里跑一次 `tests/test_source_run.py`，通过就行
 - 发现的问题要用真实截图或本机数据复现出来，结论里写清楚是怎么复现的
 
 ## 5. 先在对话里给用户结论
@@ -64,7 +64,7 @@
 - 请作者改、或者用户要详细留言时：用中文（作者用英文就用英文），先道谢，按编号写我们改了什么或者请他改什么，每条怎么验证的。不写截图里别的玩家的名字，不贴只在本机的东西
 - 往他的分支推修改，要他勾了"允许维护者修改"；推完以后用户自己批准就算数
 - 合并选 "Create a merge commit"，保留他的署名
-- 合并以后：本机 `git fetch`，把 `main` 合进来；清理 worktree
+- 合并以后：本机 `git fetch`，把合进去的那个分支（一般是 `beta`）合进主文件夹的同名分支；清理 worktree
 
 ## 7. GitHub 上的 Claude 自动审查（2026-12-04 起）
 
