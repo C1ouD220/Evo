@@ -399,6 +399,10 @@ class _QueueStatus(dict):
 
 def collect_process(stop, queue):
     """子程序的入口：在单独的进程里截屏、识别、记录。游戏关掉后整个进程退出，识别模型占的内存全部还给系统。"""
+    # numpy 用的 OpenBLAS 一加载就给每个 CPU 线程预订约 32 MB（16 线程约 500 MB 提交的内存，从来不用）；
+    # 识别用不到它的多线程（OpenCV、onnxruntime 也都只用 1 个线程），限成 1 个。
+    # 它只在第一次加载 numpy 时读这个变量，所以要在 import live_collect 之前设。
+    os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
     try:
         import live_collect
         from capture import NeedRestart
