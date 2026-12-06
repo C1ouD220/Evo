@@ -532,6 +532,7 @@ class ObsRecording:
                 raise recorder.RecordingUnavailable("OBS 已经在录了（不是 Evo 开的），这一局不动它")
             self.version = client.request("GetVersion").get("obsVersion") or ""
             video = client.request("GetVideoSettings")
+            self._recording_requested_ts = time.time()
             client.request("StartRecord")
             try:
                 state = client.wait_event("RecordStateChanged", lambda d: d.get("outputState") in (STARTED, STOPPED),
@@ -643,8 +644,8 @@ class ObsRecording:
             return None
         return bool(getattr(info, "st_file_attributes", 0) & 0x400)
 
-    def _find_moved(self, source, min_mtime=None):
-        """在原目录及一级普通子目录找唯一的、同后缀完整 stem 候选。"""
+    def _find_moved(self, source, requested_ts=None, deadline=None):
+        """在原目录及一级普通子目录找唯一、同后缀、全 stem 且开录后创建的候选。"""
         if not source.stem or self._reparse(source.parent) is not False or not source.parent.is_dir():
             return None
         stem, suffix = source.stem, source.suffix.lower()
@@ -652,6 +653,8 @@ class ObsRecording:
         try:
             with os.scandir(source.parent) as it:
                 for entry in it:
+                    if deadline is not None and time.monotonic() >= deadline:
+                        return None
                     if entry.is_symlink():
                         continue
                     reparse = self._reparse(entry.path)
@@ -668,6 +671,8 @@ class ObsRecording:
             try:
                 with os.scandir(folder) as it:
                     for entry in it:
+                        if deadline is not None and time.monotonic() >= deadline:
+                            return None
                         if entry.is_symlink():
                             continue
                         reparse = self._reparse(entry.path)
@@ -685,10 +690,12 @@ class ObsRecording:
                         if "replay" not in stem.lower() and "replay" in candidate_stem.lower():
                             continue
                         try:
-                            mtime = entry.stat(follow_symlinks=False).st_mtime
+                            stat = entry.stat(follow_symlinks=False)
                         except OSError:
                             return None
-                        if min_mtime is not None and mtime < min_mtime:
+                        # 创建时间和修改时间都必须不早于 StartRecord 请求时刻：复制旧片会得到新的创建时间，但保留旧的修改时间
+                        birth = getattr(stat, "st_birthtime", None)
+                        if birth is None or requested_ts is None or birth < requested_ts or stat.st_mtime < requested_ts:
                             continue
                         found.append(p)
             except OSError:
@@ -696,16 +703,15 @@ class ObsRecording:
         return found[0] if len(found) == 1 else None
 
     def _resolve_output(self, source):
-        """先看 OBS 原路径；缺失时短暂等待唯一可信的相邻候选。"""
+        """先看 OBS 原路径；缺失时短暂等待唯一、开录后创建的相邻候选。"""
         if source is None:
             return None
         deadline = time.monotonic() + self.FIND_WAIT_SECONDS
-        started_ts = getattr(self, "_started_ts", None)
-        min_mtime = started_ts - 60 if started_ts is not None else None
+        requested_ts = getattr(self, "_recording_requested_ts", None)
         while True:
             if source.is_file():
                 return source
-            moved = self._find_moved(source, min_mtime=min_mtime)
+            moved = self._find_moved(source, requested_ts=requested_ts, deadline=deadline)
             if moved is not None:
                 return moved
             left = deadline - time.monotonic()

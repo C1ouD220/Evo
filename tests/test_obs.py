@@ -514,7 +514,7 @@ def recording_checks(tmp, ffmpeg):
     raw_moved = obs_dir / "2026-12-05 14-46-38.mkv"
     moved_dir = obs_dir / "Apex Legends"
     moved_dir.mkdir(exist_ok=True)
-    moved_file = make_obs_file(ffmpeg, moved_dir / "Apex Legends_2026-12-05 14-46-38.mkv")
+    moved_file = None
     replay_file = moved_dir / "Apex Legends_Replay 2026-12-05 01-02-24.mkv"
     replay_file.write_bytes(b"keep-replay")
     obs = FakeObs(output=raw_moved)
@@ -524,15 +524,59 @@ def recording_checks(tmp, ffmpeg):
         settings["recording_obs"]["port"] = obs.port
         rec = obs_control.ObsRecording(ffmpeg, recorder.Options(), evo_dir, log=logs.append, settings=settings)
         rec.start(1234)
+        moved_file = make_obs_file(ffmpeg, moved_dir / "Apex Legends_2026-12-05 14-46-38.mkv")
         time.sleep(1.1)
         mp4 = rec.finish({"mode": "排位", "legend": "恶灵"})
     finally:
         obs.close()
     moved_meta = json.loads(mp4.with_suffix(".json").read_text(encoding="utf-8")) if mp4 else {}
     out[f"插件把录像移到游戏名子目录并改名：找回并转成 MP4（{mp4 and mp4.name}），保留找回源、不删回放文件"] = (
-        mp4 is not None and mp4.exists() and moved_file.exists() and replay_file.exists()
+        mp4 is not None and mp4.exists() and moved_file is not None and moved_file.exists() and replay_file.exists()
         and moved_meta.get("obs", {}).get("file") == moved_file.name
         and any("相邻位置找回" in line for line in logs))
+
+    stale_raw = obs_dir / "2026-12-05 14-47-38.mkv"
+    stale_dir = obs_dir / "Apex Legends stale"
+    stale_dir.mkdir(exist_ok=True)
+    stale_candidate = make_obs_file(ffmpeg, stale_dir / "Apex Legends_2026-12-05 14-47-38.mkv")
+    obs = FakeObs(output=stale_raw)
+    obs.start()
+    logs = []
+    try:
+        settings["recording_obs"]["port"] = obs.port
+        rec = obs_control.ObsRecording(ffmpeg, recorder.Options(), evo_dir, log=logs.append, settings=settings)
+        rec.start(1234)
+        now = time.time()
+        os.utime(stale_candidate, (now, now))
+        time.sleep(1.1)
+        imported_old = rec.finish({"mode": "排位", "legend": "恶灵"})
+    finally:
+        obs.close()
+    out["finish：开录前存在、开录后更新 mtime 的录像仍拒绝导入"] = (
+        imported_old is None and stale_candidate.is_file() and not any("相邻位置找回" in line for line in logs))
+
+    copied_raw = obs_dir / "2026-12-05 14-48-38.mkv"
+    copied_dir = obs_dir / "Apex Legends copied"
+    copied_dir.mkdir(exist_ok=True)
+    copied_old = copied_dir / "Apex Legends_2026-12-05 14-48-38.mkv"
+    obs = FakeObs(output=copied_raw)
+    obs.start()
+    logs = []
+    try:
+        settings["recording_obs"]["port"] = obs.port
+        rec = obs_control.ObsRecording(ffmpeg, recorder.Options(), evo_dir, log=logs.append, settings=settings)
+        rec.start(1234)
+        old_source = make_obs_file(ffmpeg, obs_dir / "old_copy_source.mkv")
+        old_ts = time.time() - 3600
+        os.utime(old_source, (old_ts, old_ts))
+        shutil.copy2(old_source, copied_old)  # 开录后复制：新的创建时间，保留旧的修改时间
+        old_source.unlink(missing_ok=True)
+        time.sleep(1.1)
+        imported_copy = rec.finish({"mode": "排位", "legend": "恶灵"})
+    finally:
+        obs.close()
+    out["finish：开录后复制、保留旧修改时间的录像不导入"] = (
+        imported_copy is None and copied_old.is_file() and not any("相邻位置找回" in line for line in logs))
     return out
 
 
@@ -645,7 +689,7 @@ def edge_checks(tmp):
     replay_path = game_dir / "Apex Legends_Replay 2026-12-05 01-02-24.mp4"
     replay_path.write_bytes(b"replay")
     rec = obs_control.ObsRecording("ffmpeg.exe", recorder.Options(), tmp / "plugin_out", log=lambda s: None, settings={})
-    rec._started_ts = time.time()
+    rec._recording_requested_ts = time.time()
     rec.FIND_WAIT_SECONDS, rec.FIND_POLL_SECONDS = 1.0, 0.05
 
     def delayed_move():
@@ -688,6 +732,8 @@ def edge_checks(tmp):
     stale_moved.write_bytes(b"old")
     old_ts = time.time() - 3600
     os.utime(stale_moved, (old_ts, old_ts))
+    time.sleep(0.05)  # 文件先存在，再记开录时刻：创建时间（st_birthtime）早于开录
+    rec._recording_requested_ts = time.time()
     rec.FIND_WAIT_SECONDS = 0.1
     out["早于开录时间的陈旧文件：不会误认"] = rec._resolve_output(stale_raw) is None
 
