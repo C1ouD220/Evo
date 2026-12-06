@@ -16,8 +16,7 @@
 8. 做补丁包（增量更新，2026-10-24 用户决定，以后每次发布都这样；格式见 code/update_patch.py）：给 dist 里最近
    PATCH_FROM 个旧版本（2026-10-29 起只做上一版的一个）（不早于 DELTA_SINCE：更早的 Evo 不会用补丁包）各做一个，只放变了的文件
 9. 写 dist/latest.json：Evo 检查新版本时读的就是它（update_check.py）。更新内容取自 release/更新内容.txt；
-   还写上压缩包和补丁包的地址、SHA-256 和大小，Evo 里的一键更新（updater.py）按它下载、核对；
-   以及国内线路（腾讯云 COS 上的同一个文件，update_check.COS_BASE；COS_PAUSED 时不写，2026-11-01 起 COS 被封）
+   还写上压缩包和补丁包的地址、SHA-256 和大小，Evo 里的一键更新（updater.py）按它下载、核对。
 
 版本号取自 storage.py 的 APP_VERSION。压缩包里没有 data_location.txt，所以别人的数据会放在他们自己电脑上程序旁边的
 Evo Tracker Data（规则见 paths.py）。
@@ -26,7 +25,7 @@ Evo Tracker Data（规则见 paths.py）。
 不做补丁包、不写 latest.json（不进一键更新；publish.py 也会拒绝上传测试版）
 
 做好以后用 python tools/publish.py 上传和核对（压缩包、官网、最后 latest.json，见 publish.py 开头）。
-它按下面的顺序做——上传到 R2（dl.evotracker.cn）和腾讯云 COS：先传压缩包和补丁包，确认能下载、SHA-256 对得上，
+它按下面的顺序做——上传到 R2（dl.evotracker.cn）：先传压缩包和补丁包，确认能下载、SHA-256 对得上，
 最后再传 latest.json——latest.json 一换，所有开着自动检查的 Evo 就会提醒更新，所以压缩包必须先到位。
 latest.json 只让 CDN 缓存 5 分钟（max-age=300），换了以后很快就能被查到
 """
@@ -61,19 +60,8 @@ CHANGELOG = ROOT / "CHANGELOG.md"
 DOWNLOAD_PAGE = "https://evotracker.cn/#download"
 DOWNLOAD_BASE = "https://dl.evotracker.cn"  # 压缩包传到 R2 后的地址（publish.py 也是这个）
 DELTA_SINCE = "0.4.0"  # 从这个版本起 Evo 会用补丁包，更早的版本不做补丁包（它们只会下完整的）
-PATCH_FROM = 1  # 给最近几个旧版本做补丁包（更早的下完整的安装包）。2026-10-29 用户定只做上一版的一个：每多一个就多传约 10 MB（R2 和 COS 各一份），
+PATCH_FROM = 1  # 给最近几个旧版本做补丁包（更早的下完整的安装包）。2026-10-29 用户定只做上一版的一个：每多一个就多传约 10 MB，
 #   发版时上传太久；跟着更新的玩家照样只下 10 MB 左右，落后两个版本以上的下完整的
-
-
-# 2026-11-01 用户决定：COS 被封（所有下载回 451，见 todo.md），找到替代方案之前发版都跳过 COS——不传压缩包、补丁包、
-# latest.json，latest.json 里也不写 COS 的备用地址（Evo 只从 dl.evotracker.cn 下）；官网的国内下载照旧打开提示框。
-# 恢复时改回 False，并先把当时最新的 latest.json 补传到 COS：0.4.3 起的 Evo 先读 COS 上的，那里还是 0.5.0 的话就收不到新版本提醒
-COS_PAUSED = True
-
-
-def mirror_urls(name):
-    """国内线路：腾讯云 COS 上的同一个文件（2026-10-24 用户决定；0.4.3 起 Evo 先用它）。还没设存储桶、COS 停用时没有。"""
-    return [f"{update_check.COS_BASE}/{name}"] if update_check.COS_BASE and not COS_PAUSED else []
 
 
 # 压缩包里带不带"只登记"的小安装程序（带了，压缩包版一键更新以后就会原地变成安装版，code/installed.py）。
@@ -254,9 +242,9 @@ def write_latest(today, name, digest, size, patches):
         raise Stop(f"{NOTES.name} 最多 10 条、每条不超过 200 字（Evo 只显示这么多）")
     latest = {"version": APP_VERSION, "date": today, "page": DOWNLOAD_PAGE, "notes": notes,
               "download": {"url": f"{DOWNLOAD_BASE}/{name}", "sha256": digest, "size": size,
-                           "mirrors": mirror_urls(name),
+                           "mirrors": [],
                            "patches": {version: {"url": f"{DOWNLOAD_BASE}/{patch}", "sha256": patch_digest,
-                                                 "size": patch_size, "mirrors": mirror_urls(patch)}
+                                                 "size": patch_size, "mirrors": []}
                                        for version, (patch, patch_digest, patch_size) in patches.items()}}}
     target = DIST / "latest.json"
     target.write_text(json.dumps(latest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
