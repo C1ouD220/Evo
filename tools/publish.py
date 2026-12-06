@@ -23,30 +23,23 @@
   2. 上传压缩包、安装程序（Evo-<版本号>-setup.exe，release.py 第 7 步做的，2026-11-30 起）和补丁包到 R2 存储桶
      （dl.evotracker.cn）；线上已经是同一个文件就跳过
   3. 从 dl.evotracker.cn 下载回来，核对 SHA-256
-  4. 上传压缩包和补丁包到腾讯云 COS（国内线路，2026-10-24 用户决定；2026-10-28 起官网的"国内下载"和 0.4.3 起的
-     一键更新都先用它）；
-     线上已经是同一个文件就跳过
-  5. 从 COS 下载回来，核对 SHA-256
-  6. 改官网：site/index.html 下载区的常规下载（安装程序，2026-11-30 起）、免安装版（压缩包）、国内下载链接、
+  4. 改官网：site/index.html 下载区的常规下载（安装程序，2026-11-30 起）、免安装版（压缩包）、国内下载链接、
      版本号、大小、两个 SHA-256（SITE_FIELDS）；
      site/changelog.html 最上面加这一版（内容来自 latest.json，也就是 release/更新内容.txt），"最新"标签挪过来
-  7. 上传官网（Cloudflare Pages）；线上已经是新版本就跳过
-  8. 打开 evotracker.cn，确认安装程序、免安装版的链接和 SHA-256 已经是新的，更新日志页有这一版
+  5. 上传官网（Cloudflare Pages）；线上已经是新版本就跳过
+  6. 打开 evotracker.cn，确认安装程序、免安装版的链接和 SHA-256 已经是新的，更新日志页有这一版
 第二段（--github，2026-11-01 用户决定：多一个下载的地方；2026-11-04 起在 --live 之前）：
-  12. 把压缩包和安装程序传到 GitHub Releases（标签 v<版本号>，说明是更新内容和 SHA-256）。要先 git push origin main。
+  10. 把压缩包和安装程序传到 GitHub Releases（标签 v<版本号>，说明是更新内容和 SHA-256）。要先 git push origin main。
       发布以后 GitHub Actions 把压缩包和更新日志传给 Mirror酱（只传压缩包；几分钟，gh run list 看进度）
 第三段（--live）：
-  9. 再核对一次线上的压缩包、补丁包（R2 比 MD5，COS 比记下的 SHA-256，不用重新下载）和官网；
+  7. 再核对一次线上的压缩包、补丁包（R2 比 MD5，不用重新下载）和官网；
      问一下 Mirror酱 上是不是已经是这个版本（还不是就停下；Mirror酱 出了问题、不想等就加 --skip-mirror）
-  10. 上传 latest.json（R2 和 COS 各一份；0.4.3 起 Evo 先读 COS 的，读不到再读 R2 的，之前的反过来）
-  11. 下载回来，确认和本机的一样
+  8. 上传 latest.json 到 R2
+  9. 下载回来，确认和本机的一样
 
-COS 停用期间（release.COS_PAUSED，2026-11-01 起：COS 被封，用户决定找到替代方案之前都跳过）：第 4、5 步和
-latest.json 都不传 COS，官网的国内下载链接不动：2026-11-04 起打开 Mirror酱 的说明窗口（#cn-mirror：要花钱、
-开发者有分成，再去 Mirror酱 上 Evo 的页面下载；窗口里的海外下载链接一起换）。
+官网的国内下载链接保持指向 Mirror酱 的说明窗口（#cn-mirror：窗口里的海外下载链接一起换）。
 
 上传 R2 用 Wrangler（Cloudflare 的命令行工具，只装在开发电脑上，第一次用要 wrangler login），不用打开 Cloudflare 网站；
-上传 COS 用 tools/cos.py（密钥在 %USERPROFILE%\\.evo\\cos.json，见 cos.py 开头）；
 上传 GitHub 用 gh（GitHub 的命令行工具，只装在开发电脑上，第一次用要 gh auth login）。
 任何一步出问题就停下；改好后重新运行，已经做完的步骤会自动跳过。已经发布的版本不能再覆盖，要发就先改版本号。
 """
@@ -68,7 +61,6 @@ from pathlib import Path
 
 import code_path  # noqa: F401  先把 code/ 加进搜索路径，下面才能 import 程序代码（见 code_path.py）
 import changelog
-import cos
 import mirrorchyan
 import release
 import release_card
@@ -90,26 +82,22 @@ ZIP_NAME = f"Evo-{APP_VERSION}-win64.zip"
 ZIP = DIST / ZIP_NAME
 ZIP_URL = f"{DL}/{ZIP_NAME}"
 # exe 安装程序（release.py 第 7 步用压缩包里的文件做的，2026-11-30 起）：官网的"常规下载"是它，压缩包是"免安装版"。
-# 只传 R2（COS 恢复后也传）和 GitHub Releases；Mirror酱 只收压缩包（EXE 要另一个 RID，只能整包下）
+# 只传 R2 和 GitHub Releases；Mirror酱 只收压缩包（EXE 要另一个 RID，只能整包下）
 SETUP_NAME = f"Evo-{APP_VERSION}-setup.exe"
 SETUP = DIST / SETUP_NAME
 SETUP_URL = f"{DL}/{SETUP_NAME}"
 LATEST = DIST / "latest.json"
 LATEST_URL = f"{DL}/latest.json"
-COS = update_check.COS_BASE  # 国内线路：腾讯云 COS 的存储桶（还没设时是 None，不能发布）
-COS_PAUSED = release.COS_PAUSED  # COS 停用中：不传 COS、不改官网的国内下载链接（见上面）
-MIRROR_URL = f"{COS}/{ZIP_NAME}"
-# 官网的国内下载（首屏的下载按钮和下载区的"国内下载"）：<a … data-mirror href="COS 上的压缩包">，发版时换成新版本的
+# 官网的国内下载：<a … data-mirror href="#cn-mirror">，保持指向 Mirror酱 说明窗口
 MIRROR_LINKS = 1
 MIRROR_LINK = re.compile(r'(<a\s[^>]*\bdata-mirror\b[^>]*\bhref=")([^"]*)(")')
-PAUSED_HREF = "#cn-mirror"  # COS 停用期间国内下载链接打开的 Mirror酱 说明窗口（site/index.html 最下面，2026-11-04 起；之前是
-#   "国内下载暂时不可用"的 #cn-paused）；窗口里还有一个海外下载链接
+PAUSED_HREF = "#cn-mirror"  # 国内下载链接打开的 Mirror酱 说明窗口（site/index.html 最下面）；窗口里还有一个海外下载链接
 GITHUB_REPO = "Evo-Apex/Evo"
 TAG = f"v{APP_VERSION}"
 
 
 def step(n, text):
-    print(f"\n[{n}/12] {text}", flush=True)
+    print(f"\n[{n}/10] {text}", flush=True)
 
 
 def version_tuple(text):
@@ -172,13 +160,13 @@ def site_is_new(digest):
     setup = setup_digest()
     html, changelog = remote_bytes(SITE_URL), remote_bytes(CHANGELOG_URL)
     html = html.decode("utf-8") if html is not None else ""
-    return (ZIP_URL in html and (COS_PAUSED or MIRROR_URL in html) and digest in html
+    return (ZIP_URL in html and digest in html
             and setup is not None and SETUP_URL in html and setup in html
             and changelog is not None and f'id="v{APP_VERSION}"' in changelog.decode("utf-8"))
 
 
 def url_sha256(url, fresh=True):
-    """下载一个文件、算 SHA-256。fresh：地址后面加时间参数绕过 CDN 缓存（R2 要；COS 前面没有 CDN，不加）。"""
+    """下载一个文件、算 SHA-256。fresh：地址后面加时间参数绕过 CDN 缓存（R2 要）。"""
     request = urllib.request.Request(f"{url}?t={int(time.time())}" if fresh else url,
                                      headers={"User-Agent": f"Evo-publish/{APP_VERSION}", "Cache-Control": "no-cache"})
     digest = hashlib.sha256()
@@ -186,32 +174,6 @@ def url_sha256(url, fresh=True):
         for block in iter(lambda: r.read(1 << 20), b""):
             digest.update(block)
     return digest.hexdigest()
-
-
-# ---------- 腾讯云 COS（国内线路） ----------
-
-def cos_head(url):
-    """COS 上有这个文件就返回 (大小, 上传时记下的 SHA-256)，没有返回 None。"""
-    request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": f"Evo-publish/{APP_VERSION}"})
-    try:
-        with urllib.request.urlopen(request, timeout=60) as r:
-            return int(r.headers.get("Content-Length", -1)), r.headers.get("x-cos-meta-sha256", "")
-    except urllib.error.HTTPError as e:
-        if e.code in (403, 404):  # 没有这个文件（COS 对没有的文件可能回 403）
-            return None
-        raise
-
-
-def cos_bytes(url):
-    """下载 COS 上的一个小文件；不存在返回 None。"""
-    request = urllib.request.Request(url, headers={"User-Agent": f"Evo-publish/{APP_VERSION}"})
-    try:
-        with urllib.request.urlopen(request, timeout=60) as r:
-            return r.read()
-    except urllib.error.HTTPError as e:
-        if e.code in (403, 404):
-            return None
-        raise
 
 
 # ---------- 第一段 ----------
@@ -241,7 +203,7 @@ def need_setup():
 
 
 def packages(latest):
-    """要传到 R2 和 COS 的文件：[(文件名, 本机的文件, SHA-256)]。压缩包在最前面，然后是安装程序（有的话），补丁包来自 latest.json。"""
+    """要传到 R2 的文件：[(文件名, 本机的文件, SHA-256)]。压缩包在最前面，然后是安装程序（有的话），补丁包来自 latest.json。"""
     out = [(ZIP_NAME, ZIP, latest["download"]["sha256"])]
     if setup_digest():
         out.append((SETUP_NAME, SETUP, setup_digest()))
@@ -261,15 +223,13 @@ def ready(head):
     same_commit = commit is not None and (head.startswith(commit) or commit.startswith(head))
     latest = json.loads(LATEST.read_text(encoding="utf-8"))
     if not (same_commit and latest.get("version") == APP_VERSION
-            and latest.get("download", {}).get("mirrors") == release.mirror_urls(ZIP_NAME)):
+            and latest.get("download", {}).get("mirrors", []) == []):
         return False
     return all(path.is_file() and sha256(path) == digest for _, path, digest in packages(latest)[1:])
 
 
 def prepare():
     """确保 dist 里有当前提交打的压缩包和补丁包；没有就运行 release.py。返回 (SHA-256, 大小, latest.json 的内容)。"""
-    if not COS and not COS_PAUSED:
-        raise Stop("还没有设国内线路的 COS 存储桶（code/update_check.py 的 COS_BASE）：设好、提交以后再发布")
     release.check_clean(False)
     head = git("rev-parse", "--short", "HEAD")
     if ready(head):
@@ -312,18 +272,6 @@ def upload_r2(files, dry_run):
             continue
         wrangler("r2", "object", "put", f"{BUCKET}/{name}", "--file", str(path), "--remote",
                  "--content-type", content_type(name))
-
-
-def upload_cos(files, dry_run):
-    for name, path, digest in files:
-        if cos_head(f"{COS}/{name}") == (path.stat().st_size, digest):
-            print(f"    {name}：COS 上已经是这个文件（大小和 SHA-256 都一样），跳过")
-            continue
-        if dry_run:
-            print(f"    （试运行）会上传 {path} → COS {name}")
-            continue
-        print(f"    上传 {name}（{path.stat().st_size / 2**20:.1f} MB）→ COS …", flush=True)
-        cos.upload(path, name, content_type(name), digest)
 
 
 def verify(files, base, fresh):
@@ -374,15 +322,10 @@ def update_site(digest, size, setup_sha, dry_run):
     if found != MIRROR_LINKS or len(mirrors) != 1:
         raise Stop(f"site/index.html 里的国内下载链接（带 data-mirror 的 <a>）应该有 {MIRROR_LINKS} 处、地址一样，"
                    f"找到 {found} 处、{len(mirrors)} 种地址：网页的写法可能变了，请手动改")
-    if COS_PAUSED:  # 国内下载打开 Mirror酱 的说明窗口，不换成 COS 上的新版本（传不上去）
-        if mirrors != {PAUSED_HREF}:
-            raise Stop(f"COS 停用中，官网的国内下载链接应该是 {PAUSED_HREF}（打开 Mirror酱 的说明窗口），"
-                       f"现在是 {mirrors.pop()}：请手动核对")
-        print(f"    国内下载链接：COS 停用中，打开 Mirror酱 的说明窗口（{PAUSED_HREF}）")
-    elif mirrors != {MIRROR_URL}:
-        old = mirrors.pop()
-        new = new.replace(f'href="{old}"', f'href="{MIRROR_URL}"')
-        print(f"    国内下载链接：{old} → {MIRROR_URL}")
+    if mirrors != {PAUSED_HREF}:
+        raise Stop(f"官网的国内下载链接应该是 {PAUSED_HREF}（打开 Mirror酱 的说明窗口），"
+                   f"现在是 {mirrors.pop()}：请手动核对")
+    print(f"    国内下载链接：打开 Mirror酱 的说明窗口（{PAUSED_HREF}）")
 
     if new == html:
         print("    已经是这个版本，不用改")
@@ -525,23 +468,11 @@ def publish(dry_run, changelog_ok):
     else:
         verify(files, DL, fresh=True)
 
-    step(4, "上传压缩包和补丁包到腾讯云 COS（国内线路）")
-    if COS_PAUSED:
-        print("    COS 停用中（release.COS_PAUSED），跳过")
-    else:
-        upload_cos(files, dry_run)
-
-    step(5, "从 COS 下载回来核对 SHA-256")
-    if dry_run or COS_PAUSED:
-        print("    （试运行）跳过" if dry_run else "    COS 停用中，跳过")
-    else:
-        verify(files, COS, fresh=False)
-
-    step(6, "改官网 site/index.html 和更新日志页 site/changelog.html")
+    step(4, "改官网 site/index.html 和更新日志页 site/changelog.html")
     update_site(digest, size, setup_sha, dry_run)
     update_changelog(entry, dry_run)
 
-    step(7, "上传官网（Cloudflare Pages）")
+    step(5, "上传官网（Cloudflare Pages）")
     if site_is_new(digest):
         print("    线上的官网已经是新版本，跳过")
     elif dry_run:
@@ -551,7 +482,7 @@ def publish(dry_run, changelog_ok):
         wrangler("pages", "deploy", ".", "--project-name", PAGES_PROJECT, "--branch", "main", "--commit-dirty=true", cwd=SITE)
         print(f"    传好了。官网仓库（{SITE}）里刚改的下载区、更新日志还没提交：发完版在那里提交一次")
 
-    step(8, "确认官网已经是新版本")
+    step(6, "确认官网已经是新版本")
     if dry_run:
         print("    （试运行）跳过")
     else:
@@ -561,8 +492,7 @@ def publish(dry_run, changelog_ok):
             time.sleep(5)
         else:
             raise Stop(f"{SITE_URL} 上还不是新的下载链接和 SHA-256，或者 {CHANGELOG_URL} 还没有这一版，过一会儿重新运行 python tools/publish.py 看看")
-        mirror = "" if COS_PAUSED else "、国内下载"
-        print(f"    ✅ {SITE_URL} 的常规下载是 {SETUP_NAME}、免安装版是 {ZIP_NAME}{mirror}，SHA-256 也对；"
+        print(f"    ✅ {SITE_URL} 的常规下载是 {SETUP_NAME}、免安装版是 {ZIP_NAME}，SHA-256 也对；"
               f"{CHANGELOG_URL} 有 {APP_VERSION}")
 
     if dry_run:
@@ -576,31 +506,25 @@ def publish(dry_run, changelog_ok):
 # ---------- 第二段 ----------
 
 def go_live(yes, skip_mirror=False):
-    step(9, "核对线上的压缩包、补丁包、官网和 Mirror酱")
+    step(7, "核对线上的压缩包、补丁包、官网和 Mirror酱")
     if not (ZIP.is_file() and LATEST.is_file()):
         raise Stop(f"dist 里没有 {ZIP_NAME} 或 latest.json：先运行 python tools/publish.py")
     latest = json.loads(LATEST.read_text(encoding="utf-8"))
     if latest.get("version") != APP_VERSION:
         raise Stop(f"dist/latest.json 写的是 {latest.get('version')}，不是 {APP_VERSION}：先运行 python tools/publish.py")
-    if (not COS and not COS_PAUSED) or latest.get("download", {}).get("mirrors") != release.mirror_urls(ZIP_NAME):
-        raise Stop("dist/latest.json 里的国内线路和 update_check.COS_BASE、release.COS_PAUSED 不一样："
-                   "删掉 dist 里的压缩包，重新运行 python tools/publish.py")
+    if latest.get("download", {}).get("mirrors", []) != []:
+        raise Stop("dist/latest.json 里的 mirrors 不为空：删掉 dist 里的压缩包，重新运行 python tools/publish.py")
     need_setup()
     for name, path, digest in packages(latest):
         if not path.is_file() or remote_info(f"{DL}/{name}") != (path.stat().st_size, md5(path)):
             raise Stop(f"R2 上的 {name} 和本机的不一样（或者还没传）：先运行 python tools/publish.py")
-        if not COS_PAUSED and cos_head(f"{COS}/{name}") != (path.stat().st_size, digest):
-            raise Stop(f"COS 上的 {name} 和本机的不一样（或者还没传）：先运行 python tools/publish.py")
     if not site_is_new(sha256(ZIP)):
         raise Stop("官网还不是这个版本：先运行 python tools/publish.py")
-    where = "R2" if COS_PAUSED else "R2 和 COS"
-    print(f"    ✅ {where}上的压缩包、安装程序、补丁包，还有官网，都是这个版本")
+    print("    ✅ R2 上的压缩包、安装程序、补丁包，还有官网，都是这个版本")
     check_mirror(skip_mirror)
     local = LATEST.read_bytes()
-    r2_done = remote_bytes(LATEST_URL) == local
-    cos_done = COS_PAUSED or cos_bytes(f"{COS}/latest.json") == local  # COS 停用中：不传
-    if r2_done and cos_done:
-        print(f"\n线上的 latest.json（{where}）已经是 {APP_VERSION}，不用再传")
+    if remote_bytes(LATEST_URL) == local:
+        print(f"\n线上的 latest.json（R2）已经是 {APP_VERSION}，不用再传")
         return
     online = online_version()
     if online and version_tuple(online) > version_tuple(APP_VERSION):
@@ -617,31 +541,16 @@ def go_live(yes, skip_mirror=False):
             print("    没有发布")
             return
 
-    step(10, "上传 latest.json（R2，再 COS）")
-    if r2_done:
-        print("    R2 上的已经是这个，跳过")
-    else:
-        wrangler("r2", "object", "put", f"{BUCKET}/latest.json", "--file", str(LATEST), "--remote",
-                 "--cache-control", "max-age=300", "--content-type", "application/json; charset=utf-8")
-    if COS_PAUSED:
-        print("    COS 停用中，跳过（恢复时要先补传这个，见 release.COS_PAUSED）")
-    elif cos_done:
-        print("    COS 上的已经是这个，跳过")
-    else:
-        try:
-            cos.upload(LATEST, "latest.json", "application/json; charset=utf-8", sha256(LATEST), cache_control="no-cache")
-        except cos.CosError as e:
-            raise Stop(f"R2 上的 latest.json 已经换成 {APP_VERSION}（Evo 会提醒更新），COS 上的没传上（{e}）："
-                       "重新运行 python tools/publish.py --live --yes 补传") from e
+    step(8, "上传 latest.json 到 R2")
+    wrangler("r2", "object", "put", f"{BUCKET}/latest.json", "--file", str(LATEST), "--remote",
+             "--cache-control", "max-age=300", "--content-type", "application/json; charset=utf-8")
 
-    step(11, "确认线上的 latest.json 和本机的一样")
+    step(9, "确认线上的 latest.json 和本机的一样")
     if remote_bytes(LATEST_URL) != local:
         raise Stop(f"{LATEST_URL} 和本机的 dist/latest.json 不一样")
-    if not COS_PAUSED and cos_bytes(f"{COS}/latest.json") != local:
-        raise Stop(f"{COS}/latest.json 和本机的 dist/latest.json 不一样")
-    print(f"    ✅ {where}上的都一样")
+    print("    ✅ R2 上的和本机的一样")
     print(f"\n{APP_VERSION} 已发布。CDN 缓存最多 5 分钟，之后所有 Evo 检查更新都会看到新版本。")
-    print("别忘了：在 claude/progress.md 的\"版本\"里记一笔，提交，git push origin main（推之前查一遍没有小程序的文件）")
+    print("别忘了：提交发版改动并 git push origin main（推之前查一遍没有小程序的文件）")
 
 
 def check_mirror(skip):
@@ -701,7 +610,7 @@ def github_sha256(name):
 
 
 def publish_github():
-    step(12, "传到 GitHub Releases")
+    step(10, "传到 GitHub Releases")
     if not (ZIP.is_file() and LATEST.is_file()):
         raise Stop(f"dist 里没有 {ZIP_NAME} 或 latest.json：先运行 python tools/publish.py")
     latest = json.loads(LATEST.read_text(encoding="utf-8"))
@@ -776,9 +685,6 @@ def main():
         return 1
     except subprocess.CalledProcessError as e:
         print(f"\n❌ 停下了：{' '.join(map(str, e.cmd))} 出错（返回码 {e.returncode}）")
-        return 1
-    except cos.CosError as e:
-        print(f"\n❌ 停下了：上传到 COS 没成功（{e}）")
         return 1
     except (urllib.error.URLError, OSError) as e:
         print(f"\n❌ 停下了：网络或文件出错（{e}）")

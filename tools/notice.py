@@ -11,8 +11,7 @@
                                                                 撤公告时开关照原样留着（见 code/notice_check.py、net_route.py）
 
 一次只发一条：新的换掉旧的。原文先在聊天里给用户确认；加 --yes 不再问"确认上传吗"。
-传到 R2（https://dl.evotracker.cn/notice.json）和 COS（国内线路）各一份，都下载回来核对。COS 传不上或读不到时
-（比如 2026-10-31 起存储桶被封）照样发：Evo 读不到 COS 上的会改读 dl.evotracker.cn 的。
+传到 R2（https://dl.evotracker.cn/notice.json）并下载回来核对。
 Evo 开着"自动检查新版本"时每 30 分钟读一次，打开窗口时也会读，所以发出去以后最慢约半小时大家都能看到；撤下也一样。
 只有带公告功能的 Evo 能看到（0.5.0 及以前没有）。
 """
@@ -20,15 +19,13 @@ Evo 开着"自动检查新版本"时每 30 分钟读一次，打开窗口时也�
 import argparse
 import json
 import sys
-import urllib.error
 from datetime import datetime
 
 import code_path  # noqa: F401  先把 code/ 加进搜索路径，下面才能 import 程序代码（见 code_path.py）
-import cos
 import notice_check
 import update_check
-from publish import BUCKET, COS, DL, cos_bytes, remote_bytes, wrangler
-from release import COS_PAUSED, DIST, Stop, sha256
+from publish import BUCKET, DL, remote_bytes, wrangler
+from release import DIST, Stop
 
 NAME = "notice.json"
 LOCAL = DIST / NAME
@@ -82,17 +79,6 @@ def upload(local):
     if remote_bytes(R2_URL) != local:
         raise Stop(f"{R2_URL} 和本机的 {LOCAL} 不一样")
     print("    ✅ 下载回来核对过，一样")
-    if COS_PAUSED:  # 2026-11-01 用户决定：COS 被封，找到替代方案之前都不传（恢复时把当时线上的公告补传上去）
-        print("COS 停用中（release.COS_PAUSED），不传 COS：Evo 读不到 COS 上的会改读 dl.evotracker.cn 的")
-        return
-    print(f"上传到 COS：{COS}/{NAME}")
-    try:
-        cos.upload(LOCAL, NAME, CONTENT_TYPE, sha256(LOCAL), cache_control="no-cache")
-        same = cos_bytes(f"{COS}/{NAME}") == local
-    except (cos.CosError, urllib.error.URLError, OSError) as e:
-        print(f"    ⚠ COS 没传上或读不到（{e}）：Evo 会改读 dl.evotracker.cn 的，照样能看到")
-        return
-    print("    ✅ 下载回来核对过，一样" if same else "    ⚠ COS 上的和本机的不一样：Evo 读 COS 时会读到旧的，查一下")
 
 
 def main():
