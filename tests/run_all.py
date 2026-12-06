@@ -374,7 +374,7 @@ def run_group(module):
     try:
         done = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--one", module], cwd=ROOT,
                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT,
-                              env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+                              env={**os.environ, "PYTHONIOENCODING": "utf-8", "OPENBLAS_NUM_THREADS": "1"})
         code, text = done.returncode, done.stdout + done.stderr
     except subprocess.TimeoutExpired as e:
         text = e.stdout.decode("utf-8", "replace") if isinstance(e.stdout, bytes) else (e.stdout or "")

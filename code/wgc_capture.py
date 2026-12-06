@@ -43,9 +43,6 @@ import comtypes
 import cv2
 import numpy as np
 from comtypes import GUID, HRESULT, IUnknown, STDMETHOD
-from dxcam._libs.d3d11 import (D3D11_CPU_ACCESS_READ, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING, ID3D11Device,
-                               ID3D11DeviceContext, ID3D11Multithread, ID3D11Texture2D)
-from dxcam._libs.dxgi import DXGI_MAPPED_RECT, IDXGIDevice, IDXGISurface
 
 import capture
 import game_window
@@ -236,6 +233,15 @@ def _window_bounds(hwnd):
     return rect.left, rect.top, rect.right, rect.bottom
 
 
+def _load_d3d():
+    """按需导入 dxcam 的 D3D11/DXGI 定义：避免仅 import wgc_capture 时触发 dxcam.__init__ 的 DXGI 初始化。"""
+    from dxcam._libs.d3d11 import (D3D11_CPU_ACCESS_READ, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING, ID3D11Device,
+                                   ID3D11DeviceContext, ID3D11Multithread, ID3D11Texture2D)
+    from dxcam._libs.dxgi import DXGI_MAPPED_RECT, IDXGIDevice, IDXGISurface
+    return (D3D11_CPU_ACCESS_READ, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING, ID3D11Device,
+            ID3D11DeviceContext, ID3D11Multithread, ID3D11Texture2D, DXGI_MAPPED_RECT, IDXGIDevice, IDXGISurface)
+
+
 class WgcWindowCamera:
     """只抓一个窗口。用法和 dxcam 的截屏对象一样：width、height、grab(new_frame_only)、release()；
     grab 给 BGR 的 numpy 数组（只有客户区），没有新画面（游戏画面没变、窗口最小化了）给 None，窗口没了抛出 WindowGone。
@@ -244,6 +250,8 @@ class WgcWindowCamera:
     def __init__(self, hwnd, min_update_ms=MIN_UPDATE_MS, fresh_wait=FRESH_WAIT, build=None):
         self.hwnd, self.fresh_wait = hwnd, fresh_wait
         self.notes = []  # 建的时候哪些设置没设上（写进日志）
+        self._d3d = _load_d3d()
+        _, _, _, ID3D11Device, ID3D11DeviceContext, ID3D11Multithread, _, _, IDXGIDevice, _ = self._d3d
         # 显卡设备：默认显卡；WGC 会把窗口的画面送到这块显卡上（屏幕接在别的显卡上也行，本机 N 卡 + AMD 核显实测）
         self.device = POINTER(ID3D11Device)()
         self.context = POINTER(ID3D11DeviceContext)()
@@ -323,6 +331,8 @@ class WgcWindowCamera:
             self._close(latest)
 
     def _copy(self, frame):
+        (D3D11_CPU_ACCESS_READ, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING, _, _, _,
+         ID3D11Texture2D, DXGI_MAPPED_RECT, _, IDXGISurface) = self._d3d
         content = SizeInt32()
         frame.get_ContentSize(byref(content))
         surface = POINTER(IDirect3DSurface)()
