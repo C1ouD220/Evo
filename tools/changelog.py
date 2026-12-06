@@ -3,13 +3,16 @@
 纯 Python 标准库实现（不依赖 Node.js 或第三方包），支持解析 Evo 中文“模块：说明”提交与 type(scope) PR 标题：
 - python tools/changelog.py --draft [--since v0.8.0] [--write] [--force]
 - python tools/changelog.py --sync [--version 0.8.1] [--date 2026-12-03]
+- python tools/changelog.py --auto [--since v0.8.0] [--version 0.8.1] [--date 2026-12-03] [--force]
 - python tools/changelog.py --check [--strict-version]
 """
 
 import argparse
+import os
 import re
 import subprocess
 import sys
+import tempfile
 from datetime import date
 from pathlib import Path
 
@@ -31,12 +34,12 @@ NOTES_HEADER = (
     "# 这个版本的更新内容：release.py 把它写进 latest.json，Evo 设置页里\"新版本\"下面会列出来。\n"
     "# 每行一条，最多 10 条，每条不超过 200 字；# 开头的行不算。发新版本前改成这一版的内容。\n"
     "# 官网更新日志页（publish.py）也用这些内容：每条开头写\"新增：\"\"改进：\"\"修复：\"，按这个分组；发布前原文要先给开发者确认。\n"
+    "# 写法要求：1) 一句话说清玩家可见变化；2) 约 10–25 字，不写内部技术细节；3) 结尾不加句号；4) 外部贡献保留「（感谢 某某）」署名，最多 10 条。\n"
 )
 
 CHANGELOG_HEADER = (
     "# 更新日志\n\n"
-    "Evo（for Apex Legends）各正式版本的玩家向更新记录，与 `release/更新内容.txt` 保持同步。"
-    "测试版（版本号带 `b`）与完整开发记录见 [claude/progress.md](claude/progress.md)。\n"
+    "Evo（for Apex Legends）各正式版本的玩家向更新记录，与 `release/更新内容.txt` 保持同步。\n"
 )
 
 # 仅开发者/仓库内部可见、或尚未部署上线的提交关键词（归入草稿注释，不直接放进玩家向更新日志）
@@ -44,19 +47,18 @@ INTERNAL_KEYWORDS = (
     "没部署",
     "还没部署",
     "待办",
-    "todo",
     "记录：",
     "记下",
     "文档",
     "隐私政策",
-    "代码地图",
-    "tests/",
-    "agents.md",
-    "claude.md",
     "版本号、更新内容",
     "merge branch",
     "merge remote-tracking",
 )
+
+INTERNAL_PATH_PREFIXES = ("docs/", "tests/", ".github/", "tools/")
+INTERNAL_EXTENSIONS = (".md",)
+INTERNAL_EXACT_PATHS = frozenset({"LICENSE", "LICENSE.txt"})
 
 FIX_KEYWORDS = ("修复", "修好", "解决", "无法", "报错", "崩溃", "不录", "卡顿", "404", "漏记", "漏读", "误判")
 NEW_KEYWORDS = ("新增", "新加", "支持", "上线", "加「", "加了", "接入")
@@ -129,6 +131,34 @@ def note_warnings(notes):
     return warnings
 
 
+def _atomic_write_text(path, content):
+    """写到同目录临时文件后原子替换目标文件，避免中途中断或写满磁盘破坏原文件。"""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            newline="\n",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as f:
+            tmp_path = Path(f.name)
+            f.write(content)
+            f.flush()
+        os.replace(tmp_path, path)
+    except BaseException:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise
+
+
 def _run_git(args, repo=ROOT):
     proc = subprocess.run(
         ["git", "-c", "core.quotePath=false", *args],
@@ -188,7 +218,46 @@ def _strip_credit(text):
     return re.sub(r"（感谢 [^）]+）$", "", text).strip()
 
 
-def classify_commit(subject, body=""):
+def _normalize_repo_path(path):
+    p = str(path).strip().replace("\\", "/")
+    if p.startswith("./"):
+        p = p[2:]
+    return p
+
+
+def _is_internal_path(path):
+    p = _normalize_repo_path(path)
+    if not p:
+        return True
+    return (
+        p.startswith(INTERNAL_PATH_PREFIXES)
+        or p.startswith(".")
+        or p.lower().endswith(INTERNAL_EXTENSIONS)
+        or p in INTERNAL_EXACT_PATHS
+    )
+
+
+def is_internal_paths(paths):
+    """若 paths 非空且每个规范化路径都命中非运行时内部路径，返回 True。"""
+    if not paths:
+        return False
+    normalized = [_normalize_repo_path(p) for p in paths if str(p).strip()]
+    if not normalized:
+        return False
+    return all(_is_internal_path(p) for p in normalized)
+
+
+def _has_explicit_player_marker(text):
+    """判断提交标题是否带有显式玩家向标记（新增/改进/修复 或 feat/fix/perf）。"""
+    if text.startswith(("新增：", "新增:", "改进：", "改进:", "修复：", "修复:")):
+        return True
+    m = PR_TITLE_RE.fullmatch(text)
+    if m and m.group(1).lower() in ("feat", "fix", "perf"):
+        return True
+    return False
+
+
+def classify_commit(subject, body="", files=None):
     """将单条提交说明分类为 (类别或 None, 清理后文本, 是否内部提交)。
 
     支持解析两种提交标题格式：
@@ -197,6 +266,7 @@ def classify_commit(subject, body=""):
     GitHub 常规合并提交（Merge pull request #N from <author>/...）会优先读标题冒号后的说明，
     没有时自动读取正文第一行（即 GitHub 写入的 PR 标题）并提取作者署名（"（感谢 <author>）"）；
     两处都没有说明时才归入忽略注释提醒人工补写。
+    若传入改动文件列表 files 且全部为内部路径、同时标题无显式玩家向标记，也自动归入内部提交。
     """
     raw = subject.strip()
     if not raw:
@@ -217,6 +287,10 @@ def classify_commit(subject, body=""):
         if _is_internal_commit(detail_text):
             return None, f"{detail_text}{credit}", True
         text = detail_text
+
+    if files is not None and is_internal_paths(files) and not _has_explicit_player_marker(text):
+        tagged = f"{text}{credit}" if credit and credit not in text else text
+        return None, tagged, True
 
     explicit = None
     pr_title = PR_TITLE_RE.fullmatch(text)
@@ -261,23 +335,26 @@ def draft_notes(since=None, until="HEAD", repo=ROOT):
     safe_until = _validate_git_ref(until, "--until")
     resolved_since = _validate_git_ref(since, "--since") if since is not None else latest_stable_tag(repo=repo)
     rev_range = f"{resolved_since}..{safe_until}" if resolved_since else safe_until
-    out = _run_git(["log", "--format=%H%x1f%s%x1f%b%x1e", "--end-of-options", rev_range], repo=repo)
+    out = _run_git(["log", "--name-only", "--format=%x1e%H%x1f%s%x1f%b%x1f", "--end-of-options", rev_range], repo=repo)
 
     buckets = {"新增": [], "改进": [], "修复": []}
     seen_player = {}  # 核心文案 -> (类别, 在 buckets[类别] 里的下标, 是否已带感谢署名)
     ignored = []
     total = 0
     for record in out.split("\x1e"):
-        record = record.strip("\r\n")
-        if not record:
+        if not record.strip():
             continue
-        parts = record.split("\x1f", 2)
+        head, sep, files_raw = record.rpartition("\x1f")
+        if not sep:
+            continue
+        parts = head.split("\x1f", 2)
         if len(parts) < 2:
             continue
         subject = parts[1]
         body = parts[2] if len(parts) > 2 else ""
+        changed_files = [line.strip() for line in files_raw.splitlines() if line.strip()]
         total += 1
-        cat, text, is_internal = classify_commit(subject, body)
+        cat, text, is_internal = classify_commit(subject, body, files=changed_files)
         if is_internal:
             ignored.append(text)
         elif text:
@@ -293,7 +370,7 @@ def draft_notes(since=None, until="HEAD", repo=ROOT):
             buckets[cat].append(f"{cat}：{text}")
 
     lines = [
-        f"# 草稿来源：git log {rev_range}（共 {total} 条提交；请对照 release/更新内容写法.md 精简至 <=10 条后再确认发布）"
+        f"# 草稿来源：git log {rev_range}（共 {total} 条提交；请精简至 <=10 条，一句话写清玩家可见变化，结尾不加句号）"
     ]
     if total == 0 and resolved_since and not since:
         lines.append(f"# 提示：{until} 与最新正式标签 {resolved_since} 之间没有新提交（如需回看上一版可加 --since <旧标签>）")
@@ -435,15 +512,14 @@ def sync_changelog(
     changelog_path = Path(changelog_path)
     if changelog_path.is_file():
         old_text = changelog_path.read_text(encoding="utf-8-sig")
-        preamble, sections, parse_problems = parse_changelog(old_text)
+        _, sections, parse_problems = parse_changelog(old_text)
         if parse_problems:
             raise ChangelogError("现有 CHANGELOG.md 结构有误：\n- " + "\n- ".join(parse_problems))
     else:
         old_text = ""
-        preamble, sections = CHANGELOG_HEADER.strip(), []
+        sections = []
 
-    if not preamble:
-        preamble = CHANGELOG_HEADER.strip()
+    preamble = CHANGELOG_HEADER.strip()
 
     existing = next(((d, b) for v, d, b in sections if v == ver), None)
     default_day = date.today().isoformat() if day is None else date.fromisoformat(str(day).strip()).isoformat()
@@ -471,8 +547,82 @@ def sync_changelog(
 
     if new_text == old_text:
         return "unchanged", changelog_path
-    changelog_path.write_text(new_text, encoding="utf-8", newline="\n")
+    _atomic_write_text(changelog_path, new_text)
     return "updated", changelog_path
+
+
+def _truncate_note(text, max_len=MAX_NOTE_LEN):
+    """将单条更新内容安全截短至 max_len 字以内。"""
+    if len(text) <= max_len:
+        return text
+    return text[: max_len - 1].rstrip() + "…"
+
+
+def auto_changelog(
+    version=None,
+    day=None,
+    since=None,
+    until="HEAD",
+    notes_path=NOTES_FILE,
+    changelog_path=CHANGELOG_FILE,
+    repo=ROOT,
+    force=False,
+):
+    """一步从 git 提交起草更新内容（自动截断至 <=10 条、单条 <=200 字）并同步进 CHANGELOG.md。
+
+    返回 (status, stats, written_count, overflow_count)。
+    """
+    notes_path = Path(notes_path)
+    changelog_path = Path(changelog_path)
+    ver = str(APP_VERSION if version is None else version).strip()
+    is_beta = update_check.is_test_version(ver)
+    if not is_beta and not STABLE_TAG_RE.fullmatch(f"v{ver}"):
+        raise ChangelogError(f"版本号格式不对（应为 X.Y.Z）：{ver}")
+    if day is not None:
+        date.fromisoformat(str(day).strip())
+    if not is_beta and changelog_path.is_file():
+        _, _, parse_problems = parse_changelog(changelog_path.read_text(encoding="utf-8-sig"))
+        if parse_problems:
+            raise ChangelogError("现有 CHANGELOG.md 结构有误：\n- " + "\n- ".join(parse_problems))
+
+    draft_text, stats = draft_notes(since=since, until=until, repo=repo)
+    candidates = [_truncate_note(line) for line in parse_notes(draft_text)]
+    if not candidates:
+        raise ChangelogError("没有可写入的玩家向提交")
+
+    if notes_path.exists() and not force:
+        raise ChangelogError(f"{notes_path} 已存在；请先人工审核或加 --force 覆盖")
+
+    kept = candidates[:MAX_NOTES]
+    overflow = candidates[MAX_NOTES:]
+
+    draft_lines = draft_text.splitlines()
+    header_comments = [line for line in draft_lines if line.startswith("# 草稿来源：")]
+    ignored_comments = [
+        line for line in draft_lines
+        if line.startswith(("# 以下提交判定为", "# 忽略（"))
+    ]
+
+    out_lines = [NOTES_HEADER.rstrip("\n")]
+    out_lines.extend(header_comments)
+    out_lines.extend(kept)
+    if overflow:
+        out_lines.append("")
+        out_lines.append("# 超出 10 条上限（已跳过）：")
+        out_lines.extend(f"# 跳过：{item}" for item in overflow)
+    if ignored_comments:
+        out_lines.append("")
+        out_lines.extend(ignored_comments)
+
+    _atomic_write_text(notes_path, "\n".join(out_lines) + "\n")
+
+    status, _ = sync_changelog(
+        version=version,
+        day=day,
+        notes_path=notes_path,
+        changelog_path=changelog_path,
+    )
+    return status, stats, len(kept), len(overflow)
 
 
 def date_warnings(version=None, changelog_path=CHANGELOG_FILE, today=None):
@@ -563,15 +713,16 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--draft", action="store_true", help="从 git 提交记录起草 release/更新内容.txt")
     mode.add_argument("--sync", action="store_true", help="将 release/更新内容.txt 幂等同步到 CHANGELOG.md")
+    mode.add_argument("--auto", action="store_true", help="一步自动从 git 提交起草更新内容并同步到 CHANGELOG.md")
     mode.add_argument("--check", action="store_true", help="校验 release/更新内容.txt 与 CHANGELOG.md 格式和一致性")
 
-    parser.add_argument("--since", help="--draft 用：起始 git 引用（默认最新正式版标签 vX.Y.Z）")
-    parser.add_argument("--until", default="HEAD", help="--draft 用：结束 git 引用（默认 HEAD）")
+    parser.add_argument("--since", help="--draft/--auto 用：起始 git 引用（默认最新正式版标签 vX.Y.Z）")
+    parser.add_argument("--until", default="HEAD", help="--draft/--auto 用：结束 git 引用（默认 HEAD）")
     parser.add_argument("--write", action="store_true", help="--draft 用：写入 release/更新内容.txt")
-    parser.add_argument("--force", action="store_true", help="--draft --write 用：允许覆盖已有内容")
+    parser.add_argument("--force", action="store_true", help="--draft --write/--auto 用：允许覆盖已有内容")
 
-    parser.add_argument("--version", help="--sync/--check 用：版本号（默认 code/storage.py 的 APP_VERSION）")
-    parser.add_argument("--date", help="--sync 用：发布日期 YYYY-MM-DD（默认今天）")
+    parser.add_argument("--version", help="--sync/--auto/--check 用：版本号（默认 code/storage.py 的 APP_VERSION）")
+    parser.add_argument("--date", help="--sync/--auto 用：发布日期 YYYY-MM-DD（默认今天）")
     parser.add_argument("--notes", type=Path, default=NOTES_FILE, help="更新内容文件路径（默认 release/更新内容.txt）")
     parser.add_argument("--output", "--changelog", dest="changelog", type=Path, default=CHANGELOG_FILE,
                         help="CHANGELOG.md 路径（默认根目录 CHANGELOG.md）")
@@ -588,7 +739,7 @@ def main(argv=None):
                     raise ChangelogError(
                         f"{args.notes} 已存在；请先人工审核或加 --force 覆盖（默认只打印到屏幕）"
                     )
-                args.notes.write_text(NOTES_HEADER + text, encoding="utf-8", newline="\n")
+                _atomic_write_text(args.notes, NOTES_HEADER + text)
                 print(
                     f"已写入 {args.notes}（扫描 {stats['total']} 条提交："
                     f"玩家向 {stats['player']} 条，忽略 {stats['ignored']} 条）"
@@ -614,6 +765,31 @@ def main(argv=None):
                 print(f"✅ {out_path} 已经是 {ver} 的最新内容，无需改动")
             else:
                 print(f"✅ 已同步 {ver} 到 {out_path}")
+            return 0
+
+        if args.auto:
+            ver = args.version or APP_VERSION
+            status, stats, written_count, overflow_count = auto_changelog(
+                version=ver,
+                day=args.date,
+                since=args.since,
+                until=args.until,
+                notes_path=args.notes,
+                changelog_path=args.changelog,
+                repo=ROOT,
+                force=args.force,
+            )
+            overflow_msg = f"，超出上限跳过 {overflow_count} 条" if overflow_count else ""
+            if status == "skipped_beta":
+                sync_msg = f"；{ver} 是测试版，跳过写入 {args.changelog}"
+            elif status == "unchanged":
+                sync_msg = f"；{args.changelog} 已是 {ver} 最新内容"
+            else:
+                sync_msg = f"，并同步 {ver} 到 {args.changelog}"
+            print(
+                f"✅ 已自动生成 {args.notes}（写入 {written_count} 条{overflow_msg}，"
+                f"扫描 {stats['total']} 条提交）{sync_msg}"
+            )
             return 0
 
         if args.check:
