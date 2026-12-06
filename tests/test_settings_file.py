@@ -4,7 +4,7 @@
 - 写入：改一个键写一次；先写临时文件（名字带进程号，如 settings.json.4321.tmp）再换过去，写完不留 .tmp
 - 临时文件名带进程号：托盘、记录、窗口三个进程同时写时各有各的 .tmp，不会互相盖（以前共用 settings.json.tmp，
   压测时把设置写坏过）
-- 换过去时别的进程正开着 settings.json 读，os.replace 抛 PermissionError：等一会儿重试（3 次、每次 20–50 毫秒），
+- 换过去时别的进程正开着 settings.json 读，os.replace 抛 PermissionError：等一会儿重试（REPLACE_TRIES 次、每次 REPLACE_WAIT），
   重试成功就照常写进去；一直不成才抛出原来那个异常，原来的 settings.json 一个字节都没动
 - 写完先 flush + fsync 再 replace：断电时不会留下一份空的 settings.json
 - 文件坏了（内容是坏 JSON）：当作空设置，但把坏文件改名成 settings.json.bad 留着、记一行日志——
@@ -87,7 +87,8 @@ def checks():
                 app_settings.set_value("never", True)
             except PermissionError as e:
                 failed = e
-        out["重试 3 次仍失败：抛出原来那个 PermissionError"] = isinstance(failed, PermissionError) and len(replace.calls) == 3
+        out[f"重试 {app_settings.REPLACE_TRIES} 次仍失败：抛出原来那个 PermissionError"] = (
+        isinstance(failed, PermissionError) and len(replace.calls) == app_settings.REPLACE_TRIES)
         out["写不进去时原来的 settings.json 一个字节都没动"] = path.read_text(encoding="utf-8") == before
 
         # 先 flush + fsync 再 replace

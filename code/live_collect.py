@@ -118,8 +118,31 @@ def same_match(a, b, min_fields=4, split_kda=False):
     return len(both) >= min_fields and all(a[k] == b[k] for k in both)
 
 
-def save_png(path, frame):
-    cv2.imencode(".png", frame)[1].tofile(path)
+def save_png(path, frame, log=None):
+    """存一张 PNG，返回存下了没有。
+
+    存不下（磁盘满、被杀软或网盘独占着、目录没权限）只记一行日志、返回 False，不把异常抛出去：
+    记录程序的主循环只接 KeyboardInterrupt，任何一处截图存不下都会把整个记录进程带走（2026-12-06）。
+    复核指出：只在总结页那两处包 try 不够，进入/离开画面、经验值页、对局中的 HUD 一样会崩，所以在这里统一收口。"""
+    try:
+        cv2.imencode(".png", frame)[1].tofile(path)
+        return True
+    except (OSError, cv2.error) as e:
+        if log:
+            log(f"截图没存下（{e}），跳过这一张")
+        return False
+
+
+def _shot(path, frame, log):
+    """建目录 + 存一张截图，返回存下了没有。任何存不下的情况（目录没权限、磁盘满、被独占）都只记一行日志——
+    记录程序的主循环只接 KeyboardInterrupt，一处截图失败就把整个过程带走（2026-12-06）。
+    save_png 自己已经收口，这里再兜住 mkdir 和别的意外。"""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return save_png(path, frame, log)
+    except OSError as e:
+        log(f"截图没存下（{e}），跳过这一张")
+        return False
 
 
 def drop_shot(path):
@@ -262,13 +285,11 @@ class SummaryWatcher:
         # 先入库、再存截图（2026-12-06）：截图存不下（磁盘满、被杀毒软件锁住、目录没权限）时，
         # 以前是这一步的异常把整局一起带走——战绩页看不到这一局，异常还会冲出主循环把记录进程干掉
         match_id = storage.insert_match(self.conn, match)
-        try:
-            image_path.parent.mkdir(parents=True, exist_ok=True)
-            save_png(image_path, frame)
-        except OSError as e:
+        saved = _shot(image_path, frame, self.log)
+        if not saved:
             # 截图没存下时把这一局的截图位置清空（2026-12-06）：不然战绩页按这个位置去找一个不存在的文件，
             # 显示的是个坏图标。之后又读到同一页、补全数字时如果这次存下了，位置会照原路径写回去
-            self.log(f"           ⚠ 总结页的截图没存下（{e}），这一局照样记着，截图位置先清空")
+            self.log("           ⚠ 这一局照样记着，截图位置先清空")
             drop_shot(image_path)
             storage.update_match(self.conn, match_id, {"evidence_path": None})
         readings, scores = summary_readings(results, skip)
@@ -331,12 +352,9 @@ class SummaryWatcher:
             # 主循环，记录进程整个被带走，连这次补上的项也一起丢了（2026-12-06）。现在失败只记日志，项照样写进库；
             # 截图位置清空（tofile 已经把这一格截断了，留着就是坏图标）。位置照旧记在 self.last_saved_image 里，
             # 以后某一页存下了会照原路径写回去
-            shot_kept = True
-            try:
-                save_png(self.last_saved_image, frame)
-            except OSError as e:
-                shot_kept = False
-                self.log(f"           ⚠ 补全时总结页的截图没存下（{e}），补上的项照常写进库，截图位置清空")
+            shot_kept = _shot(self.last_saved_image, frame, self.log)
+            if not shot_kept:
+                self.log("           ⚠ 补全时总结页的截图没存下，补上的项照常写进库，截图位置清空")
                 drop_shot(self.last_saved_image)
             fields = summary_to_match(merged, problems, None, self.last_saved_image if shot_kept else None, mode, skip)
             del fields["ended_at"]
@@ -708,8 +726,10 @@ class ScreenWatcher:
                 name = f"{screen}_{now:%H%M%S}_enter.png"
                 self.enter_path = screenshots.path_for(self.run_dir, name)
                 self.enter_path.parent.mkdir(parents=True, exist_ok=True)
-                save_png(self.enter_path, frame)
-                self.log(f"[{now:%H:%M:%S}] 进入{self._label(screen)}，已存截图")
+                if _shot(self.enter_path, frame, self.log):
+                    self.log(f"[{now:%H:%M:%S}] 进入{self._label(screen)}，已存截图")
+                else:
+                    self.log(f"[{now:%H:%M:%S}] 进入{self._label(screen)}，截图没存下")
             elif screen is not None:
                 self.log(f"[{now:%H:%M:%S}] 进入{self._label(screen)}")
             self.current, self.frames, self.placement = screen, 0, None
@@ -735,8 +755,11 @@ class ScreenWatcher:
                 name = f"{self.current}_{last_time:%H%M%S}_leave.png"
                 path = screenshots.path_for(self.run_dir, name)
                 path.parent.mkdir(parents=True, exist_ok=True)
-                save_png(path, last_frame)
-                self.log(f"[{last_time:%H:%M:%S}] 离开{self._label(self.current)}，已存最后一帧")
+                if _shot(path, last_frame, self.log):
+                    self.log(f"[{last_time:%H:%M:%S}] 离开{self._label(self.current)}，已存最后一帧")
+                else:
+                    self.log(f"[{last_time:%H:%M:%S}] 离开{self._label(self.current)}，截图没存下")
+                    path = None
             if read_last:
                 self.held = (last_frame, path, last_time)
         self._read_held()
@@ -763,10 +786,9 @@ class ScreenWatcher:
         if self.on_read is not None and self.post.xp_pending():
             self.on_read(now)
         path = screenshots.path_for(self.run_dir, f"xp_{now:%H%M%S}_still.png")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        save_png(path, frame)
+        saved = _shot(path, frame, self.log)
         reading, problems = read_xp(self.engine, frame, self.xp_cfg, known=known)
-        first_full = self.post.on_xp(reading, problems, path, now)
+        first_full = self.post.on_xp(reading, problems, path if saved else None, now)
         self.xp_full = not problems
         if self.xp_full and self.xp_cfg["fields"]["progress"].get("layout_from_next_rank"):
             best = self.post.xp[0] if self.post.xp is not None else reading
@@ -1080,8 +1102,7 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
                           busy=lambda: summary.waiting, on_read=cues.xp_read)
     def save_hud(frame, name):
         path = screenshots.path_for(run_dir, name)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        save_png(path, frame)
+        _shot(path, frame, log)
 
     in_match = InMatchWatcher(hud, post, log, name_cfg, save=save_hud,
                               keep_all=lambda: other.keep_all, before_hand_over=summary.catch_up)

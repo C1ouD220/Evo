@@ -17,8 +17,10 @@ from paths import DATA_DIR
 
 SETTINGS_PATH = DATA_DIR / "settings.json"
 _lock = threading.Lock()  # 托盘的后台线程和面板会同时写（如检查更新），一次只让一个改，免得互相覆盖
-REPLACE_TRIES = 3  # os.replace 失败（别的进程正开着这个文件）时试几次
-REPLACE_WAIT = 0.03  # 每次之间等多久（秒）：别的进程读完就关，等很短就够，写设置不能卡住界面
+REPLACE_TRIES = 5  # os.replace 失败（别的进程正开着这个文件）时试几次
+# 复核算过：3 次 × 30ms 只等 60ms，杀软/网盘占着文件 250ms 就写不进去，比原来的 write_text 还差；
+# 5 × 50ms = 最坏 250ms，够等到对方关掉，又不至于把界面卡住（只在写设置时发生）
+REPLACE_WAIT = 0.05  # 每次之间等多久（秒）：别的进程读完就关，等 50ms 足够，写设置不能卡住界面
 log = logging.getLogger("evo")
 
 
@@ -63,6 +65,11 @@ def _replace(temp):
             if attempt == REPLACE_TRIES - 1:
                 raise
             time.sleep(REPLACE_WAIT)
+    # 试完了还是换不过去：把这次留下的临时文件删掉（复核指出没人清），再把原来的异常抛出去
+    try:
+        temp.unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def set_value(key, value):
