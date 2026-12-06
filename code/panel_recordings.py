@@ -412,7 +412,7 @@ def favorite():
                     return redirect(back)
     except OSError as e:
         log.warning("录像：收藏状态保存失败：%s", e)
-        flash("没能保存收藏状态，请重试。", "error")
+        flash("没能保存收藏状态，录像目录可能正忙，请稍后重试。", "error")
     else:
         flash("找不到这局录像（可能已经删掉了）。", "error")
     return redirect(back)
@@ -559,7 +559,7 @@ def delete():
             _delete_video(path)
             _clear_empty_favorite(full)
     except OSError:
-        flash("删不掉：这个录像可能正在播放，关掉播放器再删。", "error")
+        flash("删不掉：录像目录可能正忙，也可能是文件正在播放。请稍后重试，正在播放时请先关闭播放器。", "error")
         return redirect(url_for("recordings.watch", v=request.form.get("v"), favorites=_favorites_filter()))
     flash(f"删掉了 {path.name}", "ok")
     back = request.form.get("back")  # 删一段高光：回到整局（或者这一局别的片段）那一页（录像的 id）
@@ -603,7 +603,7 @@ def delete_many():
     if done or failed:
         log.info("录像：批量删除 %d 局，%d 局有文件删不掉，腾出 %s", done, failed, size_text(freed))
     if failed:
-        flash(f"删掉了 {done} 局录像（共 {size_text(freed)}）；{failed} 局有文件删不掉（可能正被别的程序占用），还留着。", "error")
+        flash(f"删掉了 {done} 局录像（共 {size_text(freed)}）；{failed} 局有文件删不掉（录像目录可能正忙，或文件被占用），还留着。", "error")
     elif done:
         flash(f"删掉了 {done} 局录像，腾出 {size_text(freed)}", "ok")
     else:

@@ -401,7 +401,7 @@ def set_favorite(full, enabled):
 
 @contextmanager
 def library_lock(video):
-    """面板和录像进程共用录像目录下的锁，让收藏与最后一次删除检查排队。锁不可用时由调用方报错或跳过。"""
+    """收藏和删除共用录像目录下的锁。锁被占用时立即报错，调用方提示重试或跳过。"""
     import msvcrt
 
     lock_path = Path(video).parent.parent / ".evo-recordings.lock"
@@ -456,7 +456,7 @@ def enforce_limit(out_dir, max_bytes, log=print):
                     except OSError:
                         pass
         except OSError as e:
-            # 面板正在放、或者玩家自己的播放器开着这个 MP4 时删不掉：跳过它、下次再删。
+            # 录像目录锁或 MP4 被占用时跳过，等下一次清理。
             # 以前这里没包 try，一次删不掉就把后台线程带走（日志里什么都没有），录像上限形同虚设（2026-12-06）
             stuck.append(f"{video.name}（{e}）")
             continue
@@ -464,7 +464,7 @@ def enforce_limit(out_dir, max_bytes, log=print):
         removed.append(video)
     if stuck:  # 合成一行：整个文件夹都删不掉时（比如没有权限）不至于每局刷几十行
         more = " 等" if len(stuck) > 2 else ""
-        log(f"录像：{len(stuck)} 个删不掉（可能正在播放），跳过、下次再删：{'；'.join(stuck[:2])}{more}")
+        log(f"录像：{len(stuck)} 个删不掉（录像目录可能正忙，或文件正在播放），跳过、下次再删：{'；'.join(stuck[:2])}{more}")
     if removed:
         log(f"录像：超过上限 {max_bytes / 2 ** 30:.0f} GB，删掉最旧的 {len(removed)} 个")
     return removed

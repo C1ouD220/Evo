@@ -371,6 +371,10 @@ def favorite_checks(client, token, base):
         r = post(ordinary_group, "0", token=token, favorites="1")
         out["录像收藏：取消后留在收藏筛选，录像文件仍存在"] = (
             r.headers.get("Location") == "/recordings?favorites=1" and shown() == [group, clip_group] and ordinary.exists())
+        with recorder.library_lock(full):
+            busy = client.post("/recordings/delete", data={"v": group, "token": token}, follow_redirects=True)
+        out["录像目录锁被占用时，手动删除提示目录可能正忙，录像仍在"] = (
+            busy.status_code == 200 and "录像目录可能正忙" in busy.get_data(as_text=True) and full.exists())
         client.post("/recordings/delete", data={"v": group, "token": token})
         out["录像收藏：手动删整局后仍保护同局片段，有片段的收藏卡继续显示"] = (
             not full.exists() and clip.exists() and group in shown())
