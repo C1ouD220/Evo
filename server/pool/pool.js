@@ -1,4 +1,4 @@
-// 素材池（2026-12-02 用户定的，见 claude/todo.md"素材池"）：玩家贡献截图和录像片段，给 Evo 的识别做适配、回归测试、训练小模型。
+// 素材池（2026-12-02 用户定的）：玩家贡献截图和录像片段，给 Evo 的识别做适配、回归测试、训练小模型。
 // Cloudflare Worker evo-pool，地址 https://pool.evotracker.cn（worker.js 只是外壳，逻辑都在这里，测试直接 import 这个文件）。
 //
 // 用户定的：Evo 自动贡献为主、网站上传为辅，两边进同一个池子（同一个上传接口、同一套信息）；必须登录 Evo 账户才能贡献；
@@ -516,8 +516,13 @@ async function upload(env, request, who) {
       httpMetadata: { contentType: type },
       customMetadata: { account: who.id, id },
     });
-  } catch {
-    return fail(problem || "bad_sha256", problem === "too_large" ? 413 : 400);
+  } catch (e) {
+    if (problem) return fail(problem, problem === "too_large" ? 413 : 400);
+    // Workers R2 将错误码放在消息末尾；只把 InvalidDigest 和 BadDigest 判为永久拒收。
+    const code = /\((\d+)\)\s*$/.exec(String(e?.message ?? ""))?.[1];
+    if (code === "10014" || code === "10037") return fail("bad_sha256", 400);
+    console.error("pool: R2 写入失败，等客户端重试", code ?? "unknown");
+    return fail("busy", 503);
   }
 
   // 记下来。注销那一刻正好在传的不记（gone），同一个文件同时传了两次的只记一次（唯一索引）

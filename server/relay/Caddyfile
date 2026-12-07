@@ -8,6 +8,7 @@
 #   经这里来的都是这台服务器的 IP；Worker 只在口令对上时才认 X-Evo-Client-IP。口令在服务器的
 #   /etc/caddy/relay.env（EVO_RELAY_SECRET=…，只有 root 能读，不进仓库），systemd 用 relay.conf 读进来
 # - 不记每个请求，只记出错（Caddy 默认把 Authorization、Cookie 打码）
+# - 素材池传图（POST pool.cnevo.cn/v1/items）不转，回 503（2026-12-05，见 docs/底座.md「香港备用线路」的"12-05 被挤满"）
 #
 # 部署：server/relay/README.md
 {
@@ -33,6 +34,13 @@ account.cnevo.cn {
 }
 
 pool.cnevo.cn {
+	# 传图不转（2026-12-05 用户定的止血办法）：这台的带宽只有约 1 Mbit/s，被素材池传图挤满了。
+	# 回 503，Evo 当成香港不通：这张图不丢，下一轮（10 分钟后）再直连试；查有没有、份数这些小请求照转
+	@upload {
+		method POST
+		path /v1/items
+	}
+	respond @upload `{"ok":false,"error":"relay_no_upload"}` 503
 	import relay https://pool.evotracker.cn
 }
 

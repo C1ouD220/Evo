@@ -604,8 +604,9 @@ check(cleanText("一二三四五六七八九十一二三四五六七", 16).lengt
   const [s4] = await call(env, "PUT", "/v1/backup", { body, headers });
   check(s4 === 401, "没登录：不收");
   const [s4b, r4b] = await call(env, "PUT", "/v1/backup", { token: a.token, body, headers: { ...headers, "X-Evo-Device": DEVICE_B } });
-  check(s4b === 401 && r4b.error === "signed_out" && env.SYNC.objects.size === 1,
-        "写的不是登录的那台电脑（随便编一个设备编号多占 7 份）：不收，回 signed_out");
+  check(s4b === 401 && r4b.error === "device_mismatch" && env.SYNC.objects.size === 1,
+        "写的不是登录的那台电脑（随便编一个设备编号多占 7 份）：不收，回 device_mismatch（和\"钥匙失效\"分开，"
+        + "2026-12-06：以前回 signed_out，客户端会把这个还好的钥匙删掉）");
 
   // 同一天再传：盖掉；只留最近 KEEP_DAYS 天
   await call(env, "PUT", "/v1/backup", { token: a.token, body: gzipBytes(6000), headers });

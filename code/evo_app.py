@@ -529,9 +529,15 @@ class Recorder:
     def _stop_collect(self):
         if self._recording():
             self._stop.set()
-            self._proc.join(timeout=60)  # 等它把没存完的局存好再退出
+            # 等它把没存完的局存好再退出。以前只等 60 秒就强杀，正好把"转 MP4、剪高光"砍在半路，
+            # 留下 .part 或半截 MP4（2026-12-06 改成 300 秒）。
+            # 但自动审查提醒：一键更新那边 `updater.OLD_EXIT_WAIT = 120`——新版本最多等旧 Evo 退出 120 秒，
+            # 这里要真等到 300 秒，安装会被判超时。所以改成 100 秒：比原来的 60 秒多留 40 秒给合成和剪辑，
+            # 又不越过 120 秒那条线。要真想等满子程序的 300 秒，得先把 OLD_EXIT_WAIT 一起调大——
+            # 那会让"点安装要等好几分钟"，是产品决定，留给维护者定
+            self._proc.join(timeout=100)
             if self._proc.is_alive():
-                self.log("记录子程序 60 秒内没有停下，强制结束")
+                self.log("记录子程序 100 秒内没有停下（可能还在转 MP4 或剪高光），强制结束")
                 self._proc.terminate()
 
     def _set_state(self, state):

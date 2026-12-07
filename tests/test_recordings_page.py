@@ -398,7 +398,7 @@ def clip_folder_checks(client, token, base):
         out["只录高光：整局删了、片段在新文件夹里，列表照样标'只有高光'、时长写片段加起来的，点了放这一段"] = (
             "只有高光" in card and "0:15" in card and any(url.endswith("v=" + a1_id) for url in links))
         raw = client.get("/recordings/watch", query_string={"v": a1_id}).get_data(as_text=True)
-        out["只有高光的片段页：没有'看整局'，删掉回列表"] = "看整局" not in raw and 'name="back"' not in raw
+        out["只有高光（片段在 highlights 里）的片段页：没有'看整局'，删掉回列表"] = "看整局" not in raw and 'name="back"' not in raw
 
         files = panel_recordings.group_files(fid)
         out[f"批量删除按卡片 id 找这一局的全部文件：整局和两处片段都找得到（{[p.name for p in files]}）"] = (

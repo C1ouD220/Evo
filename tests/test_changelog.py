@@ -70,7 +70,7 @@ def check_classify():
                 "账户服务器：加测试邮箱开关（没部署）",
                 "记录：测试邮箱开关部署了",
                 "待办：整理截图路径",
-                "todo: 下周补测试",
+                "记下：下周补测试",
                 "隐私政策：补充云备份说明",
                 "0.8.1：版本号、更新内容（用户改定原文）",
                 "Merge branch 'main' into beta",
@@ -342,12 +342,137 @@ def check_repo_and_compat():
     log_text = changelog.CHANGELOG_FILE.read_text(encoding="utf-8-sig") if changelog.CHANGELOG_FILE.is_file() else ""
     sample = ["新增：A", "改进：B", "修复：C", "随便写的一条"]
     return {
-        "真实仓库 CHANGELOG.md 与 release/更新内容.txt 格式合法且含完整历史（0.1.0 起）": (
-            repo_problems == [] and "## [0.1.0]" in log_text
+        "真实仓库 CHANGELOG.md 与 release/更新内容.txt 格式合法、含完整历史且无 claude/progress.md 死链": (
+            repo_problems == []
+            and "## [0.1.0]" in log_text
+            and "claude/progress.md" not in log_text
         ),
         "publish.py 仍导出 NOTE_GROUPS 与 changelog_groups": (
             publish.NOTE_GROUPS == changelog.NOTE_GROUPS
             and publish.changelog_groups(sample) == changelog.changelog_groups(sample)
+        ),
+    }
+
+
+def check_pr1_contracts(tmp):
+    # 1. 死链自动清除：旧 CHANGELOG.md 含 claude/progress.md 时，经 sync_changelog 自动清理
+    stale_log = tmp / "STALE_CHANGELOG.md"
+    stale_notes = tmp / "stale_notes.txt"
+    stale_log.write_text(
+        "# 更新日志\n\n"
+        "旧头测试，完整记录见 [claude/progress.md](claude/progress.md)。\n\n"
+        "## [0.8.0] - 2026-12-02\n\n"
+        "### 新增\n"
+        "- 旧功能\n",
+        encoding="utf-8",
+    )
+    stale_notes.write_text("新增：清理旧头部\n", encoding="utf-8")
+    st_clean, _ = changelog.sync_changelog(
+        version="0.8.1", day="2026-12-05", notes_path=stale_notes, changelog_path=stale_log
+    )
+    cleaned_text = stale_log.read_text(encoding="utf-8")
+
+    # 2. 按路径自动过滤内部提交：无中文内部关键词，仅靠路径判定
+    path_repo = tmp / "path_repo"
+    path_repo.mkdir()
+    _git(path_repo, "init")
+    (path_repo / "README.md").write_text("init\n", encoding="utf-8")
+    _git(path_repo, "add", "README.md")
+    _git(path_repo, "commit", "-m", "初始提交")
+    _git(path_repo, "tag", "v0.8.0")
+
+    (path_repo / "docs").mkdir()
+    (path_repo / "docs" / "foo.md").write_text("doc\n", encoding="utf-8")
+    _git(path_repo, "add", "docs/foo.md")
+    _git(path_repo, "commit", "-m", "优化说明")
+
+    (path_repo / "code").mkdir()
+    (path_repo / "code" / "panel_app.py").write_text("print(1)\n", encoding="utf-8")
+    _git(path_repo, "add", "code/panel_app.py")
+    _git(path_repo, "commit", "-m", "优化总览排版")
+
+    path_draft, path_stats = changelog.draft_notes(since="v0.8.0", repo=path_repo)
+
+    # 3. --auto 只写草稿（含 >10 条自动截断），不修改 CHANGELOG.md
+    auto_repo = tmp / "auto_repo"
+    auto_repo.mkdir()
+    _git(auto_repo, "init")
+    (auto_repo / "code").mkdir()
+    (auto_repo / "code" / "panel_app.py").write_text("v0\n", encoding="utf-8")
+    _git(auto_repo, "add", "code/panel_app.py")
+    _git(auto_repo, "commit", "-m", "初始提交")
+    _git(auto_repo, "tag", "v0.9.0")
+
+    for i in range(1, 13):
+        (auto_repo / "code" / "panel_app.py").write_text(f"v{i}\n", encoding="utf-8")
+        _git(auto_repo, "add", "code/panel_app.py")
+        _git(auto_repo, "commit", "-m", f"feat(panel): 新增第 {i} 项功能")
+
+    auto_notes = tmp / "auto_notes.txt"
+    auto_log = tmp / "AUTO_CHANGELOG.md"
+    auto_log.write_text("UNTOUCHED_CHANGELOG\n", encoding="utf-8")
+    with mock.patch.object(changelog, "ROOT", auto_repo):
+        rc_auto = changelog.main([
+            "--auto", "--force",
+            "--notes", str(auto_notes), "--output", str(auto_log),
+        ])
+    auto_notes_items = changelog.parse_notes_file(auto_notes) if auto_notes.is_file() else []
+    auto_notes_text = auto_notes.read_text(encoding="utf-8") if auto_notes.is_file() else ""
+    auto_log_untouched = auto_log.read_text(encoding="utf-8") == "UNTOUCHED_CHANGELOG\n"
+    auto_notes_errs = changelog.validate_notes(auto_notes_items)
+
+    # 4. --auto 覆盖保护 + 原子写入保护：未加 --force 或写入中断都不破坏已有 notes 文件；且无已删文件硬编码
+    guard_notes = tmp / "guard_notes.txt"
+    guard_notes.write_text("KEEP_ME\n", encoding="utf-8")
+    with mock.patch.object(changelog, "ROOT", auto_repo):
+        rc_no_force = changelog.main([
+            "--auto", "--notes", str(guard_notes), "--output", str(auto_log),
+        ])
+    guard_intact = guard_notes.read_text(encoding="utf-8") == "KEEP_ME\n"
+    atomic_err_caught = False
+    with mock.patch.object(changelog.os, "replace", side_effect=OSError("disk full")):
+        try:
+            changelog.auto_changelog(
+                notes_path=guard_notes, repo=auto_repo, force=True,
+            )
+        except OSError:
+            atomic_err_caught = True
+    atomic_intact = (
+        atomic_err_caught
+        and guard_notes.read_text(encoding="utf-8") == "KEEP_ME\n"
+        and not list(tmp.glob(".guard_notes.txt.*.tmp"))
+    )
+    changelog_src = (ROOT / "tools" / "changelog.py").read_text(encoding="utf-8")
+    no_hardcoded_deleted = all(
+        tok not in changelog_src
+        for tok in ("claude/progress.md", "更新内容写法.md", "code_map.py", "CLAUDE.md")
+    )
+
+    return {
+        "sync_changelog 自动清除旧 CHANGELOG.md 中的 claude/progress.md 死链": (
+            st_clean == "updated"
+            and "claude/progress.md" not in cleaned_text
+            and changelog.CHANGELOG_HEADER.strip() in cleaned_text
+        ),
+        "draft_notes 按路径自动过滤内部提交（docs/foo.md 忽略，code/panel_app.py 保留）": (
+            path_stats["total"] == 2
+            and path_stats["player"] == 1
+            and path_stats["ignored"] == 1
+            and "改进：优化总览排版\n" in path_draft
+            and "# 忽略（内部/未部署）：优化说明" in path_draft
+            and changelog.is_internal_paths(["AGENTS.md", "tools/release.py", ".github/workflows/ci.yml"])
+            and not changelog.is_internal_paths(["docs/a.md", "code/panel_app.py"])
+        ),
+        "--auto 仅自动起草草稿（12 条截断为 10 条、2 条移入注释区、不修改 CHANGELOG.md）": (
+            rc_auto == 0
+            and len(auto_notes_items) == 10
+            and "# 超出 10 条上限（已跳过）：" in auto_notes_text
+            and auto_notes_text.count("# 跳过：") == 2
+            and auto_log_untouched
+            and auto_notes_errs == []
+        ),
+        "--auto 未加 --force 或写入异常均不破坏已有文件，且 changelog.py 无已删文件硬编码": (
+            rc_no_force == 1 and guard_intact and atomic_intact and no_hardcoded_deleted
         ),
     }
 
@@ -363,6 +488,7 @@ def main():
         checks.update(check_draft_git_repo(tmp))
         checks.update(check_sync_and_cli(tmp))
         checks.update(check_validation_edges(tmp))
+        checks.update(check_pr1_contracts(tmp))
         checks.update(check_repo_and_compat())
     return report(checks)
 

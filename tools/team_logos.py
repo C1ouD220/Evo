@@ -1,5 +1,5 @@
 """协作网页的"队标库"：把派圈助手那一批压好的战队队标传进不公开的存储桶 evo-team，网页上给战队挑队徽用（2026-11-18）。
-用户定的：队徽先用派圈那一批，没有的队再在网页上手动上传（见 claude/todo.md「赛事数据管理网页」）。
+用户定的：队徽先用派圈那一批，没有的队再在网页上手动上传。
 
     python tools/team_logos.py            检查一遍、打印要传多少，不上传
     python tools/team_logos.py --upload   上传到线上的 evo-team（logo-library/），要 wrangler（已经 wrangler login）

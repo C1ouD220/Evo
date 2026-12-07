@@ -40,9 +40,9 @@ def run(frames, keep_all):
     saved = []
     original = live_collect.save_png
 
-    def spy(path, frame):
+    def spy(path, frame, log=None):
         saved.append(Path(path).name)
-        original(path, frame)
+        return original(path, frame, log)
 
     with mock.patch.object(live_collect, "save_png", spy):
         rows, _, log = run_collect(frames, picture, keep_all=keep_all)
@@ -63,9 +63,9 @@ def run_switch(frames, start, flip_at):
     saved = []
     original = live_collect.save_png
 
-    def spy(path, frame):
+    def spy(path, frame, log=None):
         saved.append((Path(path), fed["time"]))
-        original(path, frame)
+        return original(path, frame, log)
 
     def switch():
         return start if fed["time"] < flip_at else not start
@@ -432,6 +432,45 @@ def settings_checks():
     }
 
 
+def gone_checks():
+    """2026-12-06：截图早就不在硬盘上了（玩家自己删过、上次删了一半）——数据库里的截图位置也要清掉，
+    否则战绩页永远显示一个打不开的"识别截图"。反过来，删不掉的时候（正被别的程序打开）位置要留着。"""
+    folder = CAPTURES_DIR / "live" / "20261017_130000"
+    folder.mkdir(parents=True, exist_ok=True)
+    gone = folder / "hud_top_130001.png"  # 不是总结页截图（总结页的不清位置）
+    gone.unlink(missing_ok=True)
+    conn = storage.connect()
+    try:
+        match_id = storage.insert_match(conn, {"ended_at": "2026-10-17 13:00:01",
+                                              "evidence_path": data_relative(gone)})
+        screenshots.tidy(conn, folder)
+        cleared = storage.get_match(conn, match_id)["evidence_path"] is None
+
+        # 2026-12-06 维护者要的：删不掉（unlink 抛 PermissionError，比如正被别的程序打开）就保留位置——
+        # 文件还在，位置先清掉的话战绩页打不开，又没人会再处理它，成了谁也清不掉的孤儿
+        stuck_dir = CAPTURES_DIR / "live" / "20261017_140000"
+        stuck_dir.mkdir(parents=True, exist_ok=True)
+        stuck = stuck_dir / "hud_top_140001.png"
+        stuck.write_bytes(b"png")
+        stuck_id = storage.insert_match(conn, {"ended_at": "2026-10-17 14:00:01",
+                                              "evidence_path": data_relative(stuck)})
+        real_unlink = Path.unlink
+
+        def refuse(self, missing_ok=False):
+            if self == stuck:
+                raise PermissionError(13, "另一个程序正在使用此文件", str(self))
+            return real_unlink(self, missing_ok=missing_ok)
+
+        with mock.patch.object(Path, "unlink", refuse):
+            screenshots.tidy(conn, stuck_dir)
+        retained = storage.get_match(conn, stuck_id)["evidence_path"] == data_relative(stuck) and stuck.exists()
+    finally:
+        conn.close()
+    stuck.unlink(missing_ok=True)
+    return {"截图已经不在了：数据库里的截图位置也清掉（不是总结页的）": cleared,
+            "截图删不掉（PermissionError）：文件留着，数据库里的截图位置也留着": retained}
+
+
 def main():
     print("截图留不留")
     checks = jpg_checks()
@@ -440,6 +479,7 @@ def main():
     checks.update(settings_checks())
     checks.update(organize_checks())
     checks.update(rule_checks())
+    checks.update(gone_checks())
     try:
         folder = shot(NIGHT + "/01_213331.png").parent
     except MissingShots as e:

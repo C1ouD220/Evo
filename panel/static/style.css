@@ -1040,6 +1040,7 @@ table.stats-table { width: 100%; border-collapse: collapse; }
 .cloud-qr { align-self: center; width: 232px; height: 232px; padding: 6px; border-radius: 8px; background: #FFFFFF;
   box-shadow: 0 0 0 1px var(--border); display: flex; align-items: center; justify-content: center; }
 .cloud-qr svg, .cloud-qr img { display: block; width: 100%; height: 100%; object-fit: contain; }
+#phone-transfer-dialog [hidden] { display: none; }
 .cloud-qr-wait { color: #5F6670; font-size: 13px; }
 .cloud-howto { margin: 0; padding-left: 22px; line-height: 1.8; }
 .cloud-wait { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0; color: var(--muted); font-size: 13px; }
@@ -1606,8 +1607,16 @@ table.stats-table { width: 100%; border-collapse: collapse; }
 @container page (max-width: 679px) { .es-layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "nav" "main"; } }
 
 /* 训练赛积分（esports_scrims.html，2026-12-01，和 APEX DATA TOOLBOX · 薄荷佬合作；样子图用户看过） */
+.sc-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px 20px; }
 .sc-head h2 { margin: 0; font-size: 16px; font-weight: 600; }
 .sc-source { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+/* 标题右边：赛程上的下一场训练赛（他的赛事通知，12-05）。名字（"AvB (+CvD)"）太长时省略，title 有全名 */
+.sc-next { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; margin: 0; padding: 7px 12px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--card); font-size: 13px; color: var(--muted); }
+.sc-next svg { flex: none; }
+.sc-next-label { white-space: nowrap; }
+.sc-next-when { font-weight: 600; color: var(--text); white-space: nowrap; }
+.sc-next-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 选一场：一排卡片，窄了横着滚 */
 .sc-events { display: flex; gap: 8px; margin: 0; padding: 0 0 2px; list-style: none; overflow-x: auto; scrollbar-width: thin; }
 .sc-event { display: flex; flex-direction: column; gap: 2px; min-width: 148px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 6px;
@@ -1655,7 +1664,28 @@ table.stats-table { width: 100%; border-collapse: collapse; }
 .sc-place { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 24px; padding: 0 6px; border-radius: 4px; cursor: default; }
 .sc-place.mid { color: var(--text); }
 .sc-place.low { color: var(--muted); font-weight: 500; }
+/* 点队名展开选手（12-05）：有选手数据的队，队名那一格是按钮，右边一个小箭头，展开时转下来 */
+.sc-team-btn { width: 100%; height: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.sc-team-btn:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; border-radius: 4px; }
+.sc-team-btn:hover .es-ell { text-decoration: underline; text-underline-offset: 3px; }
+.sc-chev { flex: none; margin-left: auto; color: var(--muted); transition: transform 0.15s ease-out; }
+.sc-team-btn[aria-expanded="true"] .sc-chev { transform: rotate(90deg); color: var(--text); }
+/* 选手那几行：底色深一级、字小一号，左边一道竖线连着上面的队；和积分榜同样的列 */
+.sc-table tr.sc-player > * { height: 48px; background: color-mix(in srgb, var(--nav-on-bg) 45%, var(--card)); border-top-color: transparent; font-size: 13px; }
+.sc-table tr.sc-player.last > * { border-bottom: 1px solid var(--row-border); }
+.sc-table tr.sc-player:hover > * { background: var(--nav-on-bg); }
+.sc-table tr.sc-player .sc-team { font-weight: 500; }
+.sc-player-in { display: flex; align-items: center; gap: 8px; min-width: 0; padding-left: 14px; margin-left: 13px; border-left: 2px solid var(--border); }
+.sc-player-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.sc-player-line { font-size: 11px; color: var(--muted); font-weight: 400; }
+.sc-pg { display: inline-flex; flex-direction: column; align-items: center; line-height: 1.25; cursor: default; }
+.sc-pg-top { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; color: var(--text); }
+.sc-pg-top .legend-icon { width: 14px; height: 14px; color: var(--muted); }
+.sc-pg-dmg { font-size: 11px; color: var(--muted); }
+@keyframes sc-in { from { opacity: 0; } to { opacity: 1; } }
+.sc-table tr.sc-player:not([hidden]) { animation: sc-in 0.15s ease-out; }
 .sc-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 12px 24px 14px; border-top: 1px solid var(--row-border); font-size: 12px; color: var(--muted); }
+.sc-legend-tip { flex-basis: 100%; }
 .sc-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .sc-key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
 /* 数据来源：页面最底下居中的一枚胶囊 "Powered by APEX DATA TOOLBOX 薄荷佬"（用户要的：有设计感、不像超链接，跟在内容最后、不悬浮）。
@@ -1676,7 +1706,39 @@ table.stats-table { width: 100%; border-collapse: collapse; }
 .pw-author { font-size: 14px; font-weight: 600; color: var(--pw-mint-text); }
 .pw-go { color: var(--muted); flex: none; transition: transform 0.2s, color 0.2s; }
 .pw-badge:hover .pw-go { color: var(--pw-mint-text); transform: translate(2px, -2px); }
-@media (prefers-reduced-motion: reduce) { .sc-event, .pw-badge, .pw-go { transition: none; } .pw-badge:hover .pw-go { transform: none; } }
+
+/* 每周总结（esports_weekly.html，2026-12-05，和 APEX DATA TOOLBOX · 薄荷佬合作）：和训练赛积分同一套卡片、表格；
+   选榜、选地图是一排胶囊（放不下换行），点列头换排序，排着的那一列加一道淡色横条（长短按这一列最大的那个算） */
+.wk-filters { display: flex; flex-wrap: wrap; gap: 10px 24px; padding: 0 24px 14px; }
+.wk-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.wk-chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: 1px solid var(--border); border-radius: 999px;
+  font-size: 13px; color: var(--muted); transition: border-color 0.15s, background-color 0.15s, color 0.15s; }
+.wk-chip:hover { border-color: var(--muted); color: var(--text); }
+.wk-chip:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.wk-chip.on { border-color: var(--text); background: var(--text); color: var(--card); font-weight: 600; }
+.wk-chip-n { font-size: 11px; opacity: 0.75; }
+.wk-board .sc-scroll { --sc-team-w: 200px; }
+@container page (max-width: 760px) { .wk-board .sc-scroll { --sc-team-w: 150px; } }
+.wk-table .sc-num { width: auto; min-width: 60px; box-sizing: border-box; }
+.wk-table thead .wk-col { padding: 0; text-align: right; }
+.wk-sort { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; width: 100%; padding: 10px; color: inherit; box-sizing: border-box; }
+.wk-sort:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.wk-sort:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: -2px; border-radius: 4px; }
+.wk-arrow { display: none; flex: none; }  /* 只有排着的那一列有箭头（别的列不占地方，表能窄一点） */
+.wk-col.on .wk-sort { color: var(--text); font-weight: 600; }
+.wk-col.on .wk-arrow { display: block; }
+.wk-arrow.up { transform: rotate(180deg); }
+.wk-table td.wk-col { position: relative; }
+.wk-table td.wk-col.on { font-weight: 600; }
+.wk-bar { position: absolute; left: 6px; top: 50%; height: 24px; width: calc((100% - 12px) * var(--w) / 100); transform: translateY(-50%);
+  border-radius: 3px; background: color-mix(in srgb, var(--p3-bg) 20%, transparent); }
+.wk-val { position: relative; }
+.wk-table .sc-team .legend-icon { width: 22px; height: 22px; }
+.wk-table .sc-pts-col { position: static; }
+.wk-none { margin: 0; padding: 20px 24px; border-top: 1px solid var(--row-border); color: var(--muted); }
+
+@media (prefers-reduced-motion: reduce) { .sc-event, .pw-badge, .pw-go, .sc-chev, .wk-chip { transition: none; } .pw-badge:hover .pw-go { transform: none; }
+  .sc-table tr.sc-player:not([hidden]) { animation: none; } }
 
 /* ---------- 看直播页（panel_esports.py、esports_watch.html，2026-11-17 用户定的；样子照用户给的样稿）----------
    占满整个窗口：左边播放器那一栏和右边的队伍列表各自滚动，页面本身不滚。
