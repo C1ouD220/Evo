@@ -99,6 +99,20 @@ def format_checks(out):
     many = notice_check.clean_list([one(nid=f"n{i}") for i in range(8)] + [one(nid="n0")])
     out["最多 5 条，id 重复的只留第一条"] = [n["id"] for n in many] == ["n0", "n1", "n2", "n3", "n4"]
     ok = notice_check.versions_ok
+    # 版本号只认半角数字（update_check.version_tuple，PR #69）：全角、数学字体的数字、太长的数字都算写错了；
+    # 以前拿 None 比大小抛 TypeError，存着这样一条公告时每一页都 500（公告在每一页上）
+    odd = [">=０.８.０", "<=𝟘.𝟡.𝟘", ">=" + "1" * 4301 + ".0.0"]
+    app_settings.set_value("update_auto", True)
+    app_settings.set_value(notice_check.STATE_KEY, {"ok": True, "checked": time.time(), "list": [one(nid="fw", versions=odd[0])]})
+    try:
+        client = panel_app.app.test_client()
+        codes, shown = [client.get(url).status_code for url in ("/", "/settings")], notice_check.visible()
+    finally:
+        app_settings.set_value("update_auto", None)
+        app_settings.set_value(notice_check.STATE_KEY, None)
+    out[f"版本写成全角（>=０.８.０）、数学字体、太长的数字：算写错了，这条去掉；存着这样一条时页面照样打得开（{codes}）"] = (
+        all(ok(rule, "0.8.4") is None for rule in odd) and notice_check.clean(one(versions=odd[0])) is None
+        and shown == [] and codes == [200, 200])
     out["版本：<=、>=、<、>、=，逗号隔开的都要满足；写错了返回 None"] = (
         ok("<=0.5.0", "0.5.0") and not ok("<=0.5.0", "0.5.1") and ok(">=0.5.1,<0.6.0", "0.5.9")
         and not ok(">=0.5.1,<0.6.0", "0.6.0") and ok("0.5.1", "0.5.1") and not ok(">0.5.1", "0.5.1")
