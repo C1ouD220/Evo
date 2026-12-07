@@ -149,8 +149,8 @@
     {% endif %}
     <div class="mini-stats">
       <div><div class="label">{{ ranges[range_key] }} RP</div><div class="mini num {{ 'rp-good' if range_rp.good else ('rp-bad' if range_rp.good is false else 'rp-none') }}" data-count>{{ range_rp.text }}</div></div>
-      <div title="从早上 5 点算起，打到凌晨的局仍算前一天"><div class="label">今日 RP</div><div class="mini num {{ 'rp-good' if today_rp.good else ('rp-bad' if today_rp.good is false else 'rp-none') }}" data-count>{{ today_rp.text }}</div></div>
-      <div title="从早上 5 点算起，打到凌晨的局仍算前一天"><div class="label">今日局数</div><div class="mini num" data-count>{{ today_games }}</div></div>
+      <div title="从早上 5 点算起，打到凌晨的局仍算前一天"><div class="label">今日 RP</div><div class="mini num {{ 'rp-good' if today.rp.good else ('rp-bad' if today.rp.good is false else 'rp-none') }}" data-count>{{ today.rp.text }}</div></div>
+      <div title="从早上 5 点算起，打到凌晨的局仍算前一天"><div class="label">今日局数</div><div class="mini num" data-count>{{ today.games }}</div></div>
     </div>
   </section>
 
@@ -375,6 +375,46 @@
   })();
 </script>
 {% endif %}
+<script>
+  (function () {
+    const shown = {{ today | tojson }};
+    let busy = false;
+
+    // 玩家正在用页面上的东西时先不刷新，等关了、下一次检查再刷（整页刷新会把它们关掉，填了一半的日期也会丢）：
+    // 弹窗、展开的"自选日期"（details）、打开的菜单和小面板（aria-expanded，如侧边栏的账号菜单、Evo 占用）、光标在输入框里。
+    // 侧边栏的"收起侧边栏"按钮（#side-toggle）展开着时一直是 aria-expanded="true"，不是弹出来的东西，不算
+    function canRefresh() {
+      if (document.visibilityState !== "visible") return false;
+      if (document.querySelector("dialog[open], details[open], [aria-expanded='true']:not(#side-toggle)")) return false;
+      const focused = document.activeElement;
+      return !(focused && focused.matches("input, select, textarea"));
+    }
+
+    async function checkToday() {
+      if (busy || !canRefresh()) return;
+      busy = true;
+      try {
+        const response = await fetch("{{ url_for('overview_today') }}", { cache: "no-store" });
+        if (!response.ok) return;
+        const latest = await response.json();
+        // 今日统计变动时一起更新最近对局、段位和分享入口。
+        if (canRefresh() && (latest.records !== shown.records || latest.games !== shown.games ||
+            latest.rp.text !== shown.rp.text ||
+            latest.review !== shown.review || latest.account !== shown.account)) {
+          location.reload();
+        }
+      } catch (error) {
+        // 面板还在重启等情况，等下次检查。
+      } finally {
+        busy = false;
+      }
+    }
+
+    setInterval(checkToday, 10000);
+    window.addEventListener("focus", checkToday);
+    document.addEventListener("visibilitychange", checkToday);
+  })();
+</script>
 {% if maps and not maps.ask %}
 <script>
   // 地图轮换（_maps.html）：倒计时每秒走。到点了先把下一张挪上来，再下载一次（POST /maps/refresh），用服务器重画的卡片换掉；
