@@ -2834,8 +2834,8 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .av-photo-row { display: flex; align-items: center; gap: 14px; }
 .av-scroll { max-height: min(62vh, 520px); overflow-y: auto; margin: 0 -24px; padding: 2px 24px; display: flex; flex-direction: column; gap: 14px; }
 
-/* 侧边栏常驻的「帮 Evo 变得更准」（素材池，_pool.html，2026-12-02 用户定的样子）：和「赛季倒计时」「Evo 占用」一样的小卡片，
-   多一点蓝色底，标题旁边一个「常驻」标签；点了在右边弹出浮层（和 .usage-panel 同一套位置、圆角、阴影） */
+/* 侧边栏常驻的「帮 Evo 变得更准」（素材池，_pool.html，2026-12-02 用户定的样子；2026-12-08 起只是去素材池网站的入口）：
+   和「Evo 占用」一样的小卡片，多一点蓝色底，标题旁边一个「常驻」标签；点了在右边弹出浮层（和 .usage-panel 同一套位置、圆角、阴影） */
 .pool-top { position: relative; }
 .pool-btn { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: 6px; width: 100%; padding: 10px 12px;
   border: 1px solid color-mix(in srgb, var(--p3-bg) 35%, var(--border)); border-radius: 8px;
@@ -2849,20 +2849,15 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .pool-tag { margin-left: auto; flex: none; padding: 1px 6px; border-radius: 4px; font-size: 11px; line-height: 1.5; font-weight: 600;
   color: var(--info-text); background: color-mix(in srgb, var(--p3-bg) 20%, transparent);
   border: 1px solid color-mix(in srgb, var(--p3-bg) 45%, transparent); }
-.pool-btn-body { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; white-space: nowrap; }
-.pool-key { color: var(--muted); }
-.pool-val { font-variant-numeric: tabular-nums; font-weight: 600; }
+.pool-btn-body { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
 .pool-cta { color: var(--info-text); }
-.pool-state { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
-.pool-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--dashed); }
-/* 收起：图标、「常驻」、一个数，上下排；"帮 Evo 变得更准"等字只留给读屏软件 */
+/* 收起：图标、「常驻」、"上传 →"，上下排；"帮 Evo 变得更准"等字只留给读屏软件 */
 .side-collapsed .pool-btn { align-items: center; gap: 3px; padding: 9px 2px 7px; font-size: 12px; line-height: 1.3; text-align: center; }
-.side-collapsed .pool-btn-label, .side-collapsed .pool-key, .side-collapsed .pool-state-text {
-  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.side-collapsed .pool-btn-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .side-collapsed .pool-btn-head { flex-direction: column; gap: 3px; }
 .side-collapsed .pool-tag { margin: 0; padding: 0 4px; font-size: 10px; }
 .side-collapsed .pool-btn-body { flex-direction: column; align-items: center; gap: 0; }
-.side-collapsed .pool-rank, .side-collapsed .pool-cta-long, .side-collapsed .pool-state { display: none; }
+.side-collapsed .pool-cta-long { display: none; }
 .pool-panel { position: fixed; left: calc(var(--side-w) + 8px); bottom: 12px; z-index: 30; display: flex; flex-direction: column; gap: 12px;
   max-height: calc(100vh - 24px); overflow-y: auto;
   width: min(360px, calc(100vw - var(--side-w) - 24px)); padding: 16px; border: 1px solid var(--border); border-radius: 8px;
@@ -2872,37 +2867,9 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .pool-panel-head { display: flex; align-items: center; gap: 8px; }
 .pool-panel-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
 .pool-panel-head .pool-tag { margin-left: 0; }
-.pool-panel-head .switch { margin-left: auto; }
 .pool-desc { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.7; }
-.pool-points { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 13px; color: var(--muted); }
-.pool-points li { display: flex; align-items: center; gap: 6px; }
-.pool-points svg { flex: none; color: var(--good); }
 .pool-actions { display: flex; align-items: center; gap: 10px; }
 .pool-actions .btn { min-height: 36px; }
-.pool-slot { display: flex; gap: 28px; padding: 12px 14px; border: 1px solid var(--row-border); border-radius: 6px; background: var(--inset); }
-.pool-slot .label { margin-bottom: 2px; }
-.pool-big { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.pool-big small { margin-left: 3px; font-size: 13px; font-weight: 400; color: var(--muted); }
-.pool-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }
-.pool-seg { display: inline-flex; border: 1px solid var(--input-border); border-radius: 4px; overflow: hidden; }
-.pool-seg button { font: inherit; font-size: 12px; min-height: 28px; padding: 0 12px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
-.pool-seg button:hover { color: var(--text); }
-.pool-seg button[aria-checked="true"] { background: var(--nav-on-bg); color: var(--text); }
-.pool-seg button:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: -2px; }
-.pool-foot { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
-.pool-error { margin: 0; color: var(--bad); font-size: 12px; line-height: 1.6; }
-.pool-error[hidden] { display: none; }
-/* 第一次开启的说明框 */
-.pool-dialog { width: min(560px, calc(100vw - 32px)); }
-.pool-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.pool-list li { display: flex; gap: 10px; line-height: 1.6; }
-.pool-list li svg { flex: none; margin-top: 6px; color: var(--info-text); }
-.pool-list b { font-weight: 600; }
-.pool-list .sub { color: var(--muted); }
-.pool-notice { margin: 0; padding: 10px 12px; border: 1px solid var(--info-border); border-radius: 6px; background: var(--info-bg);
-  color: var(--text); font-size: 13px; line-height: 1.7; }
-.pool-small { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.7; }
-.pool-small a { white-space: nowrap; }
 
 /* ---------- 工具页（panel_tools.py、tools.html，2026-12-02 用户定的：一个长期的百宝箱，一页卡片，点了进那个工具）---------- */
 .tools-head { display: flex; flex-direction: column; gap: 6px; padding: 20px 24px; }

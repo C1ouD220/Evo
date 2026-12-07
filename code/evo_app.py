@@ -913,10 +913,13 @@ def main():
             import match_sync
 
             match_sync.start(log, stop_update_checker)
-            import pool_upload  # 侧边栏「帮 Evo 变得更准」开着、登录了 Evo 账户才联网：Apex 没开时把截图和答案传到素材池
+            import pool_leftovers  # 0.8.1–0.8.4 素材池自动上传没传的截图：删掉（Evo 不再自动上传，2026-12-08）
 
-            pool_upload.start(log, stop_update_checker, background=args.background)
-            data_move.watch_auto_move(log, stop_update_checker)  # 数据还在 C 盘旧的默认位置：Apex 没开时自动搬到程序旁边
+            def clean_then_move():  # 先删完再看要不要自动搬数据文件夹，免得搬到一半文件没了
+                pool_leftovers.clean(log)
+                data_move.watch_auto_move(log, stop_update_checker)  # 数据还在 C 盘旧的默认位置：Apex 没开时自动搬到程序旁边
+
+            threading.Thread(target=clean_then_move, name="pool-leftovers", daemon=True).start()
             if not args.background:
                 panel.open(window=not args.no_window)  # 一打开 Evo 就弹出窗口，而不是只在托盘里
         except Exception:  # noqa: BLE001  打包后没有终端窗口：出错要写进日志，不然什么都看不到

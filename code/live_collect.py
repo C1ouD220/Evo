@@ -62,7 +62,6 @@ import capture
 import evo_usage
 import game_window
 import match_recording
-import pool_capture
 import modes
 import game_lang
 import ranks
@@ -1098,9 +1097,8 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
 
     def round_end():
         """一局彻底结束（下一局开局、回到大厅，或停止记录）：先看一眼"保留全部截图"开关（设置页改了，从下一局开始生效），
-        再删掉这次记录里不需要的截图（只留"待确认"的局要用的）。开着时什么都不删。素材池记下这一局的编号、存右上角最后一块。"""
+        再删掉这次记录里不需要的截图（只留"待确认"的局要用的）。开着时什么都不删。"""
         nonlocal keep
-        pool.round_end()
         if keep_now() != keep:
             keep = other.keep_all = not keep
             if keep:
@@ -1144,9 +1142,6 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
     seasons = SeasonWatcher(engine, conn, post, log)  # 录入历史赛季数据（设置页的按钮）
     # 录像（设置里打开才录，默认关；见 match_recording.py）。mode：开局横幅读到的模式（设置里"录哪些模式"用）
     recording = match_recording.MatchRecorder(log, mode=lambda: post.info.get("mode"))
-    # 素材池（侧边栏「帮 Evo 变得更准」开着、登录了 Evo 账户才存，默认关）：对局中每分钟随机一张、击杀数变了、"击倒"那一刻，
-    # 存进 pool_queue/，托盘关了游戏以后传（见 pool_capture.py）
-    pool = pool_capture.PoolCapture(log, conn, rules=load_config("recording.json")["kills"], lang=lambda: detector.lang)
 
     def season_languages():
         preferred = detector.lang
@@ -1247,8 +1242,7 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
                 in_match.update(screen, frame, now)  # 一局结束时先记下；回到大厅、下一局开局时交对局中的数据（先交才收尾）
                 slow.lap("对局中的数据")
                 recording.update(screen, in_match, frame)  # 录像：一局开始开录、记事件（含中间那一行的'击倒'）、结束后在后台拼 MP4
-                pool.update(screen, frame, in_match, now)  # 素材池：开关开着时对局中多存几张（压缩、写盘在后台线程）
-                slow.lap("录像和素材池")
+                slow.lap("录像")
                 other.update(None if on_summary else screen, frame, now)  # 总结页还没存下时，经验值页先不读
                 slow.lap("经验值页、开局和上一局收尾")
                 lobby.update(screen, frame, now)
@@ -1310,7 +1304,6 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
         step("收大厅、经验值页", other.leave)
         step("交这一局的数据", post.finish)
         step("停录像、拼 MP4", recording.close)  # 最慢的一步放在战绩之后：强杀时先保战绩
-        step("收素材池", pool.close)
         step("收占用统计", lambda: meter.finish(total()))
         step("收游戏画面比例", aspect.reset)
         step("收赛季", lambda: seasons.stop(now))

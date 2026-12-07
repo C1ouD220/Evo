@@ -71,17 +71,33 @@ def set_value(key, value):
     with _lock:
         data = load()
         data[key] = value
-        SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
-        # 先写临时文件再换过去（原子）：写到一半断电 / 被杀，不会留下一个截断的 settings.json。
-        # 名字带进程号：托盘、记录、窗口三个进程同时写时各有各的 .tmp，不会互相盖（以前共用 settings.json.tmp）
-        temp = SETTINGS_PATH.with_name(f"{SETTINGS_PATH.name}.{os.getpid()}.tmp")
+        _save(data)
+
+
+def remove(*keys):
+    """删掉几项设置（不再用的功能留下的）。一项都没有时不写文件。"""
+    with _lock:
+        data = load()
+        if not any(k in data for k in keys):
+            return
+        for k in keys:
+            data.pop(k, None)
+        _save(data)
+
+
+def _save(data):
+    """调用的地方要拿着 _lock。"""
+    SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    # 先写临时文件再换过去（原子）：写到一半断电 / 被杀，不会留下一个截断的 settings.json。
+    # 名字带进程号：托盘、记录、窗口三个进程同时写时各有各的 .tmp，不会互相盖（以前共用 settings.json.tmp）
+    temp = SETTINGS_PATH.with_name(f"{SETTINGS_PATH.name}.{os.getpid()}.tmp")
+    try:
+        _write_temp(temp, json.dumps(data, ensure_ascii=False, indent=2))
+        _replace(temp)
+    except Exception:
+        # 写不进去（磁盘满、一直换不过去）：先删掉这次的临时文件，再把原来的异常抛出去，不留垃圾
         try:
-            _write_temp(temp, json.dumps(data, ensure_ascii=False, indent=2))
-            _replace(temp)
-        except Exception:
-            # 写不进去（磁盘满、一直换不过去）：先删掉这次的临时文件，再把原来的异常抛出去，不留垃圾
-            try:
-                temp.unlink(missing_ok=True)
-            except OSError:
-                pass
-            raise
+            temp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise

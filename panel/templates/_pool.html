@@ -1,184 +1,41 @@
-{# 侧边栏常驻的「帮 Evo 变得更准」（素材池，panel_pool.py；2026-12-02 用户定的样子：「赛季倒计时」上面一张小卡片，标题旁边「常驻」标签）。
-   - 卡片：没登录"登录后开启 →"；登录了没开"开启 →"；开着"已贡献 N 份"（本机传过的），有名次（网站上传过）时加"第 N 名"。
-     侧边栏收起时只剩图标、「常驻」和一个数（开着是份数，没开是"开启 →"），名字留给读屏软件、悬停弹出 #side-tip
-   - 点了在右边展开浮层（和「Evo 占用」一样：再点、点外面、Esc 收起）：没开时一段开发者的话（2026-12-03 用户写的）+ 三条打勾的话 + 登录 / 开启；开着时开关、份数、名次、
-     榜上显示匿名 / 昵称、还有几份没传（打开时问 /pool/status）
-   - 第一次开启先弹说明框（#pool-dialog），确认了才开；"以前存下的也传上去"默认勾上（用户定的） #}
-{% set pool = pool_card() %}
+{# 侧边栏常驻的「帮 Evo 变得更准」（素材池；2026-12-02 用户定的样子：侧边栏下面一张小卡片，标题旁边「常驻」标签）。
+   2026-12-08 用户定的：Evo 不再自动上传，卡片只剩去素材池网站的入口（开关、份数、名次、说明框都去掉了，不联网）。
+   - 卡片："去网站上传 →"；侧边栏收起时只剩图标、「常驻」和"上传 →"，名字留给读屏软件、悬停弹出 #side-tip
+   - 点了在右边展开浮层（和「Evo 占用」一样：再点、点外面、Esc 收起）：一段开发者的话（2026-12-03 用户写的）+「打开 Evo Pool ↗」，
+     用系统浏览器打开 pool.evotracker.cn（target="_blank"，和总览页那条 Evo Pool 一样） #}
 {% set pool_icon %}<svg class="pool-btn-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"></circle><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M2 12h3M19 12h3"></path></svg>{% endset %}
-{% set pool_check %}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5 L10 17 L19 7"></path></svg>{% endset %}
-<div class="pool-top" id="pool-top" data-state="{{ pool.state }}">
+<div class="pool-top" id="pool-top">
   <button type="button" class="pool-btn" id="pool-open" aria-expanded="false" aria-controls="pool-panel" data-tip="帮 Evo 变得更准">
     <span class="pool-btn-head">{{ pool_icon }}<span class="pool-btn-label">帮 Evo 变得更准</span><span class="pool-tag">常驻</span></span>
-    <span class="pool-btn-body">
-      {% if pool.state == 'on' %}
-      <span><span class="pool-key">已贡献 </span><span class="pool-val num" data-pool="sent">{{ pool.sent }}</span><span class="pool-key"> 份</span></span>
-      {% if pool.rank %}<span class="pool-rank"><span class="pool-key">第 </span><span class="pool-val num">{{ pool.rank }}</span><span class="pool-key"> 名</span></span>{% endif %}
-      {% elif pool.state == 'off' %}
-      <span class="pool-state"><span class="pool-state-text">未开启</span></span>
-      <span class="pool-cta">开启 →</span>
-      {% else %}
-      <span class="pool-cta"><span class="pool-cta-long">登录后</span>开启 →</span>
-      {% endif %}
-    </span>
+    <span class="pool-btn-body"><span class="pool-cta"><span class="pool-cta-long">去网站</span>上传 →</span></span>
   </button>
   <div class="pool-panel" id="pool-panel" role="region" aria-labelledby="h-pool" hidden>
     <div class="pool-panel-head">
       <h2 id="h-pool">帮 Evo 变得更准</h2><span class="pool-tag">常驻</span>
-      {% if pool.state == 'on' %}
-      <button type="button" class="switch" role="switch" aria-checked="true" aria-label="帮 Evo 变得更准" data-pool-off>
-        <span class="switch-track"><span class="switch-knob"></span></span>
-      </button>
-      {% endif %}
     </div>
-    {% if pool.state == 'on' %}
-    <div class="pool-slot">
-      <div><div class="label">已贡献</div><div class="pool-big num"><span data-pool="sent">{{ pool.sent }}</span><small>份</small></div></div>
-      <div><div class="label">贡献榜</div><div class="pool-big num" data-pool="rank">{% if pool.rank %}第 {{ pool.rank }}<small>名</small>{% else %}<small>在网站上传以后才有名次</small>{% endif %}</div></div>
-    </div>
-    <div class="pool-row">
-      <span class="muted">榜上显示</span>
-      <span class="pool-seg" role="radiogroup" aria-label="榜上显示">
-        <button type="button" role="radio" aria-checked="{{ 'false' if pool.show_name else 'true' }}" data-pool-show="0">匿名</button>
-        <button type="button" role="radio" aria-checked="{{ 'true' if pool.show_name else 'false' }}" data-pool-show="1">昵称</button>
-      </span>
-    </div>
-    <p class="pool-foot" data-pool="foot">Evo 自动传的不算进贡献榜；关了游戏以后才传。</p>
-    <p class="pool-error" data-pool="error" role="status" hidden></p>
-    {% else %}
     <p class="pool-desc">Evo 是一个免费的开源项目，而开源项目离不开社区的支持；Evo 为了最大限度的避免大家的账号被封禁，采用的是纯识别图像的策略来进行数据的记录，因此，来自不同人的更多素材会对我校准、训练识别带来极大帮助，因此，恳请喜欢 Evo 的你积极参与到这项长期活动中，感谢每一个为 Evo 社区做贡献的人！</p>
-    <ul class="pool-points">
-      <li>{{ pool_check }}关了游戏才传，不影响游戏</li>
-      <li>{{ pool_check }}素材不公开，只用来改进识别</li>
-      <li>{{ pool_check }}随时能关</li>
-    </ul>
     <div class="pool-actions">
-      {% if pool.state == 'out' %}
-      <a class="btn btn-primary" href="{{ url_for('account.page') }}">登录 Evo 账户</a><span class="muted small">登录以后才能开启</span>
-      {% else %}
-      <button type="button" class="btn btn-primary" data-pool-ask>开启</button>
-      {% endif %}
+      <a class="btn btn-primary" href="https://pool.evotracker.cn/" target="_blank" rel="noopener noreferrer">打开 Evo Pool ↗</a>
     </div>
-    {% endif %}
   </div>
 </div>
 
-{% if pool.state == 'off' %}
-<dialog class="dialog pool-dialog" id="pool-dialog" aria-labelledby="h-pool-dialog">
-  <form method="dialog">
-    <h2 id="h-pool-dialog" tabindex="-1">开启「帮 Evo 变得更准」</h2>
-    <p class="dialog-desc">每局结束、你关了游戏以后，Evo 会把这些传到 Evo 的素材池：</p>
-    <ul class="pool-list">
-      <li>{{ pool_check }}<span><b>每局的总结页截图</b>，和 Evo 读出来的这一局数据（名次、击杀、伤害、RP、队友名字等）</span></li>
-      <li>{{ pool_check }}<span><b>待确认的局、你在战绩页改过的局</b><span class="sub">：Evo 读错的地方，对改进识别最有用</span></span></li>
-    </ul>
-    <p class="pool-notice">截图里有队友和其他玩家的游戏名，不打码，也会用来训练 Evo 认名字。素材不公开，只有 Evo 的开发者和参与识别开发的协作者能看到。</p>
-    {% if pool.backfill %}
-    <label class="choice">
-      <input type="checkbox" name="backfill" checked>
-      <span class="choice-body">
-        <span class="choice-title">以前存下的 <span class="num">{{ pool.backfill }}</span> 局的截图也传上去</span>
-        <span class="choice-desc">不勾就只传开启以后的对局</span>
-      </span>
-    </label>
-    {% endif %}
-    <p class="pool-small">Evo 自动传的不算进贡献榜。随时可以在侧边栏关掉，注销 Evo 账户时传过的一起删掉。详见<a class="text-link" href="https://evotracker.cn/privacy.html" target="_blank" rel="noopener noreferrer">隐私说明</a>。</p>
-    <p class="pool-error" data-pool="dialog-error" role="status" hidden></p>
-    <div class="dialog-actions">
-      <button type="button" class="btn-text" data-pool-cancel>取消</button>
-      <button type="button" class="btn btn-primary" data-pool-on>开启</button>
-    </div>
-  </form>
-</dialog>
-{% endif %}
-
 <script>
-  // 「帮 Evo 变得更准」：点卡片展开浮层（再点、点外面、Esc 收起）；开着时打开浮层问一次 /pool/status 换上新的数
+  // 「帮 Evo 变得更准」：点卡片展开浮层（再点、点外面、Esc 收起）
   (function () {
     var box = document.getElementById("pool-top");
     if (!box) return;
     var btn = document.getElementById("pool-open"), panel = document.getElementById("pool-panel");
-    var dialog = document.getElementById("pool-dialog"), token = {{ token|tojson }};
     function setOpen(open) {
       panel.hidden = !open;
       btn.setAttribute("aria-expanded", open ? "true" : "false");
-      if (open && box.dataset.state === "on") loadPoolStatus();
     }
     btn.addEventListener("click", function () { setOpen(panel.hidden); });
     document.addEventListener("click", function (e) {
-      if (!panel.hidden && !box.contains(e.target) && !(dialog && dialog.contains(e.target))) setOpen(false);
+      if (!panel.hidden && !box.contains(e.target)) setOpen(false);
     });
     document.addEventListener("keydown", function (e) {
-      if (e.key === "Escape" && !panel.hidden && !(dialog && dialog.open)) { setOpen(false); btn.focus(); }
-    });
-    function post(url, fields) {
-      var data = new FormData();
-      data.append("token", token);
-      Object.keys(fields || {}).forEach(function (k) { data.append(k, fields[k]); });
-      return fetch(url, { method: "POST", body: data, headers: { "X-Evo-Fetch": "1" } })
-        .then(function (r) { return r.json(); });
-    }
-    function say(where, text) {
-      var el = box.ownerDocument.querySelector('[data-pool="' + where + '"]');
-      if (!el) return;
-      el.textContent = text || "";
-      el.hidden = !text;
-    }
-    function loadPoolStatus() {  // 不叫 refresh：数据页的测试看页面里有没有调用 refresh 来判断要不要自动下载（2026-12-02 记录中断小组发现的）
-      fetch("{{ url_for('pool.status') }}?t=" + encodeURIComponent(token)).then(function (r) { return r.json(); }).then(function (r) {
-        if (!r.ok || r.state !== "on") return;
-        box.querySelectorAll('[data-pool="sent"]').forEach(function (el) { el.textContent = r.sent; });
-        var rank = box.querySelector('[data-pool="rank"]');
-        if (rank) {
-          var small = document.createElement("small");
-          if (r.rank) {
-            small.textContent = "名";
-            rank.replaceChildren(document.createTextNode("第 " + r.rank), small);
-          } else {
-            small.textContent = "在网站上传以后才有名次";
-            rank.replaceChildren(small);
-          }
-        }
-        say("foot", r.pending ? "还有 " + r.pending + " 份没传，关了游戏以后接着传。Evo 自动传的不算进贡献榜。"
-                              : "Evo 自动传的不算进贡献榜；关了游戏以后才传。");
-        say("error", r.error ? "没问到最新的份数：" + r.error : "");
-        box.querySelectorAll("[data-pool-show]").forEach(function (b) {
-          b.setAttribute("aria-checked", (b.dataset.poolShow === "1") === !!r.show_name ? "true" : "false");
-        });
-      }).catch(function () {});
-    }
-    var ask = box.querySelector("[data-pool-ask]");
-    if (ask && dialog) ask.addEventListener("click", function () {
-      dialog.showModal();
-      dialog.querySelector("h2").focus();
-    });
-    if (dialog) {
-      dialog.querySelector("[data-pool-cancel]").addEventListener("click", function () { dialog.close(); });
-      dialog.querySelector("[data-pool-on]").addEventListener("click", function () {
-        var backfill = dialog.querySelector('input[name="backfill"]');
-        post("{{ url_for('pool.turn_on') }}", { backfill: backfill && backfill.checked ? "1" : "0" }).then(function (r) {
-          if (r.ok) location.reload();
-          else say("dialog-error", r.text || "没开成，再试一次");
-        }).catch(function () { say("dialog-error", "没开成，再试一次"); });
-      });
-    }
-    var off = box.querySelector("[data-pool-off]");
-    if (off) off.addEventListener("click", function () {
-      off.disabled = true;
-      post("{{ url_for('pool.turn_off') }}").then(function (r) { if (r.ok) location.reload(); })
-        .catch(function () { off.disabled = false; });
-    });
-    box.querySelectorAll("[data-pool-show]").forEach(function (b) {
-      b.addEventListener("click", function () {
-        if (b.getAttribute("aria-checked") === "true") return;
-        post("{{ url_for('pool.show_name') }}", { show: b.dataset.poolShow }).then(function (r) {
-          if (!r.ok) { say("error", r.text); return; }
-          say("error", "");
-          box.querySelectorAll("[data-pool-show]").forEach(function (x) {
-            x.setAttribute("aria-checked", x === b ? "true" : "false");
-          });
-        }).catch(function () { say("error", "没改成，过一会儿再试"); });
-      });
+      if (e.key === "Escape" && !panel.hidden) { setOpen(false); btn.focus(); }
     });
   })();
 </script>
