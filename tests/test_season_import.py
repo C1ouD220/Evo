@@ -20,7 +20,7 @@ import csv
 import sqlite3
 import tempfile
 from contextlib import closing
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -103,6 +103,33 @@ def mode_checks():
     }
     season_import.stop()
     out["点\"结束\"：马上关"] = not season_import.active(now) and season_import.until() is None
+
+    # 设置里写成带时区的时间（手改、别的程序写的；Evo 自己写的不带时区）：以前 remaining() 拿不带时区的 now 去减，
+    # 抛 TypeError，设置页、"赛季"页 500，记录程序主循环里 check_mode 也抛出去、记录程序退出（PR #69）
+    def watcher_until(value):
+        """设置写成 value 时，记录程序的 check_mode 不抛错，看到的"录到什么时候"。"""
+        app_settings.set_value(season_import.UNTIL_KEY, value)
+        watcher = live_collect.SeasonWatcher(None, None, lambda *a, **k: None, lambda text: None)
+        watcher.check_mode(now, True)
+        return watcher.until
+
+    try:
+        later = (now + timedelta(minutes=5)).astimezone().astimezone(timezone.utc).isoformat(timespec="seconds")
+        out[f"带时区的写法（{later}）：换成本地时间，照样算还剩几秒，记录程序照常"] = (
+            watcher_until(later) == now + timedelta(minutes=5) and season_import.until().tzinfo is None
+            and season_import.remaining(now) == 300)
+        out["带时区、已经过去的（2020-01-01T00:00:00+08:00）：当成已经结束"] = (
+            watcher_until("2020-01-01T00:00:00+08:00") is None and season_import.until() is not None
+            and season_import.remaining(now) == 0)
+        extreme = ["0001-01-01T00:00:00+14:00", "1900-01-01T00:00:00+00:00", "9999-12-31T23:59:59-14:00"]
+        out["年份太早、太晚的带时区写法（换算出界、Windows 上 1970 年以前抛 OSError）：当成设置坏了，不抛错"] = all(
+            watcher_until(value) is None and season_import.until() is None and season_import.remaining(now) == 0
+            for value in extreme)
+        plain = (now + timedelta(minutes=5)).isoformat(timespec="seconds")
+        out["不带时区的写法（Evo 自己写的）结果不变"] = (
+            watcher_until(plain) == now + timedelta(minutes=5) and season_import.remaining(now) == 300)
+    finally:
+        season_import.stop()
     return out
 
 
