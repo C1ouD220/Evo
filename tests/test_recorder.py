@@ -29,6 +29,7 @@ import threading
 import time
 import wave
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -987,6 +988,28 @@ def sidecar_checks(tmp, ffmpeg=None, video=None):
     events = json.loads(sidecar.read_text(encoding="utf-8"))["events"]
     out[f"写 .json 以后是隐藏的；已经隐藏的再写照样写得进；回大厅读完击杀往里加事件也行（{events}），还是隐藏"] = (
         hidden and again and added and [e["kind"] for e in events] == ["kill"] and recorder.is_hidden(sidecar))
+    # 2026-12-06 维护者反映的：换 .json 时别人正打开着它（Windows 上 os.replace 抛 PermissionError），
+    # 以前 add_events 没接住，记录程序整个停下。现在隔 20 毫秒再试；试几次还不行就由 add_events 接住
+    real_replace = recorder.os.replace
+    tries = []
+
+    def busy(src, dst):
+        tries.append(1)
+        if len(tries) <= 2:  # 前两次说"别人正在读"
+            raise PermissionError(13, "另一个程序正在使用此文件", str(dst))
+        return real_replace(src, dst)
+
+    with mock.patch.object(recorder.os, "replace", busy):
+        recorder.write_sidecar(clip, {"first_frame": 0.0, "events": [], "retried": True})
+    retried = json.loads(sidecar.read_text(encoding="utf-8")).get("retried") is True and len(tries) == 3
+    before_text = sidecar.read_text(encoding="utf-8")
+    logs = []
+    with mock.patch.object(recorder.os, "replace", side_effect=PermissionError(13, "另一个程序正在使用此文件", "x")):
+        ok = match_recording.add_events(clip, [{"t": 3.0, "kind": "dead"}], log=logs.append)
+    out[f"别人正在读 .json（PermissionError）：隔一会儿再试，试到能换过去（试了 {len(tries)} 次）"] = retried
+    out["试几次还是换不过去：add_events 接住 OSError、写一行日志、返回 False，原来的 .json 不动（记录程序不停）"] = (
+        ok is False and len(logs) == 1 and "写不进去" in logs[0]
+        and sidecar.read_text(encoding="utf-8") == before_text and not list(month.glob("*.tmp")))
     old = month / "2026-11-30_120000_匹配_恶灵.mp4"
     old.write_bytes(b"0")
     old.with_suffix(".json").write_text("{}", encoding="utf-8")

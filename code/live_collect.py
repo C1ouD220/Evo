@@ -49,6 +49,7 @@ dxcam 自己的警告也写进日志；截屏出错时同一种错 1 分钟只�
 import argparse
 import gc
 import time
+import traceback
 from datetime import datetime
 from pathlib import Path
 from time import perf_counter, process_time  # 单独导入：测试会把本文件的 time 换成假时钟，这两个仍是真的
@@ -1274,22 +1275,38 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
         log("已手动停止。")
     finally:
         now = datetime.now()
-        summary.finish()
-        summary.catch_up()
-        in_match.stop(now)
-        recording.close()  # 还在录的拼完，等后台拼 MP4 做完
-        other.leave()
-        post.finish()
-        pool.close()  # 素材池：等后台把对局中的截图写完
-        meter.finish(total())
-        aspect.reset()
-        seasons.stop(now)
-        speed.stop()
-        camera.release()
-        dx_warnings.detach()
-        conn.close()
+
+        def step(what, action):
+            """收尾时一步出错不能把后面全跳过（2026-12-06）：以前是一条线串下来的，`summary.finish()` 一抛，
+            后面的停录像、交数据、关数据库全被跳过——内置 OBS 停不下来、这一局的右上角数据也没交出去。
+            日志里带上 traceback（维护者的要求）：只知道"哪个名字出错"看不出是哪一行。"""
+            try:
+                return action()
+            except Exception as e:  # noqa: BLE001
+                log(f"收尾：{what}出错（{e!r}），接着收别的\n{traceback.format_exc().rstrip()}")
+                return None
+
+        # 收尾的顺序（2026-12-06 维护者定的）：先把这一局的战绩存下来，最后才停录像、拼 MP4。
+        # 存战绩的几步都很快（读总结页、交一局的数据）；停录像最慢——等后台拼 MP4、剪高光，还要把没读完的击杀那一行
+        # 读出来（最多 close_seconds 秒）。托盘到点就强杀记录程序（evo_app.Recorder._stop_collect 等 100 秒），
+        # 录像放最前面的话，最后一局的战绩还没交出去就被砍掉了。维护者模拟过一次：录像在前存下 0 局，改到这个顺序
+        # 以后和 main 一样存下 1 局。录像多录这零点几秒不影响什么（多录的尾巴本来就会被剪掉）
+        step("收总结页", summary.finish)
+        step("补读总结页", summary.catch_up)
+        step("收对局中那一局", lambda: in_match.stop(now))
+        step("收大厅、经验值页", other.leave)
+        step("交这一局的数据", post.finish)
+        step("停录像、拼 MP4", recording.close)  # 最慢的一步放在战绩之后：强杀时先保战绩
+        step("收素材池", pool.close)
+        step("收占用统计", lambda: meter.finish(total()))
+        step("收游戏画面比例", aspect.reset)
+        step("收赛季", lambda: seasons.stop(now))
+        step("收速度", speed.stop)
+        step("关截屏", camera.release)
+        step("摘掉 dxcam 的日志", dx_warnings.detach)
+        step("关数据库", conn.close)
         left = sum(1 for p in run_dir.rglob("*") if p.is_file() and p.suffix.lower() in (".png", ".jpg"))
-        screenshots.prune(run_dir)  # 删掉空的分类文件夹；一张截图都没留下时，这次记录的文件夹也删掉
+        step("删空的分类文件夹", lambda: screenshots.prune(run_dir))  # 删掉空的分类文件夹；一张截图都没留下时，这次记录的文件夹也删掉
         saved = total()
         per_call = f"（平均每次 {engine.busy / engine.calls:.2f} 秒）" if engine.calls else ""
         notes = [f"{feed.stale} 次没有新画面，沿用上一张"] if feed.stale else []
