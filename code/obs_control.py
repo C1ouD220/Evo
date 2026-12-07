@@ -517,7 +517,7 @@ class ObsRecording:
         self.lost = False  # 对局中发现 OBS 不录了（玩家停了、OBS 关了）：只说一次
         self.lost_path = None  # 那时 OBS 交出的文件（停下的事件里带着）：一局结束时照常收进 Evo（用户 11-29 定的）
         self._next_status = 0.0
-        self._started_ts = None
+        self._recording_requested_ts = None
 
     def start(self, apex_pid=None):
         """让 OBS 开始录，记下 OBS 开始录的时刻（事件都从这一刻算）。录不了抛 recorder.RecordingUnavailable。"""
@@ -551,7 +551,6 @@ class ObsRecording:
             raise
         self.client = client
         self.started = datetime.now()
-        self._started_ts = time.time()
         self.size = (video.get("outputWidth"), video.get("outputHeight"))
         fps = (video.get("fpsNumerator") or 0) / (video.get("fpsDenominator") or 1)
         self._next_status = time.monotonic() + self.STATUS_SECONDS
@@ -636,17 +635,28 @@ class ObsRecording:
         return Path(path) if path else None
 
     @staticmethod
-    def _reparse(path):
-        """不进入符号链接、junction 或 Windows reparse point。"""
-        try:
-            info = os.stat(path, follow_symlinks=False)
-        except OSError:
-            return None
+    def _is_reparse_stat(info):
+        """判断 stat 结果是否指向符号链接、junction 或 Windows reparse point。"""
         return bool(getattr(info, "st_file_attributes", 0) & 0x400)
 
+    @staticmethod
+    def _stem_matches(candidate_stem, stem):
+        """匹配原名或「前缀+非字母数字分隔符+原名 / 原名+非字母数字分隔符+后缀」。"""
+        if candidate_stem == stem:
+            return True
+        if candidate_stem.startswith(stem) and not candidate_stem[len(stem)].isalnum():
+            return True
+        if candidate_stem.endswith(stem) and not candidate_stem[-len(stem) - 1].isalnum():
+            return True
+        return False
+
     def _find_moved(self, source, requested_ts=None, deadline=None):
-        """在原目录及一级普通子目录找唯一、同后缀、全 stem 且开录后创建的候选。"""
-        if not source.stem or self._reparse(source.parent) is not False or not source.parent.is_dir():
+        """在原目录及一级可读普通子目录找唯一、同后缀、边界匹配 stem 且开录后创建的候选。"""
+        try:
+            parent_info = os.stat(source.parent, follow_symlinks=False)
+        except OSError:
+            return None
+        if not source.stem or self._is_reparse_stat(parent_info) or not source.parent.is_dir():
             return None
         stem, suffix = source.stem, source.suffix.lower()
         folders = [source.parent]
@@ -655,15 +665,15 @@ class ObsRecording:
                 for entry in it:
                     if deadline is not None and time.monotonic() >= deadline:
                         return None
-                    if entry.is_symlink():
+                    try:
+                        if not entry.is_dir(follow_symlinks=False) or entry.is_symlink():
+                            continue
+                        info = entry.stat(follow_symlinks=False)
+                    except OSError:
                         continue
-                    reparse = self._reparse(entry.path)
-                    if reparse is None:
-                        return None
-                    if reparse:
+                    if self._is_reparse_stat(info):
                         continue
-                    if entry.is_dir(follow_symlinks=False):
-                        folders.append(Path(entry.path))
+                    folders.append(Path(entry.path))
         except OSError:
             return None
         found = []
@@ -673,33 +683,33 @@ class ObsRecording:
                     for entry in it:
                         if deadline is not None and time.monotonic() >= deadline:
                             return None
-                        if entry.is_symlink():
+                        candidate_stem, candidate_suffix = os.path.splitext(entry.name)
+                        if candidate_suffix.lower() != suffix:
                             continue
-                        reparse = self._reparse(entry.path)
-                        if reparse is None:
-                            return None
-                        if reparse or not entry.is_file(follow_symlinks=False):
+                        if not self._stem_matches(candidate_stem, stem):
                             continue
-                        p = Path(entry.path)
-                        if p.suffix.lower() != suffix:
-                            continue
-                        candidate_stem = p.stem
-                        if not (candidate_stem == stem or candidate_stem.endswith("_" + stem)):
-                            continue
-                        # Preserve the existing Replay exclusion, but only when the source is not itself Replay.
+                        # 保留既有的 Replay 排除规则，但源文件本身就是 Replay 时除外
                         if "replay" not in stem.lower() and "replay" in candidate_stem.lower():
                             continue
                         try:
-                            stat = entry.stat(follow_symlinks=False)
+                            if entry.is_symlink():
+                                continue
+                            info = entry.stat(follow_symlinks=False)
+                            if self._is_reparse_stat(info) or not entry.is_file(follow_symlinks=False):
+                                continue
                         except OSError:
                             return None
                         # 创建时间和修改时间都必须不早于 StartRecord 请求时刻：复制旧片会得到新的创建时间，但保留旧的修改时间
-                        birth = getattr(stat, "st_birthtime", None)
-                        if birth is None or requested_ts is None or birth < requested_ts or stat.st_mtime < requested_ts:
+                        birth = getattr(info, "st_birthtime", None)
+                        if birth is None or requested_ts is None or birth < requested_ts or info.st_mtime < requested_ts:
                             continue
-                        found.append(p)
+                        found.append(Path(entry.path))
+                        if len(found) > 1:
+                            return None
             except OSError:
-                return None
+                if folder == source.parent:
+                    return None
+                continue
         return found[0] if len(found) == 1 else None
 
     def _resolve_output(self, source):
@@ -707,7 +717,7 @@ class ObsRecording:
         if source is None:
             return None
         deadline = time.monotonic() + self.FIND_WAIT_SECONDS
-        requested_ts = getattr(self, "_recording_requested_ts", None)
+        requested_ts = self._recording_requested_ts
         while True:
             if source.is_file():
                 return source
@@ -730,10 +740,7 @@ class ObsRecording:
         if source != raw:
             self.log(f"录像：原位置找不到文件，已从相邻位置找回 {source}")
         if source.stat().st_size == 0:  # 刚开始录 OBS 就没了（它每隔几秒才往文件里写一次）：什么都没录到，空文件删掉
-            if source == raw:
-                source.unlink(missing_ok=True)
-            else:
-                self.log(f"录像：找回的文件是空的，原文件保留在 {source}")
+            source.unlink(missing_ok=True)
             self.log("录像：OBS 什么都没录到（刚开始录就停了）")
             return None
         info = info or {}
@@ -781,10 +788,7 @@ class ObsRecording:
         recorder.make_thumbnail(self.ffmpeg, out, recorder.thumbnail_time(meta["events"], meta["duration"]))
         recorder.write_sidecar(out, meta)
         try:
-            if source == raw:
-                source.unlink()
-            else:
-                self.log(f"录像：找回的录像原文件保留在 {source}，未自动删除")
+            source.unlink()
         except OSError as e:
             self.log(f"录像：OBS 那边的原文件删不掉（{e.strerror or e}），还在 {source}")
         early = f"，OBS 中途被停了，只有前 {meta['duration']:.0f} 秒" if self.lost else ""
@@ -799,8 +803,8 @@ class ObsRecording:
                 "在 Windows 设置 → 系统 → 屏幕 → 显示卡 里把 OBS 设成「节能」再试")
 
     def abort(self):
-        """不要这一段了（靶场，见 match_recording）：只删 OBS 明确交出的原路径。"""
-        source = self._stop()
+        """不要这一段了（靶场，见 match_recording）：让 OBS 停下，删掉它录的文件（含插件移走重命名的唯一候选）。"""
+        source = self._resolve_output(self._stop())
         if source is not None:
             try:
                 source.unlink(missing_ok=True)
