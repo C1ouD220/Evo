@@ -1,6 +1,6 @@
 # Evo 隐私政策
 
-生效日期：2026 年 12 月 6 日　·　适用于 Evo 0.1.0 及以后的版本
+生效日期：2026 年 12 月 7 日　·　适用于 Evo 0.1.0 及以后的版本
 
 Evo 是一个开源的 Apex Legends 战绩记录工具，由个人开发者制作和维护，与 EA、Respawn 没有任何关系。
 
@@ -300,7 +300,7 @@ Evo 不收集能认出你是谁的个人信息（匿名统计也不包含），�
 
 ## Privacy Policy (English)
 
-Effective date: December 6, 2026 · Applies to Evo 0.1.0 and later
+Effective date: December 7, 2026 · Applies to Evo 0.1.0 and later
 
 Evo is an open-source match tracker for Apex Legends, made and maintained by an individual developer. It is not affiliated with EA or Respawn.
 
