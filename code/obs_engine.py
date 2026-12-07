@@ -191,11 +191,27 @@ def pick_encoder(rules, codec, available, gpu=None, prefer=None):
     return codec, None
 
 
-def encoder_settings(rules, encoder, kbps):
+def encoder_settings(rules, encoder, kbps, quality=None):
     """recordEncoder.json 的内容：照 0.7.6 以前 Evo 自己录时给 ffmpeg 的（平均码率、最高 1.5 倍、每 2 秒一个
-    关键帧、B 帧按厂家），再加上 config 的 obs_encoder_settings（码率控制方式、预设）。"""
+    关键帧、B 帧按厂家），再加上 config 的 obs_encoder_settings 与按画质档位覆盖的 obs_encoder_quality_overrides。"""
     kind = family(encoder)
-    out = dict(rules.get("obs_encoder_settings", {}).get(kind, {}))
+    base = rules.get("obs_encoder_settings", {}).get(kind, {})
+    override = rules.get("obs_encoder_quality_overrides", {}).get(kind, {}).get(quality) if quality else None
+    configured = {**base, **(override if isinstance(override, dict) else {})}
+    out = dict(configured)
+    if kind == "nvenc":
+        # OBS 33 的 N 卡插件（obs_nvenc_*_tex）读 preset 和 adaptive_quantization；
+        # preset2 / psycho_aq 是旧插件（jim_nvenc）的键，保留兼容但新键优先。
+        preset = configured.get("preset") or configured.get("preset2")
+        if preset:
+            out["preset"] = preset
+        if isinstance(configured.get("lookahead"), bool):
+            out["lookahead"] = configured["lookahead"]
+        aq = configured.get("adaptive_quantization")
+        if not isinstance(aq, bool):
+            aq = configured.get("psycho_aq")
+        if isinstance(aq, bool):
+            out["adaptive_quantization"] = aq
     out.update({"bitrate": int(kbps), "max_bitrate": int(kbps * 1.5), "keyint_sec": int(rules.get("keyframe_seconds", 2)),
                 "bf": int(rules.get("b_frames", {}).get(kind, 0))})
     return out
@@ -1024,7 +1040,7 @@ def make_plan(rules, options, encoder, capture, rec_dir):
         sources.append({**one[1], "mixers": 1})
     names = {i: TRACK_NAMES.get(t, t) for i, t in enumerate(tracks, 1)}
     return {"canvas": canvas, "output": canvas, "fps": options.fps, "encoder": encoder, "adapter": capture.get("adapter"),
-            "encoder_settings": encoder_settings(rules, encoder, bps / 1000), "rec_dir": rec_dir,
+            "encoder_settings": encoder_settings(rules, encoder, bps / 1000, quality=options.quality), "rec_dir": rec_dir,
             "tracks": (1 << max(1, len(tracks))) - 1, "track_names": names, "sources": sources,
             "bitrate": bps, "audio_tracks": tracks}
 
@@ -1394,21 +1410,24 @@ class EmbeddedRecording(obs_control.ObsRecording):
         return m.group(1) if m else ""
 
     def _capture(self, apex_pid):
-        """抓哪里：Apex 的窗口（窗口采集）；Windows 10（有黄框）、找不到窗口时录主显示器（显示器采集）。"""
+        """抓哪里：默认录主显示器（桌面复制 DXGI，避免 Win11 全屏高刷下 WGC 破坏独立翻转导致 1% Low 抖动）；
+        选 window 时抓游戏窗口（Windows 10 有黄框、找不到窗口时改录主显示器）。
+        无论哪种抓法，只要找得到窗口都带上 spec，避免录整个主显示器时「只录游戏声音」静音。"""
         monitor_id, mw, mh = primary_monitor()
-        hwnd = recorder.find_window(apex_pid) if self.options.source == "window" else None
+        hwnd = recorder.find_window(apex_pid)
         spec = None
         if hwnd:
             title, cls, w, h = window_info(hwnd)
             spec = window_spec(title, cls, self.find_pid_name(apex_pid) or "")  # 声音只录 Apex 时也要认这个窗口
-            if recorder.window_capture_has_border():
-                self.log("录像：Windows 10 只抓游戏窗口时屏幕上会有一圈黄框（系统画的，关不掉），改录整个主显示器")
-            elif w > 0 and h > 0:
-                monitor = monitor_of(hwnd)
-                return {"mode": "window", "spec": spec, "size": (w, h), "monitor_id": monitor_id, "hmonitor": monitor,
-                        **obs_gpu(self.obs_dir, monitor)}
-            else:
-                self.log("录像：游戏窗口现在没有大小（最小化了？），改录整个主显示器")
+            if self.options.source == "window":
+                if recorder.window_capture_has_border():
+                    self.log("录像：Windows 10 只抓游戏窗口时屏幕上会有一圈黄框（系统画的，关不掉），改录整个主显示器")
+                elif w > 0 and h > 0:
+                    monitor = monitor_of(hwnd)
+                    return {"mode": "window", "spec": spec, "size": (w, h), "monitor_id": monitor_id, "hmonitor": monitor,
+                            **obs_gpu(self.obs_dir, monitor)}
+                else:
+                    self.log("录像：游戏窗口现在没有大小（最小化了？），改录整个主显示器")
         elif self.options.source == "window":
             self.log("录像：找不到游戏的窗口，改录整个主显示器")
         monitor = monitor_of(None)

@@ -122,9 +122,27 @@ def unit_checks(tmp):
     nv = obs_engine.encoder_settings(rules, "obs_nvenc_h264_tex", 5600)
     amd = obs_engine.encoder_settings(rules, "h264_texture_amf", 5600)
     intel = obs_engine.encoder_settings(rules, "obs_qsv11_v2", 5600)
-    out[f"编码器的设置照 Evo 给 ffmpeg 的：N 卡 VBR p4、最高 1.5 倍、每 2 秒一个关键帧、B 帧 3；A 卡 B 帧 2；Intel 不开（{nv}）"] = (
-        nv["rate_control"] == "VBR" and nv["preset2"] == "p4" and nv["bitrate"] == 5600 and nv["max_bitrate"] == 8400
+    out[f"编码器的设置照 Evo 给 ffmpeg 的：N 卡 VBR preset p4（OBS 33 读 preset 不读 preset2）、前瞻关、AQ 默认关、最高 1.5 倍、"
+        f"每 2 秒一个关键帧、B 帧 3；A 卡 B 帧 2；Intel 不开（{nv}）"] = (
+        nv["rate_control"] == "VBR" and nv["preset"] == "p4" and nv["preset2"] == "p4" and nv["lookahead"] is False
+        and nv["adaptive_quantization"] is False and "psycho_aq" not in nv
+        and nv["bitrate"] == 5600 and nv["max_bitrate"] == 8400
         and nv["keyint_sec"] == 2 and nv["bf"] == 3 and amd["bf"] == 2 and amd["preset"] == "balanced" and intel["bf"] == 0)
+    aq_by_q = {q: obs_engine.encoder_settings(rules, "obs_nvenc_h264_tex", 5600, quality=q)["adaptive_quantization"]
+               for q in ("small", "standard", "high", "best", "custom")}
+    out[f"N 卡 adaptive_quantization 按画质预设覆盖：标准/省空间/自定义关，高/很高开（{aq_by_q}）"] = (
+        aq_by_q == {"small": False, "standard": False, "high": True, "best": True, "custom": False})
+    # 老配置只有 preset2 / psycho_aq（旧插件的键）：兼容映射到 preset / adaptive_quantization；新键优先
+    legacy = obs_engine.encoder_settings(
+        {"obs_encoder_settings": {"nvenc": {"rate_control": "VBR", "preset2": "p4", "psycho_aq": False}}},
+        "obs_nvenc_h264_tex", 5600)
+    prefer = obs_engine.encoder_settings(
+        {"obs_encoder_settings": {"nvenc": {"preset": "p4", "preset2": "p6", "adaptive_quantization": False, "psycho_aq": True}}},
+        "obs_nvenc_h264_tex", 5600)
+    out[f"N 卡旧键兼容与新键优先：legacy=({legacy.get('preset')}, {legacy.get('adaptive_quantization')})，"
+        f"prefer=({prefer.get('preset')}, {prefer.get('adaptive_quantization')})"] = (
+        legacy["preset"] == "p4" and legacy["adaptive_quantization"] is False
+        and prefer["preset"] == "p4" and prefer["adaptive_quantization"] is False)
     out["窗口名里的 # 和 : 照 OBS 的规矩换成 #22、#3A"] = (
         obs_engine.window_spec("Apex: #1", "Respawn001", "r5apex_dx12.exe") == "Apex#3A #221:Respawn001:r5apex_dx12.exe")
 
@@ -137,6 +155,9 @@ def unit_checks(tmp):
         and plan["tracks"] == 7 and kinds == [("window_capture", True, None), ("monitor_capture", False, None),
                                               ("wasapi_process_output_capture", True, 3), ("wasapi_input_capture", True, 5)]
         and plan["sources"][3]["volume"] == 0.5 and plan["track_names"] == {1: "混音", 2: "游戏", 3: "麦克风"}
+        and plan["encoder_settings"]["preset"] == "p4" and plan["encoder_settings"]["lookahead"] is False
+        and plan["encoder_settings"]["adaptive_quantization"] is False
+        and obs_engine.make_plan(rules, recorder.Options(quality="high"), "obs_nvenc_h264_tex", window, tmp / "rec")["encoder_settings"]["adaptive_quantization"] is True
         and plan["bitrate"] == recorder.bitrate(rules, 1920, 1080, 60, "h264", "standard"))
     native = obs_engine.make_plan(rules, recorder.Options(size="native", audio=True, audio_source="system"), "obs_nvenc_h264_tex",
                                   {**window, "size": (2561, 1441)}, tmp / "rec")
@@ -684,6 +705,15 @@ def adapter_checks(tmp):
         out[f"只抓游戏窗口（Windows 11）不查显卡：窗口采集跨显卡也抓得到，OBS 在 N 卡上也照常录（启动 {n} 次，{rec.capture_mode}）"] = (
             n == 1 and rec.capture_mode == "window" and launched[-1]["started"] and obs_engine.obs_preference(tmp / "obs_window") is None
             and not any("不是接着屏幕" in l for l in lines))
+        desk_rec = obs_engine.EmbeddedRecording("ffmpeg.exe", recorder.Options(source="desktop", audio=True, audio_source="game"),
+                                                tmp / "rec_desk_audio", log=lambda *_: None, rules=rules,
+                                                obs_dir=tmp / "obs_window", find_pid_name=lambda pid: "r5apex_dx12.exe")
+        desk_cap = desk_rec._capture(apex_pid=1234)
+        desk_plan = obs_engine.make_plan(rules, desk_rec.options, "obs_nvenc_h264_tex", desk_cap, tmp / "rec_desk_audio")
+        desk_kinds = [s["kind"] for s in desk_plan["sources"]]
+        out[f"录整个主显示器时仍带上游戏窗口 spec，不丢「只录游戏声音」音轨（{desk_cap.get('mode')}，{desk_kinds}）"] = (
+            desk_cap["mode"] == "monitor" and desk_cap["spec"] == "Apex Legends:Respawn001:r5apex_dx12.exe"
+            and "wasapi_process_output_capture" in desk_kinds and desk_plan["audio_tracks"] == ["game"])
 
         remove_gpu_key()
         capture.set_preference(obs_engine.exe_path(tmp / "obs_set"), "2")
@@ -712,7 +742,7 @@ def match_checks(tmp):
     settings = {"recording_enabled": True}
     real_find, real_border = recorder.find_ffmpeg, recorder.window_capture_has_border
     recorder.find_ffmpeg = lambda *a, **k: "ffmpeg.exe"
-    recorder.window_capture_has_border = lambda: False  # Windows 11：只抓游戏窗口
+    recorder.window_capture_has_border = lambda: False  # Windows 11：默认录整个主显示器（desktop）
     now = [1000.0]
     clock = lambda: now[0]  # noqa: E731
     try:
@@ -773,7 +803,8 @@ def match_checks(tmp):
         mr3._warm_up("lobby", time.monotonic() + 999)
         time.sleep(0.1)
         whole = {}
-        for name, extra, border in (("录整个屏幕", {"recording_source": "desktop"}, False), ("Windows 10", {}, True)):
+        for name, extra, border in (("只抓游戏窗口", {"recording_source": "window"}, False),
+                                    ("Windows 10 选窗口", {"recording_source": "window"}, True)):
             seen, probed = [], []
             recorder.window_capture_has_border = lambda b=border: b
             one = match_recording.MatchRecorder(
@@ -794,11 +825,11 @@ def match_checks(tmp):
     out[f"记录程序：一直没认出大厅时，开始记录 {match_recording.WARM_UP_SECONDS} 秒以后才在后台探（{late_warmed}）；"
         f"先开录了就不再在后台探（{first_warmed}）（反馈版 #71：不在 Apex 刚启动、显卡正忙时探）"] = (
         late_warmed == [start_at + match_recording.WARM_UP_SECONDS + 1] and first_warmed == [])
-    out[f"记录程序：看到 Apex 启动时在后台看一眼显卡（只问 Windows），告诉它开录时录不录整个屏幕（Windows 11 只抓窗口 {looked}；"
+    out[f"记录程序：看到 Apex 启动时在后台看一眼显卡（只问 Windows），告诉它开录时录不录整个屏幕（Windows 11 默认录整屏 {looked}；"
         f"{ {k: v[0] for k, v in whole.items()} }）；它说要看，在后台探编码器时顺便看内置 OBS 用的显卡（{warmed}），"
         f"说不用看（只有一块显卡）就不看（{ {k: v[1] for k, v in whole.items()} }）"] = (
-        looked == [False] and warmed == [True]
-        and whole == {"录整个屏幕": ([True], [False]), "Windows 10": ([True], [False])})
+        looked == [True] and warmed == [True]
+        and whole == {"只抓游戏窗口": ([False], [False]), "Windows 10 选窗口": ([True], [False])})
     return out
 
 

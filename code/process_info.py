@@ -1,7 +1,8 @@
 """进程的内存、CPU 占用，本程序的优先级和省电限速，用 Windows 自带的功能（ctypes），不需要安装别的包。
 
 记录程序用它把自己设成低优先级（CPU 紧张时让游戏优先），读结算画面时不让 Windows 降频（set_full_speed），
-并在日志里报告内存。总览页的「Evo 占用」用 snapshot、system_times 量 Evo 全部进程（见 evo_usage.py）。
+给 Evo 自己起的子进程（ffmpeg）开省电限速（throttle），并在日志里报告内存。总览页的「Evo 占用」用 snapshot、
+system_times 量 Evo 全部进程（见 evo_usage.py）。
 
 snapshot 和任务管理器一样，向 Windows 要一份所有进程的列表（NtQuerySystemInformation；game_detect.py 用的
 Toolhelp32 也是从这里取的），里面就有每个进程的 CPU 时间和"专用工作集"（任务管理器默认显示的"内存"）。
@@ -14,6 +15,7 @@ from collections import namedtuple
 from ctypes import wintypes
 
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
+PROCESS_SET_INFORMATION = 0x0200
 PROCESS_POWER_THROTTLING = 4  # SetProcessInformation 的 ProcessPowerThrottling
 POWER_THROTTLING_EXECUTION_SPEED = 0x1
 
@@ -41,7 +43,12 @@ class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
 _kernel32 = ctypes.WinDLL("kernel32")
 _psapi = ctypes.WinDLL("psapi")
 _kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+_kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+_kernel32.OpenProcess.restype = wintypes.HANDLE
+_kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+_kernel32.CloseHandle.restype = wintypes.BOOL
 _kernel32.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+_kernel32.SetPriorityClass.restype = wintypes.BOOL
 _kernel32.SetProcessInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
 _kernel32.SetProcessInformation.restype = wintypes.BOOL
 _psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESS_MEMORY_COUNTERS), wintypes.DWORD]
@@ -200,3 +207,44 @@ def set_full_speed(on):
     state = PROCESS_POWER_THROTTLING_STATE(1, POWER_THROTTLING_EXECUTION_SPEED if on else 0, 0)
     return bool(_kernel32.SetProcessInformation(_kernel32.GetCurrentProcess(), PROCESS_POWER_THROTTLING,
                                                 ctypes.byref(state), ctypes.sizeof(state)))
+
+
+def throttle(pid, handle=None):
+    """给 Evo 自己起的子进程（ffmpeg）开省电限速（EcoQoS），不跟游戏抢满所有核。
+    优先复用 Popen 已打开的 handle（避免短命子进程退出后 PID 复用）；只传 Evo 自己起的子进程，
+    不碰玩家自己的 OBS 或游戏进程。失败（旧系统、权限不够、无效 pid/handle）返回 False，不抛异常。"""
+    state = PROCESS_POWER_THROTTLING_STATE(1, POWER_THROTTLING_EXECUTION_SPEED, POWER_THROTTLING_EXECUTION_SPEED)
+    if handle is not None:
+        if isinstance(handle, bool):
+            return False
+        try:
+            raw = int(handle)
+        except (TypeError, ValueError):
+            return False
+        if raw <= 0:
+            return False
+        try:
+            return bool(_kernel32.SetProcessInformation(wintypes.HANDLE(raw), PROCESS_POWER_THROTTLING,
+                                                        ctypes.byref(state), ctypes.sizeof(state)))
+        except (OSError, ctypes.ArgumentError):
+            return False
+    if isinstance(pid, bool):
+        return False
+    try:
+        pid_int = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid_int <= 0:
+        return False
+    opened = None
+    try:
+        opened = _kernel32.OpenProcess(PROCESS_SET_INFORMATION, False, pid_int)
+        if not opened:
+            return False
+        return bool(_kernel32.SetProcessInformation(opened, PROCESS_POWER_THROTTLING,
+                                                    ctypes.byref(state), ctypes.sizeof(state)))
+    except (OSError, ctypes.ArgumentError):
+        return False
+    finally:
+        if opened:
+            _kernel32.CloseHandle(opened)

@@ -28,11 +28,17 @@
     "av1": ["obs_nvenc_av1_tex", "av1_texture_amf", "obs_qsv11_av1"]
   },
   "obs_encoder_settings": {
-    "nvenc": {"rate_control": "VBR", "preset2": "p4", "tune": "hq", "multipass": "disabled"},
+    "nvenc": {"rate_control": "VBR", "preset": "p4", "preset2": "p4", "lookahead": false, "adaptive_quantization": false, "tune": "hq", "multipass": "disabled"},
     "amf": {"rate_control": "VBR", "preset": "balanced"},
     "qsv": {"rate_control": "VBR", "target_usage": "balanced"}
   },
-  "_说明_obs_encoders": "内置 OBS 录（obs_engine.py，2026-11-30）时每种编码格式按这个顺序挑 OBS 的编码器（和 encoders 一样 NVIDIA > AMD > Intel），用第一个这台电脑的 OBS 列出来的（先启动一次读它日志里的 Available Encoders）。obs_encoder_settings 是给 OBS 编码器的设置，照 Evo 自己给 ffmpeg 的（recorder.encoder_args：N 卡 p4、VBR，A 卡 balanced、VBR 峰值，Intel 中档）；码率、最高码率（1.5 倍）、关键帧间隔（keyframe_seconds）、B 帧（b_frames）由 obs_engine 按设置页算好加上。名字是 2026-11-30 从 OBS 33.0.1 的插件里读的",
+  "obs_encoder_quality_overrides": {
+    "nvenc": {
+      "best": {"adaptive_quantization": true},
+      "high": {"adaptive_quantization": true}
+    }
+  },
+  "_说明_obs_encoders": "内置 OBS 录（obs_engine.py，2026-11-30）时每种编码格式按这个顺序挑 OBS 的编码器（和 encoders 一样 NVIDIA > AMD > Intel），用第一个这台电脑的 OBS 列出来的（先启动一次读它日志里的 Available Encoders）。obs_encoder_settings 是给 OBS 编码器的设置，照 Evo 自己给 ffmpeg 的（recorder.encoder_args：N 卡 p4、VBR，A 卡 balanced、VBR 峰值，Intel 中档）；码率、最高码率（1.5 倍）、关键帧间隔（keyframe_seconds）、B 帧（b_frames）由 obs_engine 按设置页算好加上。名字是 2026-11-30 从 OBS 33.0.1 的插件里读的。OBS 33 的 N 卡插件（obs_nvenc_*_tex）读 preset 和 adaptive_quantization（preset2 / psycho_aq 留作老配置兼容）；显式设 lookahead: false 关掉默认 8 帧 CUDA 前瞻；adaptive_quantization 默认 false（标准/省空间/自定义免 CUDA 抢占），obs_encoder_quality_overrides 在很高/高两档自动开启",
 
   "b_frames": {"nvenc": 3, "amf": 2},
   "_说明_b_frames": "每两张参照帧之间最多插几个 B 帧（按显卡厂家，没写的不开）。B 帧前后两张都能借，同样码率更清楚、文件不变大。2026-11-21 实测（11-20 那局缩成 1080p 60 帧、压成标准档 5.6 Mbps 和原片比 VMAF）：N 卡开 3 个（加 b_ref_mode middle）搜东西这类慢画面 92.8 → 94.1，打架 84.7 → 84.4（不变）；AMD 核显开 2 个慢画面 90.2 → 92.1、打架 78.1 → 80.1。Intel（qsv）没测过，先不开。检测编码器时开了 B 帧编不了（老显卡），自动不开（recorder.pick_encoder）",
