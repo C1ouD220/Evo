@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,6 +36,7 @@ CUSTOM = "custom"  # 画质"自定义"：按玩家选的码率（kbps）录（20
 TEMP_PREFIX = "_"
 KEEP_KIND = "edit"  # 旁边 .json 的 highlight.kind 是它的录像（快速剪辑，highlights.save_edit）超过上限时不自动删（kept）
 CREATE_NO_WINDOW = 0x08000000
+SIDECAR_TRIES, SIDECAR_WAIT = 4, 0.02  # 换 .json 时碰到别人正在读它：隔 20 毫秒再试，最多 4 次（见 _replace）
 
 
 def load_rules():
@@ -278,12 +280,40 @@ def is_hidden(path):
 
 def write_sidecar(video, meta):
     """写录像旁边同名的 .json（事件、选项……），写完设成隐藏（#12）。已经是隐藏的先去掉隐藏再写：Windows 上覆盖写
-    一个隐藏文件会被拒绝（PermissionError）。返回 .json 的路径。"""
+    一个隐藏文件会被拒绝（PermissionError）。返回 .json 的路径。
+
+    先写 `.json.tmp` 再换过去（2026-12-06）：写到一半被杀、断电，不会留下一个截断的 .json——那样这一局录像在录像页里
+    没有事件、没有名次和传奇，剪不了高光，"按条件保留"也判不了。"""
     path = Path(video).with_suffix(".json")
     set_hidden(path, False)
-    path.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+    temp = path.with_name(path.name + ".tmp")
+    try:
+        temp.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+        _replace(temp, path)  # 换过去的是个新文件，隐藏属性要在换完以后重设
+    except OSError:
+        temp.unlink(missing_ok=True)  # 换不过去：别把写了一半的 .tmp 留在录像文件夹里
+        # 原来那个 .json 别因为这次失败变成可见的（复核 2026-12-06）；设不回去也照样抛出原来那个异常
+        try:
+            set_hidden(path, True)
+        except OSError:
+            pass
+        raise
     set_hidden(path, True)
     return path
+
+
+def _replace(temp, path, tries=SIDECAR_TRIES, wait=SIDECAR_WAIT):
+    """把 temp 换到 path 上（os.replace）。别人正打开着 path 读（录像页、资源管理器、记录程序自己在读另一局的 .json）
+    时 Windows 上 os.replace 抛 PermissionError，以前直接把 add_events 带崩、记录程序整个停下（2026-12-06 维护者
+    反映的）；隔 20 毫秒再试，最多 4 次。还是不行就抛出去，由调用方决定（add_events 接住、记一行日志）。"""
+    for attempt in range(1, tries + 1):
+        try:
+            os.replace(temp, path)
+            return
+        except PermissionError:
+            if attempt >= tries:
+                raise
+            time.sleep(wait)
 
 
 def hide_sidecars(videos):
