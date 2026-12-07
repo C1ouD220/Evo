@@ -18,8 +18,8 @@
   1. 准备压缩包：dist 里已经有当前提交打的压缩包就直接用，否则运行 release.py
      （检查提交、测试、打包、自检、压缩、算 SHA-256、做补丁包、写 latest.json）；
      然后显示更新日志页要加的这一版（原文），确认过才往下做，没确认就什么都不上传；
-     同时出这一版的更新公告图（release_card.py，release/<版本号>截图/更新公告.png，只存本机、不上传；
-     2026-12-01 用户要的，发 QQ 群、B站、抖音用），出不了图只提醒、不挡发布
+     同时出这一版的更新公告图（release_card.py，release/<版本号>截图/更新公告.png 和更新公告-竖版.png，只存本机、
+     不上传；2026-12-01 用户要的横版发 QQ 群、B站，2026-12-07 加的竖版发抖音），出不了图只提醒、不挡发布
   2. 上传压缩包、安装程序（Evo-<版本号>-setup.exe，release.py 第 7 步做的，2026-11-30 起）和补丁包到 R2 存储桶
      （dl.evotracker.cn）；线上已经是同一个文件就跳过
   3. 从 dl.evotracker.cn 下载回来，核对 SHA-256
@@ -371,14 +371,16 @@ def changelog_entry(latest):
 
 
 def make_card(latest):
-    """出这一版的更新公告图（同样的更新内容、发布日期），和原文一起给开发者看。只存本机；出不了图只提醒，不挡发布。"""
-    out = release_card.default_path(APP_VERSION)
-    try:
-        layout = release_card.make(changelog_groups(latest["notes"]), APP_VERSION, latest["date"], out)
-    except release_card.CardError as e:
-        print(f"\n    ⚠ 更新公告图没出来：{e}。不影响发布；改好后单独运行 python tools/release_card.py")
-        return
-    print(f"\n    更新公告图（发 QQ 群、B站、抖音用，只存本机）：{out}（{layout}），打开看一眼")
+    """出这一版的更新公告图（同样的更新内容、发布日期）：横版发 QQ 群、B站，竖版发抖音（2026-12-07 起），和原文一起给开发者看。
+    只存本机；出不了图只提醒，不挡发布。"""
+    for portrait, use in ((False, "发 QQ 群、B站用"), (True, "抖音竖版")):
+        out = release_card.default_path(APP_VERSION, portrait)
+        try:
+            layout = release_card.make(changelog_groups(latest["notes"]), APP_VERSION, latest["date"], out, portrait=portrait)
+        except release_card.CardError as e:
+            print(f"\n    ⚠ 更新公告图（{use}）没出来：{e}。不影响发布；改好后单独运行 python tools/release_card.py")
+            continue
+        print(f"\n    更新公告图（{use}，只存本机）：{out}（{layout}），打开看一眼")
 
 
 def ask_yes(prompt):

@@ -1,12 +1,15 @@
-"""更新公告图（开发工具）：把这一版的更新内容做成一张 1920×1080 的图（官网同款黑白蓝），发 QQ 群、B站、抖音用。
+"""更新公告图（开发工具）：把这一版的更新内容做成图（官网同款黑白蓝）：横版 1920×1080 发 QQ 群、B站，
+竖版 1080×1920 发抖音。
 
-2026-12-01 用户从三个模板里选的黑白蓝、只出横版；规则见 release/做图流程.md「更新公告图」，风格不要自己改。
+2026-12-01 用户从三个模板里选的黑白蓝；2026-12-07 用户加了抖音竖版（同样的风格，只是竖着排）。
+规则见 release/做图流程.md「更新公告图」，风格不要自己改。
 做法同 feature_cards.py：网页排版 → Edge 无界面截图。条数不定（有的版本 3 条，有的 10 条）：网页里的小脚本
-从大字号往小试，一栏放不下就分两栏，在放得下的字号里挑折行最少的；最小的字号也放不下就报错（删几条或改短）。
+从大字号往小试，一栏放不下就分两栏（竖版只有一栏），在放得下的字号里挑折行最少的；最小的字号也放不下就报错（删几条或改短）。
 
-用法：python tools/release_card.py           读 release/更新内容.txt，输出 release/<版本号>截图/更新公告.png（同名的替换）
+用法：python tools/release_card.py           读 release/更新内容.txt，输出 release/<版本号>截图/更新公告.png 和
+                                           更新公告-竖版.png（同名的替换）
      python tools/release_card.py --keep    留下合成用的网页（排查用）
-publish.py 第一段显示更新日志原文时也会出这张图（make()），日期用 latest.json 里的发布日期。
+publish.py 第一段显示更新日志原文时也会出这两张图（make()），日期用 latest.json 里的发布日期。
 """
 
 import argparse
@@ -31,7 +34,10 @@ FILE_NAME = "更新公告.png"
 # 自动排版依次试的几种：[栏数, 最大字号, 最小字号]（CSS 像素）。一栏最小 18、两栏最小 14，再小手机上就看不清了
 LAYOUTS = [[1, 34, 18], [2, 26, 14]]
 SHRINK = 0.85  # 放得下的最大字号往下最多再小 15%，在这里面挑折行最少的
-VER_MAX_W = 300  # 大版本号最宽多少（CSS 像素）：版本号长（如 0.10.12）时自动缩小，免得压到右边的白色区域
+VER_FS, VER_MAX_W = 140, 300  # 大版本号的字号、最宽多少（CSS 像素）：版本号长（如 0.10.12）时自动缩小，免得压到右边的白色区域
+# 抖音竖版：画布 720×1280，输出 1080×1920。只排一栏（竖着放两栏太窄），一栏最小 18 同横版
+PORTRAIT = {"size": (720, 1280), "layouts": [[1, 36, 18]], "ver": (150, 460), "file": "更新公告-竖版.png"}
+LANDSCAPE = {"size": (W, H), "layouts": LAYOUTS, "ver": (VER_FS, VER_MAX_W), "file": FILE_NAME}
 
 
 class CardError(Exception):
@@ -93,13 +99,24 @@ body { width: %(w)dpx; height: %(h)dpx; overflow: hidden; position: relative; ba
 .chg-new .item::before { background: var(--blue); }
 """
 
+# 抖音竖版（body.p）：同样的黑、白、蓝三块，竖着排：上面黑色（品牌、版本号、"更新公告"、日期，版本号后面的蓝横杠伸到右边），
+# 中间白色放更新内容（一栏），最下面整条蓝条。右边多留一点（抖音右侧有点赞、评论这一列按钮），最下面也空一段（标题、文案压在那里）
+PORTRAIT_CSS = """
+body.p .k { right: 0; bottom: auto; width: auto; height: 430px; padding: 52px 48px 40px 48px; }
+body.p .line { margin-top: 24px; margin-right: -48px; font-size: 150px; }
+body.p .slogan { margin-top: 28px; font-size: 44px; }
+body.p .bar-white { flex: 0 1 40%; }
+body.p .b { left: 0; height: 80px; padding: 0 48px; }
+body.p .fit { left: 48px; right: 80px; top: 478px; bottom: 196px; }
+"""
+
 # 自动排版（在网页里跑）：每种 [栏数, 最大字号, 最小字号] 找放得下的最大字号，再往下最多小 15% 挑折行最少的；
 # 多一栏扣 2 分（字号差不多时一栏更好读），取分最高的。结果写进 body 的 data-fit，Python 用 --dump-dom 读出来
 FIT_JS = """
 (function () {
   function run() {
     var v = document.querySelector('.ver'), maxW = %(ver_max)d;
-    if (v.offsetWidth > maxW) v.parentNode.style.fontSize = (140 * maxW / v.offsetWidth) + 'px';
+    if (v.offsetWidth > maxW) v.parentNode.style.fontSize = (%(ver_fs)d * maxW / v.offsetWidth) + 'px';
     var box = document.querySelector('.fit'), list = document.querySelector('.list');
     var layouts = %(layouts)s, shrink = %(shrink)s, root = document.documentElement;
     function fits() { return list.offsetHeight <= box.clientHeight + 0.5 && list.scrollWidth <= list.clientWidth + 0.5; }
@@ -145,8 +162,10 @@ def rich(text):
     return re.sub(r"\d[\d:.]*", lambda m: f'<span class="num">{m.group(0)}</span>', html.escape(text, quote=False))
 
 
-def page(groups, version, day):
-    """合成用的网页。groups 是 publish.changelog_groups 的结果：[(组名, 官网的样式, [条目…])…]。"""
+def page(groups, version, day, portrait=False):
+    """合成用的网页。groups 是 publish.changelog_groups 的结果：[(组名, 官网的样式, [条目…])…]。portrait：抖音竖版。"""
+    spec = PORTRAIT if portrait else LANDSCAPE
+    (w, h), (ver_fs, ver_max) = spec["size"], spec["ver"]
     parts = []
     for name, css, items in groups:
         first, *rest = items  # 小标签和第一条绑在一起，分两栏时不会把小标签单独留在上一栏底下
@@ -159,9 +178,11 @@ def page(groups, version, day):
              f'<div class="slogan">更新公告<span class="bar bar-white"><i></i></span></div>'
              f'<div class="date">{day:%Y.%m.%d}</div></div>')
     blue = '<div class="b"><span class="site">evotracker.cn</span><span class="bars"><i></i><i></i><i></i></span></div>'
-    js = FIT_JS % {"ver_max": VER_MAX_W, "layouts": json.dumps(LAYOUTS), "shrink": SHRINK}
-    return (f'<!doctype html><html><head><meta charset="utf-8"><style>{CSS % {"fonts": FONTS, "w": W, "h": H}}</style></head>'
-            f'<body>{black}<div class="fit"><div class="list">{"".join(parts)}</div></div>{blue}<script>{js}</script></body></html>')
+    js = FIT_JS % {"ver_fs": ver_fs, "ver_max": ver_max, "layouts": json.dumps(spec["layouts"]), "shrink": SHRINK}
+    css = CSS % {"fonts": FONTS, "w": w, "h": h} + (PORTRAIT_CSS if portrait else "")
+    body = '<body class="p">' if portrait else "<body>"
+    return (f'<!doctype html><html><head><meta charset="utf-8"><style>{css}</style></head>'
+            f'{body}{black}<div class="fit"><div class="list">{"".join(parts)}</div></div>{blue}<script>{js}</script></body></html>')
 
 
 def find_edge():
@@ -171,31 +192,33 @@ def find_edge():
     raise CardError("找不到 Edge（msedge.exe）：出图要用它")
 
 
-def edge(tmp, args):
+def edge(tmp, args, size=(W, H)):
+    # 从 Git Bash 里启动时 Edge 什么都不输出（2026-12-07 发 0.8.4 时查到的，PowerShell 里正常）：AI 助手跑发版用 PowerShell
     cmd = [str(find_edge()), "--headless=new", f"--user-data-dir={tmp / 'edge'}", "--hide-scrollbars",
-           f"--window-size={W},{H}", f"--force-device-scale-factor={SCALE}", "--virtual-time-budget=3000", *args]
+           f"--window-size={size[0]},{size[1]}", f"--force-device-scale-factor={SCALE}", "--virtual-time-budget=3000", *args]
     return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=120).stdout
 
 
-def make(groups, version, day, out, keep=False):
-    """出图写到 out。day 是 date 或 "YYYY-MM-DD"。返回排版（如 "1 栏，字号 30"）；出不了图时 raise CardError。"""
+def make(groups, version, day, out, keep=False, portrait=False):
+    """出图写到 out。day 是 date 或 "YYYY-MM-DD"；portrait：抖音竖版。返回排版（如 "1 栏，字号 30"）；出不了图时 raise CardError。"""
     if not groups:
         raise CardError("没有更新内容")
     if isinstance(day, str):
         day = date.fromisoformat(day)
+    spec = PORTRAIT if portrait else LANDSCAPE
     tmp = Path(tempfile.mkdtemp(prefix="evo_card_"))
     try:
         page_file = tmp / "card.html"
-        page_file.write_text(page(groups, version, day), encoding="utf-8")
-        m = re.search(r'data-fit="([^"]*)"', edge(tmp, ["--dump-dom", page_file.as_uri()]))
+        page_file.write_text(page(groups, version, day, portrait), encoding="utf-8")
+        m = re.search(r'data-fit="([^"]*)"', edge(tmp, ["--dump-dom", page_file.as_uri()], spec["size"]))
         if not m:
             raise CardError("网页没排完版（Edge 没跑完网页里的脚本）")
         if m.group(1) == "overflow":
-            raise CardError(f"更新内容太多或太长，最小的字号（{LAYOUTS[-1][2]}）也放不下：删几条或改短")
+            raise CardError(f"更新内容太多或太长，最小的字号（{spec['layouts'][-1][2]}）也放不下：删几条或改短")
         out = Path(out)
         out.parent.mkdir(parents=True, exist_ok=True)
         out.unlink(missing_ok=True)
-        edge(tmp, [f"--screenshot={out}", page_file.as_uri()])
+        edge(tmp, [f"--screenshot={out}", page_file.as_uri()], spec["size"])
         if not out.is_file():
             raise CardError("Edge 没有截出图")
         cols, size = m.group(1).split()
@@ -207,8 +230,8 @@ def make(groups, version, day, out, keep=False):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
-def default_path(version):
-    return ROOT / "release" / f"{version}截图" / FILE_NAME
+def default_path(version, portrait=False):
+    return ROOT / "release" / f"{version}截图" / (PORTRAIT if portrait else LANDSCAPE)["file"]
 
 
 def main():
@@ -220,12 +243,13 @@ def main():
     from storage import APP_VERSION
 
     notes = [s.strip() for s in NOTES.read_text(encoding="utf-8").splitlines() if s.strip() and not s.strip().startswith("#")]
-    out = default_path(APP_VERSION)
-    try:
-        layout = make(publish.changelog_groups(notes), APP_VERSION, date.today(), out, keep=args.keep)
-    except CardError as e:
-        sys.exit(f"出图失败：{e}")
-    print(f"{out}（{len(notes)} 条，{layout}）")
+    for portrait in (False, True):
+        out = default_path(APP_VERSION, portrait)
+        try:
+            layout = make(publish.changelog_groups(notes), APP_VERSION, date.today(), out, keep=args.keep, portrait=portrait)
+        except CardError as e:
+            sys.exit(f"出图失败（{'竖版' if portrait else '横版'}）：{e}")
+        print(f"{out}（{len(notes)} 条，{layout}）")
 
 
 if __name__ == "__main__":
