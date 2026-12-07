@@ -11,12 +11,14 @@
 """
 
 import atexit
+import contextlib
 import itertools
 import os
 import shutil
 import sys
 import tempfile
 import threading
+import types
 from pathlib import Path
 from unittest import mock
 
@@ -35,7 +37,6 @@ os.environ["EVO_MIRRORCHYAN_URL"] = "http://127.0.0.1:9/api/resources/Evo/latest
 sys.path.insert(0, str(CODE))
 
 import cv2  # noqa: E402
-import dxcam  # noqa: E402
 import numpy as np  # noqa: E402
 
 import game_aspect  # noqa: E402
@@ -71,16 +72,32 @@ class MissingShots(Exception):
     """找不到测试要用的截图（截图不在仓库里，只在开发者电脑上）。"""
 
 
+@contextlib.contextmanager
+def patch_dxcam_create(create_fn):
+    """在测试里替换 dxcam.create：无头/缺 dxcam 导致 import dxcam 报错时用临时模块兜底。"""
+    try:
+        import dxcam as mod
+    except Exception:  # noqa: BLE001
+        stub = types.ModuleType("dxcam")
+        stub.create = create_fn
+        with mock.patch.dict(sys.modules, {"dxcam": stub}):
+            yield stub
+        return
+    with mock.patch.object(mod, "create", create_fn):
+        yield mod
+
+
 def screen_ready(tries=20):
     """这台电脑现在用 dxcam 截不截得到屏幕。显示器息屏、锁屏、远程桌面断开时一张画面都拿不到（mss 照样能截），
     和 Evo 的代码无关。要"真的截屏"的那几项检查这时候跳过截图那一项、在名字里说明，不算失败
     （2026-11-20：夜里没人、显示器息屏时发版，这几项过不了；截屏的代码那时从 0.6.1 起没改过）。"""
     import time
 
-    import dxcam
     try:
+        import dxcam
+
         cam = dxcam.create(output_color="BGR", processor_backend="numpy")
-    except Exception:  # noqa: BLE001  建都建不起来：也算截不到
+    except Exception:  # noqa: BLE001  加载不了、建都建不起来：也算截不到
         return False
     try:
         for _ in range(tries):
@@ -159,7 +176,7 @@ def run_collect(frames, picture, remember_aspect=False, **options):
     db = last_db = _TEMP / f"run{next(_runs)}.db"
     if not remember_aspect:
         (db.parent / game_aspect.MEMORY_NAME).unlink(missing_ok=True)
-    with mock.patch.object(dxcam, "create", lambda **kw: camera), \
+    with patch_dxcam_create(lambda **kw: camera), \
             mock.patch.object(live_collect, "time", clock):
         live_collect.collect(db_path=db, stop=stop, log=log.append, **options)
     conn = storage.connect(db)
