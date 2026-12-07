@@ -903,21 +903,26 @@ def settings_checks(client, token, base):
             and panel_recordings.WIN10_NOTE == "你当前的系统为 Windows 10，使用游戏窗口录制会导致出现黄色边框，已自动使用桌面复制的录制策略。")
         src_w11 = win11_box.split('id="rec-source"')[1].split("</select>")[0] if 'id="rec-source"' in win11_box else ""
         src_w10 = win10_box.split('id="rec-source"')[1].split("</select>")[0] if 'id="rec-source"' in win10_box else ""
-        box_w, said_w = note(client, "/settings/recording/source", {"source": "window"}, token)
+        box_d, said_d = note(client, "/settings/recording/source", {"source": "desktop"}, token)
         _, said_bad = note(client, "/settings/recording/source", {"source": "bogus"}, token)
+        bad_kept = app_settings.get("recording_source")
         recorder.window_capture_has_border = lambda build=None: True
         try:
             _, said_w10 = note(client, "/settings/recording/source", {"source": "window"}, token)
         finally:
             recorder.window_capture_has_border = lambda build=None: False
-        _, said_d = note(client, "/settings/recording/source", {"source": "desktop"}, token)
-        out[f"录制画面默认 desktop（推荐）；Win11 可切 window、拒非法值；Win10 禁用 window 且拒绝保存（{said_w} / {said_w10}）"] = (
-            '<option value="desktop" selected>录整个主显示器（推荐）</option>' in src_w11
-            and '<option value="window">只抓游戏窗口</option>' in src_w11
-            and 'value="window" disabled' in src_w10 and "Windows 10 上用不了" in src_w10
+        box_w, said_w = note(client, "/settings/recording/source", {"source": "window"}, token)
+        out[f"录制画面默认只录 Apex 的窗口（排第一）；Win11 可切录整个屏幕、拒非法值；Win10 禁用窗口且拒绝保存（{said_d} / {said_w10}）"] = (
+            src_w11.index('value="window"') < src_w11.index('value="desktop"')
+            and '<option value="window" selected>只录 Apex 的窗口</option>' in src_w11
+            and '<option value="desktop">录整个屏幕</option>' in src_w11 and "推荐" not in src_w11
+            and 'value="window" disabled' in src_w10 and "只录 Apex 的窗口（Windows 10 上用不了）" in src_w10
+            and '<option value="desktop" selected>' in src_w10
+            and said_d.startswith("status:已保存") and '<option value="desktop" selected>' in box_d
+            and said_bad.startswith("alert:没保存") and bad_kept == "desktop"
+            and said_w10.startswith("alert:没保存：Windows 10")
             and said_w.startswith("status:已保存") and '<option value="window" selected>' in box_w
-            and said_bad.startswith("alert:没保存") and said_w10.startswith("alert:没保存：Windows 10")
-            and said_d.startswith("status:已保存") and app_settings.get("recording_source") == "desktop")
+            and app_settings.get("recording_source") == "window")
         codec = re.findall(r'<option value="av1"[^>]*>[^<]*</option>', box)
         why = re.findall(r'id="rec-codec-why">([^<]*)<', box)
         out[f"H.264、AV1 两种（AV1 2026-11-26 加回来）：显示编码格式那一项，这台电脑的显卡编不了的 AV1 不能选（{codec}），"

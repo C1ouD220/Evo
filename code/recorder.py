@@ -88,13 +88,13 @@ def run_ffmpeg(ffmpeg, args, timeout=30, cwd=None):
 
 
 SOURCE_KEY = "recording_source"
-SOURCES = ("desktop", "window")  # desktop = 录整个主显示器（DXGI，默认）；window = 只抓游戏窗口（WGC，仅 Win11）
+SOURCES = ("window", "desktop")  # window = 只录 Apex 的窗口（WGC，默认，仅 Win11）；desktop = 录整个屏幕（桌面复制，游戏所在的那块）
 
 
 @dataclass
 class Options:
     """怎么录（设置页的选项，没设过的用 config/recording.json 的默认）。"""
-    source: str = "desktop"  # 默认录整个主显示器（对齐识别的"截屏方式"，避免 Win11 全屏高刷 WGC 破坏独立翻转）；window = 只抓游戏窗口
+    source: str = "window"  # window = 只抓游戏窗口（默认，2026-11-20 用户定的；找不到、Windows 10 时录整个屏幕）；desktop = 录整个屏幕（游戏所在的那块）
     size: str = "1080p"  # config 里 sizes 的一项：native / 1080p / 720p（默认 1080p 60 帧标准：2026-11-20 用户看样片选的）
     fps: int = 60
     codec: str = "h264"  # config 里 encoders 的一项：h264（默认，2026-11-26 用户定的：先在游戏里试过 AV1 再说）/ av1

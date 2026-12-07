@@ -534,8 +534,8 @@ def adapter_checks(tmp):
         and obs_engine.pick_encoder(rules, "h264", both, "nvenc", "nvenc") == ("h264", "obs_nvenc_h264_tex"))
 
     real = {name: getattr(obs_engine, name) for name in (
-        "probe", "adapters", "gpu_luids", "screen_luid", "monitor_of", "primary_monitor", "launch", "quit_obs",
-        "calm_obs_windows", "window_info", "find_dir")}
+        "probe", "adapters", "gpu_luids", "screen_luid", "monitor_of", "primary_monitor", "monitor_device", "launch",
+        "quit_obs", "calm_obs_windows", "window_info", "find_dir")}
     real_rec = (recorder.find_window, recorder.window_capture_has_border)
     real_key = capture.GPU_PREFS_KEY
     capture.GPU_PREFS_KEY = TEST_GPU_KEY
@@ -586,6 +586,7 @@ def adapter_checks(tmp):
         obs_engine.gpu_luids = lambda: (LOW, HIGH)
         obs_engine.monitor_of = lambda hwnd=None: 111
         obs_engine.primary_monitor = lambda: ("MON", 1920, 1080)
+        obs_engine.monitor_device = lambda hmonitor: ("MON", 1920, 1080) if hmonitor == 111 else (None, None, None)
         obs_engine.quit_obs = lambda proc, wait=None: quits.append(len(launched))
         obs_engine.calm_obs_windows = lambda *a, **k: {}
         obs_dir = tmp / "obs_wrong_gpu"
@@ -711,9 +712,38 @@ def adapter_checks(tmp):
         desk_cap = desk_rec._capture(apex_pid=1234)
         desk_plan = obs_engine.make_plan(rules, desk_rec.options, "obs_nvenc_h264_tex", desk_cap, tmp / "rec_desk_audio")
         desk_kinds = [s["kind"] for s in desk_plan["sources"]]
-        out[f"录整个主显示器时仍带上游戏窗口 spec，不丢「只录游戏声音」音轨（{desk_cap.get('mode')}，{desk_kinds}）"] = (
+        out[f"录整个屏幕时仍带上游戏窗口 spec，不丢「只录游戏声音」音轨（{desk_cap.get('mode')}，{desk_kinds}）"] = (
             desk_cap["mode"] == "monitor" and desk_cap["spec"] == "Apex Legends:Respawn001:r5apex_dx12.exe"
             and "wasapi_process_output_capture" in desk_kinds and desk_plan["audio_tracks"] == ["game"])
+
+        # 录整个屏幕录游戏所在的那块（PR #96 原来录主显示器：Apex 开在副屏上就录错屏）
+        monitors = {111: ("MON", 1920, 1080), 222: ("MON2", 2560, 1440)}
+        obs_engine.monitor_of = lambda hwnd=None: 222 if hwnd else 111  # 游戏在副屏 222 上，主显示器是 111
+        obs_engine.monitor_device = lambda hmonitor: monitors.get(hmonitor, (None, None, None))
+        side = desk_rec._capture(apex_pid=1234)
+        side_plan = obs_engine.make_plan(rules, desk_rec.options, "obs_nvenc_h264_tex", side, tmp / "rec_desk_audio")
+        side_id = side_plan["sources"][0]["settings"]["monitor_id"]
+        win_rec = obs_engine.EmbeddedRecording("ffmpeg.exe", recorder.Options(source="window", audio=False),
+                                               tmp / "rec_side_window", log=lambda *_: None, rules=rules,
+                                               obs_dir=tmp / "obs_window", find_pid_name=lambda pid: "r5apex_dx12.exe")
+        side_win = win_rec._capture(apex_pid=1234)
+        side_win_plan = obs_engine.make_plan(rules, win_rec.options, "obs_nvenc_h264_tex", side_win, tmp / "rec_side_window")
+        hidden_id = side_win_plan["sources"][1]["settings"]["monitor_id"]
+        obs_engine.monitor_device = lambda hmonitor: (None, None, None)  # 读不到游戏那块
+        unreadable = desk_rec._capture(apex_pid=1234)
+        recorder.find_window = lambda pid: None  # 找不到游戏窗口
+        obs_engine.monitor_device = lambda hmonitor: monitors.get(hmonitor, (None, None, None))
+        no_window = desk_rec._capture(apex_pid=1234)
+        recorder.find_window = lambda pid: 999
+        obs_engine.monitor_of = lambda hwnd=None: 111
+        out[f"Apex 开在副屏上：录整个屏幕录副屏（{side['monitor_id']}，{side['size']}，显卡按 {side['hmonitor']} 找），"
+            f"只抓窗口时藏着的显示器采集也是副屏（{hidden_id}）；读不到那块（{unreadable['monitor_id']}）、找不到窗口"
+            f"（{no_window['monitor_id']}）才录主显示器"] = (
+            side["mode"] == "monitor" and side["monitor_id"] == "MON2" and side["size"] == (2560, 1440)
+            and side["hmonitor"] == 222 and side_id == "MON2"
+            and side_win["mode"] == "window" and side_win["hmonitor"] == 222 and hidden_id == "MON2"
+            and unreadable["monitor_id"] == "MON" and unreadable["hmonitor"] == 111 and unreadable["size"] == (1920, 1080)
+            and no_window["monitor_id"] == "MON" and no_window["hmonitor"] == 111 and no_window["spec"] is None)
 
         remove_gpu_key()
         capture.set_preference(obs_engine.exe_path(tmp / "obs_set"), "2")
@@ -742,7 +772,7 @@ def match_checks(tmp):
     settings = {"recording_enabled": True}
     real_find, real_border = recorder.find_ffmpeg, recorder.window_capture_has_border
     recorder.find_ffmpeg = lambda *a, **k: "ffmpeg.exe"
-    recorder.window_capture_has_border = lambda: False  # Windows 11：默认录整个主显示器（desktop）
+    recorder.window_capture_has_border = lambda: False  # Windows 11：只抓游戏窗口
     now = [1000.0]
     clock = lambda: now[0]  # noqa: E731
     try:
@@ -803,8 +833,7 @@ def match_checks(tmp):
         mr3._warm_up("lobby", time.monotonic() + 999)
         time.sleep(0.1)
         whole = {}
-        for name, extra, border in (("只抓游戏窗口", {"recording_source": "window"}, False),
-                                    ("Windows 10 选窗口", {"recording_source": "window"}, True)):
+        for name, extra, border in (("录整个屏幕", {"recording_source": "desktop"}, False), ("Windows 10", {}, True)):
             seen, probed = [], []
             recorder.window_capture_has_border = lambda b=border: b
             one = match_recording.MatchRecorder(
@@ -825,11 +854,11 @@ def match_checks(tmp):
     out[f"记录程序：一直没认出大厅时，开始记录 {match_recording.WARM_UP_SECONDS} 秒以后才在后台探（{late_warmed}）；"
         f"先开录了就不再在后台探（{first_warmed}）（反馈版 #71：不在 Apex 刚启动、显卡正忙时探）"] = (
         late_warmed == [start_at + match_recording.WARM_UP_SECONDS + 1] and first_warmed == [])
-    out[f"记录程序：看到 Apex 启动时在后台看一眼显卡（只问 Windows），告诉它开录时录不录整个屏幕（Windows 11 默认录整屏 {looked}；"
+    out[f"记录程序：看到 Apex 启动时在后台看一眼显卡（只问 Windows），告诉它开录时录不录整个屏幕（Windows 11 只抓窗口 {looked}；"
         f"{ {k: v[0] for k, v in whole.items()} }）；它说要看，在后台探编码器时顺便看内置 OBS 用的显卡（{warmed}），"
         f"说不用看（只有一块显卡）就不看（{ {k: v[1] for k, v in whole.items()} }）"] = (
-        looked == [True] and warmed == [True]
-        and whole == {"只抓游戏窗口": ([False], [False]), "Windows 10 选窗口": ([True], [False])})
+        looked == [False] and warmed == [True]
+        and whole == {"录整个屏幕": ([True], [False]), "Windows 10": ([True], [False])})
     return out
 
 

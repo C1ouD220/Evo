@@ -408,7 +408,7 @@ class DEVMODEW(ctypes.Structure):
 
 def primary_monitor():
     """主显示器：(OBS 显示器采集用的编号（设备接口名，"\\\\?\\DISPLAY#…"）, 宽, 高)，按真实像素。找不到返回 (None, None, None)。
-    Evo 只截主显示器（Apex 开在副屏上记不到），录像也录主显示器。"""
+    Evo 只截主显示器（Apex 开在副屏上记不到）；录像录整个屏幕时录游戏所在的那块（monitor_device），找不到游戏窗口才录主显示器。"""
     adapter = DISPLAY_DEVICEW()
     adapter.cb = ctypes.sizeof(adapter)
     i = 0
@@ -427,6 +427,32 @@ def primary_monitor():
             return monitor.DeviceID or None, width, height
         return None, width, height
     return None, None, None
+
+
+def monitor_device(hmonitor):
+    """这块显示器（HMONITOR）：和 primary_monitor 一样返回 (OBS 显示器采集用的编号, 宽, 高)，按真实像素。
+    录整个屏幕时录游戏所在的那块（Apex 开在副屏上不能录成主屏）。读不到返回 (None, None, None)，调用的改录主显示器。"""
+    if not hmonitor:
+        return None, None, None
+    try:
+        user32 = ctypes.WinDLL("user32")  # 自己加载一份，设参数类型不影响别人（同 screen_luid）
+        user32.GetMonitorInfoW.argtypes = [wt.HMONITOR, ctypes.c_void_p]
+        info = MONITORINFOEXW()
+        info.cbSize = ctypes.sizeof(info)
+        if not user32.GetMonitorInfoW(wt.HMONITOR(hmonitor), ctypes.byref(info)):
+            return None, None, None
+        mode = DEVMODEW()
+        mode.dmSize = ctypes.sizeof(DEVMODEW) - 64
+        width = height = None
+        if user32.EnumDisplaySettingsW(info.szDevice, -1, ctypes.byref(mode)):  # ENUM_CURRENT_SETTINGS
+            width, height = mode.dmPelsWidth, mode.dmPelsHeight
+        monitor = DISPLAY_DEVICEW()
+        monitor.cb = ctypes.sizeof(monitor)
+        if user32.EnumDisplayDevicesW(info.szDevice, 0, ctypes.byref(monitor), 1):  # EDD_GET_DEVICE_INTERFACE_NAME
+            return monitor.DeviceID or None, width, height
+        return None, width, height
+    except (OSError, ctypes.ArgumentError, ValueError):
+        return None, None, None
 
 
 class DXGI_OUTPUT_DESC(ctypes.Structure):
@@ -1410,29 +1436,32 @@ class EmbeddedRecording(obs_control.ObsRecording):
         return m.group(1) if m else ""
 
     def _capture(self, apex_pid):
-        """抓哪里：默认录主显示器（桌面复制 DXGI，避免 Win11 全屏高刷下 WGC 破坏独立翻转导致 1% Low 抖动）；
-        选 window 时抓游戏窗口（Windows 10 有黄框、找不到窗口时改录主显示器）。
-        无论哪种抓法，只要找得到窗口都带上 spec，避免录整个主显示器时「只录游戏声音」静音。"""
-        monitor_id, mw, mh = primary_monitor()
+        """抓哪里：默认只抓游戏窗口（窗口采集，2026-11-20 用户定的；Windows 10 有黄框、找不到窗口时改录整个屏幕）；
+        设置里选了录整个屏幕时用显示器采集（桌面复制）。录整个屏幕录的是游戏所在的那块显示器，找不到游戏窗口才录主显示器。
+        无论哪种抓法，只要找得到窗口都带上 spec：录整个屏幕时「只录 Apex 的声音」也要认这个窗口。"""
         hwnd = recorder.find_window(apex_pid)
-        spec = None
+        spec = game = None
         if hwnd:
             title, cls, w, h = window_info(hwnd)
             spec = window_spec(title, cls, self.find_pid_name(apex_pid) or "")  # 声音只录 Apex 时也要认这个窗口
-            if self.options.source == "window":
-                if recorder.window_capture_has_border():
-                    self.log("录像：Windows 10 只抓游戏窗口时屏幕上会有一圈黄框（系统画的，关不掉），改录整个主显示器")
-                elif w > 0 and h > 0:
-                    monitor = monitor_of(hwnd)
-                    return {"mode": "window", "spec": spec, "size": (w, h), "monitor_id": monitor_id, "hmonitor": monitor,
-                            **obs_gpu(self.obs_dir, monitor)}
-                else:
-                    self.log("录像：游戏窗口现在没有大小（最小化了？），改录整个主显示器")
+            game = monitor_of(hwnd)
+        place = monitor_device(game) if game else (None, None, None)
+        if place[0]:  # 游戏所在的那块显示器
+            screen, (monitor_id, mw, mh) = game, place
+        else:
+            screen, (monitor_id, mw, mh) = monitor_of(None), primary_monitor()
+        if hwnd and self.options.source == "window":
+            if recorder.window_capture_has_border():
+                self.log("录像：Windows 10 只抓游戏窗口时屏幕上会有一圈黄框（系统画的，关不掉），改录整个屏幕")
+            elif w > 0 and h > 0:
+                return {"mode": "window", "spec": spec, "size": (w, h), "monitor_id": monitor_id, "hmonitor": game,
+                        **obs_gpu(self.obs_dir, game)}
+            else:
+                self.log("录像：游戏窗口现在没有大小（最小化了？），改录整个屏幕")
         elif self.options.source == "window":
             self.log("录像：找不到游戏的窗口，改录整个主显示器")
-        monitor = monitor_of(None)
         return {"mode": "monitor", "spec": spec, "size": (mw or 1920, mh or 1080), "monitor_id": monitor_id,
-                "hmonitor": monitor, **obs_gpu(self.obs_dir, monitor)}
+                "hmonitor": screen, **obs_gpu(self.obs_dir, screen)}
 
     def _check_window(self):
         """窗口采集出画面了没有（源的宽度不是 0）；等不到换成显示器采集（藏着的那个），录像不要整局黑屏。"""
@@ -1444,12 +1473,12 @@ class EmbeddedRecording(obs_control.ObsRecording):
                 time.sleep(0.25)
             if self._ask(f"swap {COLLECTION} {VIDEO} {FALLBACK}").get("ok"):
                 self.capture_mode = "monitor"
-                self.log("录像：只抓游戏窗口抓不到画面，改录整个主显示器")
+                self.log("录像：只抓游戏窗口抓不到画面，改录整个屏幕")
         except PipeError as e:
             self.log(f"录像：看不出窗口采集有没有画面（{e}），照旧录")
 
     def start_text(self, fps):
-        where = "只抓游戏窗口" if self.capture_mode == "window" else "整个主显示器"
+        where = "只抓游戏窗口" if self.capture_mode == "window" else "整个屏幕"
         bf = self.plan["encoder_settings"].get("bf")
         o = self.options
         device = {"system": f"（{o.audio_device_name or o.audio_device}）" if o.audio_device else "",
@@ -1461,7 +1490,7 @@ class EmbeddedRecording(obs_control.ObsRecording):
 
     def black_hint(self):
         """录出来全黑时日志里接着说的：内置 OBS 用的哪块显卡、录的哪里（排查用），请玩家发日志。"""
-        where = "只抓游戏窗口" if self.capture_mode == "window" else "整个主显示器"
+        where = "只抓游戏窗口" if self.capture_mode == "window" else "整个屏幕"
         gpu = f"内置 OBS 用的显卡是 {self.gpu}，" if self.gpu else ""
         return f"{gpu}录的是{where}。请在 Evo 的反馈里发日志，好查是哪里抓不到画面"
 

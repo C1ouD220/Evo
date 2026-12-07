@@ -193,11 +193,11 @@ def pure_checks(tmp):
 def ffmpeg_checks():
     """run_ffmpeg 限线程、降优先级、开省电限速（传 _handle 防 PID 复用）、限并发；source 默认 desktop 且校验非法值。"""
     out, made, throttled = {}, [], []
-    out["Options.source 默认 desktop（DXGI），仅接受 desktop/window，非法值回落 desktop"] = (
-        recorder.Options().source == "desktop"
-        and recorder.options_from({}).source == "desktop"
-        and recorder.options_from({"recording_source": "window"}).source == "window"
-        and recorder.options_from({"recording_source": "bogus"}).source == "desktop")
+    out["Options.source 默认 window（只抓游戏窗口，2026-11-20 用户定的），仅接受 window/desktop，非法值回落 window"] = (
+        recorder.Options().source == "window"
+        and recorder.options_from({}).source == "window"
+        and recorder.options_from({"recording_source": "desktop"}).source == "desktop"
+        and recorder.options_from({"recording_source": "bogus"}).source == "window")
 
     class FakeProcess:
         def __init__(self, command, **kwargs):

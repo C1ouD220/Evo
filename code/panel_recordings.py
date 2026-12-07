@@ -108,7 +108,7 @@ QUALITY_NAMES = {"best": "很高", "high": "高", "standard": "标准（推荐�
 CODEC_NAMES = {"h264": "H.264", "av1": "AV1"}
 CODEC_NEEDS = {"av1": "（要 RTX 40、RX 7000、Intel Arc 及以后的显卡）"}  # 显卡编不了时写在原因后面
 AUDIO_SOURCE_NAMES = {"game": "只录 Apex 的声音", "system": "电脑上所有的声音"}  # 2026-11-21 用户定的两档
-SOURCE_NAMES = {"desktop": "录整个主显示器（推荐）", "window": "只抓游戏窗口"}  # 录制画面（对齐识别"截屏方式"）
+SOURCE_NAMES = {"window": "只录 Apex 的窗口", "desktop": "录整个屏幕"}  # 录制画面（说法对齐识别的"截屏方式"）
 # 电脑上所有的声音录哪个播放设备（2026-12-02 用户要的）：下面那句是用户改定的说法
 DEVICE_HINT = "建议选择和你的游戏、语音软件一样的输出设备"
 PLAYBACK_DEVICES = None  # 测试用：换掉列播放设备（默认 obs_engine.playback_devices）
@@ -973,7 +973,7 @@ def save_start():
 
 @bp.post("/settings/recording/source")
 def save_source():
-    """录制画面：录整个主显示器（DXGI，默认）/ 只抓游戏窗口（WGC，仅 Windows 11）。改了就存，从下一局开始生效。"""
+    """录制画面：只录 Apex 的窗口（窗口采集，默认，仅 Windows 11）/ 录整个屏幕（桌面复制，游戏所在的那块）。改了就存，从下一局开始生效。"""
     value = request.form.get("source")
     if value not in recorder.SOURCES:
         return _done("source", "没保存：选项不对，刷新一下页面再试", error=True)
