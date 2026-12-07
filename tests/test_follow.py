@@ -183,7 +183,7 @@ def credits_checks(client):
         "官方合作：派圈助手按钮，点了弹出同一个小程序码": "data-partner-open" in credits and ">派圈助手<" in credits,
         "官方合作：派圈助手后面是 APEX DATA TOOLBOX · 薄荷佬，点了用浏览器打开他的网站（2026-12-02）":
             -1 < credits.find(">派圈助手<") < credits.find("partner-link")
-            and bool(re.search(r'<a class="partner-btn partner-link" href="https://bohedata\.site" target="_blank" '
+            and bool(re.search(r'<a class="partner-btn partner-link" href="https://www\.bohedata\.site/" target="_blank" '
                                r'rel="noopener noreferrer"', credits))
             and ">APEX DATA TOOLBOX<" in credits and ">薄荷佬<" in credits,
         "没有小程序码图片时只少派圈助手，薄荷佬照样在": ">官方合作<" in no_partner and ">派圈助手<" not in no_partner

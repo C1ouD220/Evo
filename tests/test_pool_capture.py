@@ -8,6 +8,7 @@
 - 存下的：先有图片再有同名 .json（不留写了一半的），.json 里有这一局的编号、截图时刻、第几秒、比例、大小
 - 一局彻底结束：存右上角最后一块，记下这一局写进数据库的本机编号；同一局只记一次；下一局换一个编号
 - 后台最多排 QUEUE_SIZE 张，满了就不存；停止记录时日志里写存了几张、丢了几张、压缩和写盘多少毫秒
+- 后台存图出错（写盘、压缩）：线程不退出，同一种错这一趟记录只写一次详情，出错的那张不算进"存了 N 张"
 
 运行：python tests/test_pool_capture.py
 """
@@ -19,6 +20,7 @@ import sqlite3
 import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
 
@@ -217,7 +219,7 @@ def checks():
         mapping == {key: {"id": 42, "lang": "zh-CN", "aspect": "16:9"}} and len(finals) == 1
         and finals[0]["screen"] == "hud_top" and (finals[0]["width"], finals[0]["height"]) == (60, 20)
         and list(folder.glob("*.png")))
-    out["日志里说这一局存了几张"] = any("这一局存了" in line for line in log)
+    out["日志里说这一局排了几张"] = any("这一局排了" in line for line in log)
     out["一局结束没出错：日志里没有出错"] = not any("出错" in line for line in log)
     im.started = datetime(2026, 12, 2, 20, 30)
     play(cap, clock, im, 0.3)
@@ -293,6 +295,25 @@ def checks():
     out["对局中存图出错：不往外抛，日志只写一次，这一局不再存"] = not thrown and len(errors) == 1 and same_match == 0
     out["对局中存图出过错的这一局：结束时照样记编号；下一局照常存"] = (mapping.get(key, {}).get("id") == 42 and len(kills) == 1
                                                      and kills[0]["match"] != key)
+
+    # 后台存图线程出错（压缩、写盘出问题）：2026-12-06 维护者要的——同一种错这次记录只写一次详情（照 _failed），
+    # 出错的那张不算进"存了 N 张"，线程本身不能退出（退出以后这一趟记录剩下的素材全静默丢）
+    cap, conn, clock, hud, im, folder, log = make()
+    im.started, im.active, im.saw_game = datetime(2026, 12, 2, 20, 0), True, True
+    hud.knock_x = 0
+
+    def broken(*args, **kwargs):
+        raise OSError("假的写盘出错")
+
+    with mock.patch.object(pool_capture.cv2, "imencode", broken):
+        for i in range(4):  # 两次"击倒"（中间隔一次没有）：两张都存不了
+            hud.knock_x = None if i % 2 else 0
+            play(cap, clock, im, 0.7, step=0.7)
+        cap.close()
+    details = [line for line in log if "素材池：存不了一张" in line]
+    out["后台存图出错：线程不退出，同一种错只写一次详情，出错的两张都不算进存了 N 张"] = (
+        len(details) == 1 and "Traceback" in details[0] and cap.saved == 0 and files(folder) == []
+        and not any("这次记录存了" in line for line in log))
     return out
 
 

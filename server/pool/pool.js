@@ -516,8 +516,13 @@ async function upload(env, request, who) {
       httpMetadata: { contentType: type },
       customMetadata: { account: who.id, id },
     });
-  } catch {
-    return fail(problem || "bad_sha256", problem === "too_large" ? 413 : 400);
+  } catch (e) {
+    if (problem) return fail(problem, problem === "too_large" ? 413 : 400);
+    // Workers R2 将错误码放在消息末尾；只把 InvalidDigest 和 BadDigest 判为永久拒收。
+    const code = /\((\d+)\)\s*$/.exec(String(e?.message ?? ""))?.[1];
+    if (code === "10014" || code === "10037") return fail("bad_sha256", 400);
+    console.error("pool: R2 写入失败，等客户端重试", code ?? "unknown");
+    return fail("busy", 503);
   }
 
   // 记下来。注销那一刻正好在传的不记（gone），同一个文件同时传了两次的只记一次（唯一索引）

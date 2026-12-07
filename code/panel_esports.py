@@ -42,7 +42,7 @@ import re
 import secrets
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from flask import Blueprint, Response, abort, current_app, flash, jsonify, redirect, render_template, request, url_for
 
@@ -65,6 +65,7 @@ import watch_douyin
 import watch_douyu
 import watch_proxy
 import watch_twitch
+from paths import CONFIG_DIR, PANEL_DIR
 
 bp = Blueprint("esports", __name__)
 WEEKDAYS = "一二三四五六日"
@@ -89,9 +90,10 @@ _playing = {}  # 格子 → 正在中转的那一路（每格一次只播一路�
 _chats = {}    # 格子 → 正在转的那一路抖音弹幕（同上，每格一次只转一路）
 _playing_lock = threading.Lock()
 # 训练赛积分（/esports/scrims，2026-12-01，和 APEX DATA TOOLBOX · 薄荷佬合作）
-SCRIMS_LIVE = 75 * 60  # 秒：最新的一场最后一局开始以后这么久以内算"进行中"（他的文件里没有状态这一项，先按时间猜）
-SCRIMS_STALE = 3600  # 秒：统计服务器这么久没从他网站上问成功，写"更新异常"
-SCRIMS_POWERED_URL = "https://bohedata.site"  # 页面最底下的署名点了打开的（他要求至少一个能点到官网的入口）
+SCRIMS_LIVE = 75 * 60  # 秒：赛事通知里没有这一场时，最新的一场最后一局开始以后这么久以内算"进行中"（按时间猜）
+SCRIMS_STALE = 3600  # 秒：统计服务器这么久没从他网站上问成功，写"更新异常"（赛事通知这么久没更新就不用它的状态）
+SCRIMS_NEXT_GRACE = 2 * 3600  # 秒："下一场"：赛程上的开始时间过了这么久、还没有比分的也还算（他写"等待比赛比分"）
+SCRIMS_POWERED_URL = "https://www.bohedata.site/"  # 页面最底下的署名点了打开的（他要求至少一个能点到官网的入口；12-05 换成带 www 的，不带的已经解析不到）
 EVENT_CODE_RE = re.compile(r"\s+[0-9a-f]{6}$")  # "INTL LAN cb8203" 末尾的编号（好读的名字等他给）
 log = logging.getLogger("evo")
 _status = {"at": 0.0, "found": {}}  # 上次查到的：{选手 id: live_status 的结果}
@@ -320,6 +322,101 @@ def span_text(seconds):
     return f"{hours} 小时" if hours < 48 else f"{hours // 24} 天"
 
 
+def load_legends():
+    """他文件里的英雄编号 → {"zh": 中文名, "icon": static 里的图标（没有是 None）}，按 config/legends.json。
+    键只留字母和数字（他写 "madmaggie"，我们的编号是 "mad_maggie"）。"""
+    try:
+        legends = json.loads((CONFIG_DIR / "legends.json").read_text(encoding="utf-8"))["legends"]
+    except (OSError, ValueError, KeyError):
+        return {}
+    folder = PANEL_DIR / "static" / "legends"
+    return {re.sub(r"[^0-9a-z]", "", key): {"zh": info.get("zh") or key,
+                                            "icon": f"legends/{key}.svg" if (folder / f"{key}.svg").is_file() else None}
+            for key, info in legends.items()}
+
+
+LEGENDS = load_legends()
+
+
+def legend(key):
+    """英雄编号（"wraith"）→ {"zh", "icon"}；认不出的照原样写编号、没有图标；没有编号返回 None。"""
+    if not key:
+        return None
+    return LEGENDS.get(re.sub(r"[^0-9a-z]", "", key.casefold())) or {"zh": key, "icon": None}
+
+
+def survival_text(seconds):
+    """存活时间："18 分 03 秒"。"""
+    return f"{seconds // 60} 分 {seconds % 60:02d} 秒"
+
+
+def _player_tip(n, map_name, player):
+    """选手一局的格子上写的（鼠标停上去、读屏念的）："第 1 局 · 世界尽头：艾许，7 杀，1130 伤害，2 助攻，7 击倒，存活 18 分 03 秒"。"""
+    found = legend(player["legend"])
+    parts = [found["zh"]] if found else []
+    for key, unit in (("kills", "杀"), ("damage", "伤害"), ("assists", "助攻"), ("knocks", "击倒")):
+        if player[key] is not None:
+            parts.append(f"{player[key]} {unit}")
+    if player["survival"] is not None:
+        parts.append("存活 " + survival_text(player["survival"]))
+    return f"第 {n} 局" + (f" · {map_name}" if map_name else "") + "：" + "，".join(parts)
+
+
+def team_players(cols, games):
+    """一支队这一场的选手（12-05 起他的文件里有）：按第一次出场的顺序，每人 {"name", "legend": 用得最多的英雄（legend()）,
+    "line": 合计（"伤害 7230 · 助攻 12 · 击倒 20"）, "kills": 合计击杀, "cells": 每一局一格 {"kills", "damage", "icon", "tip"}
+    或 None（这局没上）}。games：{第几局: (地图, 这队这局的成绩)}。没有选手数据返回 []。"""
+    roster = {}
+    for col in cols:
+        got = games.get(col["n"])
+        for player in (got[1].get("players") or []) if got else []:
+            mine = roster.setdefault(player["id"] or player["name"], {"name": player["name"], "games": {}})
+            mine["name"] = player["name"]
+            mine["games"][col["n"]] = (got[0], player)
+    out = []
+    for mine in roster.values():
+        played = [player for _, player in mine["games"].values()]
+        total = {key: sum(p[key] for p in played if p[key] is not None) if any(p[key] is not None for p in played) else None
+                 for key in ("kills", "damage", "assists", "knocks")}
+        picks = [p["legend"] for p in played if p["legend"]]
+        line = " · ".join(f"{label} {total[key]}" for key, label in (("damage", "伤害"), ("assists", "助攻"), ("knocks", "击倒"))
+                          if total[key] is not None)
+        cells = []
+        for col in cols:
+            got = mine["games"].get(col["n"])
+            if not got:
+                cells.append(None)
+                continue
+            found = legend(got[1]["legend"])
+            cells.append({"kills": got[1]["kills"], "damage": got[1]["damage"], "icon": found["icon"] if found else None,
+                          "tip": _player_tip(col["n"], got[0], got[1])})
+        out.append({"name": mine["name"], "legend": legend(max(set(picks), key=picks.count)) if picks else None,
+                    "line": line, "kills": total["kills"], "cells": cells})
+    return out
+
+
+def notice_states(got):
+    """赛事通知里每一场训练赛的状态：{积分里那一场的 id: "live" / "ended" / ...}。他通知里的 id 是 "eternal-lobby-" + 那一场的 id。
+    通知太久没更新（SCRIMS_STALE）就不用（回 {}，照旧按时间猜）。"""
+    notices = got.get("notices")
+    if not notices or got.get("notices_lag") is not None and got["notices_lag"] > SCRIMS_STALE:
+        return {}
+    return {n["id"].rsplit("-", 1)[-1]: n["status"] for n in notices["events"] if n["type"] == "scrim" and "-lobby-" in n["id"]}
+
+
+def next_scrim(got, now):
+    """赛事通知里接下来的第一场训练赛：{"day": "明天", "weekday": "周一", "time": "23:00", "name": 他写的名字（"AvB (+CvD)"）}；
+    没有返回 None。开始时间过了还没比分的，SCRIMS_NEXT_GRACE 以内也算（他还写着"即将开始"）。"""
+    notices = got.get("notices")
+    soon = [n for n in (notices or {}).get("events") or []
+            if n["type"] == "scrim" and n["status"] == "upcoming" and n["start"] >= now.timestamp() - SCRIMS_NEXT_GRACE]
+    if not soon:
+        return None
+    first = min(soon, key=lambda n: n["start"])
+    start = datetime.fromtimestamp(first["start"]).astimezone()
+    return {"day": day_text(start, now), "weekday": f"周{WEEKDAYS[start.weekday()]}", "time": f"{start:%H:%M}", "name": first["name"]}
+
+
 def _place_tip(n, map_name, result):
     """鼠标停在一局的名次上写的（读屏软件也念它）："第 2 局 · 世界尽头：第 1 名，13 杀，25 分"。"""
     parts = [f"第 {result['placement']} 名"]
@@ -335,9 +432,11 @@ def scrims_view(got, logos, selected, now):
     selected：选的是哪一场（网址里的 e，没有、找不到就看最新的一场）；now：电脑现在的时间（带时区）。
     返回 {"off", "error", "fresh": 是不是这次下载的, "fetched_text": 下载的时间, "stale_for": 服务器多久没更新（不到一小时是 None）,
     "events": 上面一排卡片, "board": 选的那一场, "cols": 每一局（第几局、地图、开始时间）, "rows": 积分榜每一行, "updated": 他更新的时间}。
-    进行中 / 已结束：文件里没有状态，最新的一场最后一局开始后 SCRIMS_LIVE 以内算进行中；服务器太久没更新时最新的那一场写"更新异常"。"""
+    进行中 / 已结束：照赛事通知（他的规则是两小时没有新比分算结束）；通知里没有这一场、通知太久没更新时，最新的一场最后一局
+    开始后 SCRIMS_LIVE 以内算进行中。服务器太久没更新积分时最新的那一场写"更新异常"。
+    "next"：赛程上的下一场训练赛（next_scrim）；积分榜每一行的 "players"：team_players()，点队名展开看。"""
     out = {"off": got["off"], "error": got["error"], "fresh": got["ok"], "fetched_text": None, "stale_for": None,
-           "events": [], "board": None, "cols": [], "rows": [], "updated": None, "powered_url": SCRIMS_POWERED_URL}
+           "events": [], "board": None, "cols": [], "rows": [], "updated": None, "next": None, "powered_url": SCRIMS_POWERED_URL}
     feed = got["feed"]
     if got["off"] or not feed:
         return out
@@ -349,9 +448,14 @@ def scrims_view(got, logos, selected, now):
         out["stale_for"] = span_text(got["lag"])
     newest = feed["events"][0]
     chosen = next((e for e in feed["events"] if e["id"] == selected), newest)
+    states = notice_states(got)
+    out["next"] = next_scrim(got, now)
     for e in feed["events"]:
         last = datetime.fromtimestamp(e["last"]).astimezone() if e["last"] else None
-        live = e is newest and not stale and last is not None and 0 <= now.timestamp() - e["last"] < SCRIMS_LIVE
+        if states.get(e["id"]) in ("live", "ended"):
+            live = states[e["id"]] == "live" and not (stale and e is newest)
+        else:
+            live = e is newest and not stale and last is not None and 0 <= now.timestamp() - e["last"] < SCRIMS_LIVE
         out["events"].append({
             "id": e["id"], "name": EVENT_CODE_RE.sub("", e["name"]) or e["name"],
             "day": day_text(last, now) if last else "", "weekday": f"周{WEEKDAYS[last.weekday()]}" if last else "",
@@ -374,7 +478,7 @@ def scrims_view(got, logos, selected, now):
                           "tip": _place_tip(col["n"], got_game[0], got_game[1])} if got_game else None)
         out["rows"].append({"rank": s["rank"], "name": s["name"], "initial": next((ch for ch in s["name"] if ch.isalnum()), "?").upper(),
                             "logo": logos.get(team_key(s["name"])), "points": s["total_points"], "kills": s["total_kills"],
-                            "cells": cells})
+                            "cells": cells, "players": team_players(out["cols"], games)})
     if feed["generated"]:
         made = datetime.fromtimestamp(feed["generated"]).astimezone()
         out["updated"] = f"{made:%H:%M}" if made.date() == now.date() else f"{day_text(made, now)} {made:%H:%M}"
@@ -389,6 +493,11 @@ def scrims():
     got = scrims_data.get()
     if got["error"]:
         log.info("训练赛积分：没下载到（%s）%s", got["error"], "，先用上次存下的" if got["feed"] else "")
+    return render_template("esports_scrims.html", **scrims_view(got, team_logos(), request.args.get("e", ""), now))
+
+
+def team_logos():
+    """{team_key(队名): 队徽地址}：电竞页赛程文件里存着的队徽（不为它另外下载）。训练赛积分、每周总结用。"""
     saved = esports_data.cached()
     data = saved["data"] if saved else None
     logos = {}
@@ -396,7 +505,127 @@ def scrims():
         url = esports_data.logo_url(data, name)
         if url:
             logos[team_key(name)] = url
-    return render_template("esports_scrims.html", **scrims_view(got, logos, request.args.get("e", ""), now))
+    return logos
+
+
+# ---------- 每周总结（电竞页的子页，2026-12-05，和 APEX DATA TOOLBOX · 薄荷佬合作）----------
+# 三张榜各自的列：(键, 列头, 格式, 越小越好)。格式：rate 百分数、avg1 / avg2 一位 / 两位小数、int 整数
+WEEKLY_BOARDS = {
+    "teams": {"label": "队伍", "sort": "avg_points", "cols": [
+        ("games", "局数", "int", False), ("avg_points", "场均积分", "avg1", False), ("avg_kills", "场均击杀", "avg1", False),
+        ("avg_placement", "平均名次", "avg1", True), ("top10_rate", "前十率", "rate", False), ("top5_rate", "前五率", "rate", False),
+        ("top3_rate", "前三率", "rate", False), ("wins_count", "吃鸡", "int", False), ("total_points", "总积分", "int", False)]},
+    "players": {"label": "选手", "sort": "avg_damage", "cols": [
+        ("games", "局数", "int", False), ("avg_damage", "场均伤害", "int", False), ("avg_kills", "场均击杀", "avg2", False),
+        ("avg_assists", "场均助攻", "avg2", False), ("avg_knocks", "场均击倒", "avg2", False),
+        ("total_damage", "总伤害", "int", False), ("total_kills", "总击杀", "int", False)]},
+    "legends": {"label": "英雄", "sort": "pick_rate", "cols": [
+        ("pick_rate", "出场率", "rate", False), ("picks", "使用次数", "int", False), ("player_count", "选手数", "int", False),
+        ("team_count", "队伍数", "int", False)]},
+}
+
+
+def number_text(value, kind):
+    """榜上的数：0.6136 → "61.4%"（rate）、9.86 → "9.9"（avg1）、1282.29 → "1282"（int）；没有写 "—"。"""
+    if value is None:
+        return "—"
+    if kind == "rate":
+        return f"{value * 100:.1f}%"
+    if kind in ("avg1", "avg2"):
+        return f"{value:.{kind[-1]}f}"
+    return f"{round(value)}"
+
+
+def weekly_view(got, logos, args, now):
+    """每周总结页要显示的。got：scrims_data.get(kind="weekly") 的；args：网址里的 w（哪一周，周一的日期）、r（赛区）、
+    m（地图，all 是全部）、b（榜：teams / players / legends）、s（按哪一列排）、o（asc / desc）；选的不在就用第一个、默认的。
+    队伍和选手榜只列够局数的（他定的：全部地图至少 minimum.all 局、单张图至少 minimum.map 局）。"""
+    out = {"off": got["off"], "error": got["error"], "fresh": got["ok"], "fetched_text": None, "stale_for": None,
+           "weeks": [], "week": None, "regions": [], "maps": [], "boards": [], "board": None, "cols": [], "rows": [],
+           "hidden": 0, "minimum": 0, "scope_games": None, "updated": None, "powered_url": SCRIMS_POWERED_URL}
+    feed = got["feed"]
+    if got["off"] or not feed:
+        return out
+    if got["fetched"]:
+        fetched = datetime.fromtimestamp(got["fetched"]).astimezone()
+        out["fetched_text"] = f"{day_text(fetched, now)} {fetched:%H:%M}"
+    if got["lag"] is not None and got["lag"] > SCRIMS_STALE:
+        out["stale_for"] = span_text(got["lag"])
+    if feed["generated"]:
+        made = datetime.fromtimestamp(feed["generated"]).astimezone()
+        out["updated"] = f"{made:%H:%M}" if made.date() == now.date() else f"{day_text(made, now)} {made:%H:%M}"
+
+    week = next((w for w in feed["weeks"] if w["start"] == args.get("w")), feed["weeks"][0])
+    region = next((r for r in week["regions"] if r["name"] == args.get("r")), week["regions"][0])
+    scope = next((s for s in region["scopes"] if s["map"] == args.get("m")), region["scopes"][0])
+    board_key = args.get("b") if args.get("b") in WEEKLY_BOARDS else "teams"
+    board = WEEKLY_BOARDS[board_key]
+    cols = {key: (label, kind, low) for key, label, kind, low in board["cols"]}
+    sort = args.get("s") if args.get("s") in cols else board["sort"]
+    order = args.get("o") if args.get("o") in ("asc", "desc") else ("asc" if cols[sort][2] else "desc")
+    here = {"w": week["start"], "r": region["name"], "m": scope["map"], "b": board_key}
+
+    def link(anchor=True, **change):
+        return url_for("esports.weekly", **{**here, **change}, **({"_anchor": "wk-board"} if anchor else {}))
+
+    for w in feed["weeks"]:
+        start = datetime.strptime(w["start"], "%Y-%m-%d")
+        end = start + timedelta(days=6)
+        first = w["regions"][0]["scopes"][0]
+        out["weeks"].append({"start": w["start"], "label": f"{start:%m-%d} – {end:%m-%d}", "live": w["live"],
+                             "games": first["games"] if first["map"] == "all" else None, "on": w is week,
+                             "url": url_for("esports.weekly", w=w["start"], b=board_key)})
+    if len(week["regions"]) > 1:
+        out["regions"] = [{"name": r["name"], "on": r is region, "url": link(r=r["name"], m="all")} for r in week["regions"]]
+    out["maps"] = [{"name": "全部地图" if s["map"] == "all" else map_rotation.zh_map(s["map"]), "games": s["games"],
+                    "on": s is scope, "url": link(m=s["map"])} for s in region["scopes"]]
+    out["boards"] = [{"key": key, "label": b["label"], "on": key == board_key, "url": link(b=key)} for key, b in WEEKLY_BOARDS.items()]
+    out["board"] = {"key": board_key, "label": board["label"], "week": out["weeks"][feed["weeks"].index(week)]["label"],
+                    "map": next(m["name"] for m in out["maps"] if m["on"]), "live": week["live"]}
+    out["scope_games"] = scope["games"]
+
+    rows = list(scope[board_key])
+    if board_key != "legends":
+        out["minimum"] = feed["minimum"]["all" if scope["map"] == "all" else "map"]
+        kept = [r for r in rows if (r.get("games") or 0) >= out["minimum"]]
+        out["hidden"] = len(rows) - len(kept)
+        rows = kept
+    present = [r for r in rows if r.get(sort) is not None]
+    present.sort(key=lambda r: (r[sort], -(r.get("games") or r.get("picks") or 0)), reverse=(order == "desc"))
+    rows = present + [r for r in rows if r.get(sort) is None]
+    top = max((r[sort] for r in present), default=0) or 0
+    for key, label, kind, low in board["cols"]:
+        on = key == sort
+        flip = "asc" if order == "desc" else "desc"
+        out["cols"].append({"key": key, "label": label, "on": on, "aria": ("ascending" if order == "asc" else "descending") if on else None,
+                            "arrow": order if on else None, "url": link(s=key, o=flip if on else ("asc" if low else "desc"))})
+    for i, r in enumerate(rows, 1):
+        cells = []
+        for key, label, kind, low in board["cols"]:
+            value = r.get(key)
+            bar = round(value / top * 100) if key == sort and not low and top and value is not None else None
+            cells.append({"text": number_text(value, kind), "on": key == sort, "bar": bar})
+        row = {"rank": i, "name": r["name"], "cells": cells}
+        if board_key == "teams":
+            row.update(logo=logos.get(team_key(r["name"])), initial=next((ch for ch in r["name"] if ch.isalnum()), "?").upper())
+        elif board_key == "players":
+            row["team"] = r.get("team_name") or ""
+        else:
+            found = legend(r["name"])
+            row.update(name=found["zh"], icon=found["icon"])
+        out["rows"].append(row)
+    return out
+
+
+@bp.route("/esports/weekly")
+def weekly():
+    """电竞页的子页「每周总结」（esports_weekly.html）：Eternal 职业训练赛每周的队伍、选手、英雄榜。打开时下载一次
+    （scrims_data.get(kind="weekly")，60 秒内不重下），不在后台下载。选周、地图、榜和排序都写在网址里（weekly_view）。"""
+    now = datetime.now().astimezone()
+    got = scrims_data.get(kind="weekly")
+    if got["error"]:
+        log.info("每周总结：没下载到（%s）%s", got["error"], "，先用上次存下的" if got["feed"] else "")
+    return render_template("esports_weekly.html", **weekly_view(got, team_logos(), request.args, now))
 
 
 @bp.get("/esports/live")

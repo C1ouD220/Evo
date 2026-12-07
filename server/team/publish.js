@@ -5,7 +5,7 @@
 //   （出事时不发版就能关掉一个平台，靠的只有它）
 // - 写完马上读回来，和要写的一字不差才算发好
 // 这个 Worker 能写整个公开存储桶（R2 的绑定不能只给一个文件），所以只写下面 TARGETS 里的两个文件名，
-// 和队徽（logos.js，只写 esports/logos/<内容哈希>.png|webp），别的一律不碰。
+// 和队徽（logos.js，只写 esports/logos/<内容哈希>.png|webp）、开发者公告（notices.js，只写 notice.json），别的一律不碰。
 
 import { Refuse } from "./store.js";
 import { PLATFORMS, RECENT_DAYS, STATUS_WORDS, beijingText, build, clean, parseIso, platformName, status } from "./esports.js";
@@ -83,7 +83,8 @@ export async function unpublished(env, now) {
   const built = build(playerItems, eventItems, live.data?.platforms, now, logos);
   if (live.raw ? comparable(built.data, now) === comparable(live.raw, now) : !built.data.events.length && !built.data.players.length) return null;
   const since = last.official?.at ?? 0;
-  const who = [...new Set(log.filter((x) => x.at > since && x.by !== "Liquipedia 同步" && !x.text.startsWith("发布")).map((x) => x.by))];
+  const who = [...new Set(log.filter((x) => x.at > since && x.by !== "Liquipedia 同步" && !x.text.startsWith("发布")
+    && !x.text.startsWith("公告：")).map((x) => x.by))];  // 发、撤公告（notices.js）和赛事数据无关
   return { last: last.official ?? null, who, errors: built.errors.length };
 }
 

@@ -7,7 +7,7 @@
 - 待确认的局：没过 7 天等玩家确认，过了照样传、注明没确认；证据截图没了的局不传
 - 传过的不再传（记在 pool_sent.json，按账户分开）；服务器已经有的不再传文件
 - 没勾"以前的也传"：只传开启以后结束的局
-- Apex 一开马上停；服务器回 429 这一轮停下；回 415（不收这一份）跳过、接着传下一份
+- Apex 一开马上停；服务器回 429、503（香港不转传图，2026-12-05）这一轮停下；回 415（不收这一份）跳过、接着传下一份
 - 记录程序放进队列的：传完连信息文件一起删
 - 侧边栏卡片：没登录"登录后开启"、没开"开启 →"和说明框（以前存下的默认勾上）、开着"已贡献 N 份"；开启要先登录；
   浮层问到的名次、还有几份没传；榜上显示昵称不行时说为什么
@@ -229,6 +229,11 @@ def rule_checks():
     Server.status = 429
     busy = pool_upload.run_once(game_running=never, gap=0)
     out["服务器说太频繁：这一轮停下，下次再传"] = busy["sent"] == 0 and busy["error"] and busy["left"] == 1
+    # 503（2026-12-05 起香港不转传图，回 503）：这一轮停下，这一份不记成不收，下次照传
+    Server.status = 503
+    down = pool_upload.run_once(game_running=never, gap=0)
+    out["服务器回 503（香港不转传图）：这一轮停下，这一份不丢、下次再传"] = (
+        down["sent"] == 0 and down["error"] and down["left"] == 1 and str(old) not in pool_upload.sent()["matches"])
     Server.status = 415
     skipped = pool_upload.run_once(game_running=never, gap=0)
     out["服务器不收这一份：跳过、记下来不再传"] = (skipped["sent"] == 0 and not skipped["error"]

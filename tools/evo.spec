@@ -19,6 +19,7 @@ datas = [
     (os.path.join(ROOT, "config"), "config"),                    # 识别规则
     (os.path.join(ROOT, "panel", "templates"), "panel/templates"),  # 面板网页
     (os.path.join(ROOT, "panel", "static"), "panel/static"),        # 面板样式、字体
+    (os.path.join(ROOT, "CHANGELOG.md"), "."),                      # 公告卡片的"更新日志"（notice_center.py，2026-12-07）
     # 微软的 WebView2 安装程序（build.py 先下载、核对签名；电脑上没有 WebView2 时用，见 webview2.py）
     (os.path.join(ROOT, "build", "webview2", "MicrosoftEdgeWebview2Setup.exe"), "webview2"),
 ]

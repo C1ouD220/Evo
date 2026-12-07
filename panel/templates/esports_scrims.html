@@ -1,10 +1,14 @@
 {% extends "base.html" %}
 {% from "_esports_nav.html" import esports_nav %}
+{% from "_legend.html" import legend_icon %}
+{% from "_powered.html" import powered %}
 {% block title %}训练赛积分 · 电竞 · Evo{% endblock %}
 
 {# 电竞页的子页「训练赛积分」（panel_esports.scrims，2026-12-01 用户定的，和 APEX DATA TOOLBOX · 薄荷佬合作；样子图用户看过）：
    Eternal 职业训练赛每一局结算后的积分。上面一排选一场，下面是这场的积分榜：每一局一列（这局的名次，鼠标停上去写击杀和得分）。
-   数据从统计服务器来（scrims_data.py），页面最底下是他的署名。样式在 style.css"训练赛积分" #}
+   12-05 起：点队名展开这队的选手，一人一行、每一局一格（上面击杀、下面伤害，鼠标停上去写英雄、助攻、击倒、存活时间）；
+   标题右边是赛程上的下一场训练赛（他的赛事通知）。数据从统计服务器来（scrims_data.py），页面最底下是他的署名。
+   样式在 style.css"训练赛积分" #}
 {% block content %}
 <div class="es-layout">
 {{ esports_nav('scrims') }}
@@ -32,8 +36,18 @@
 
 <section class="es-section" aria-labelledby="h-sc">
   <div class="sc-head">
-    <h2 id="h-sc">职业训练赛积分</h2>
-    <p class="sc-source">Eternal 职业训练赛 · 每一局结算后更新</p>
+    <div>
+      <h2 id="h-sc">职业训练赛积分</h2>
+      <p class="sc-source">Eternal 职业训练赛 · 每一局结算后更新</p>
+    </div>
+    {% if next %}
+    <p class="sc-next">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"></rect><path d="M16 3v4M8 3v4M3 11h18"></path></svg>
+      <span class="sc-next-label">下一场训练赛</span>
+      <span class="sc-next-when">{{ next.day }} {{ next.weekday }} <span class="num">{{ next.time }}</span></span>
+      <span class="sc-next-name" title="{{ next.name }}">{{ next.name }}</span>
+    </p>
+    {% endif %}
   </div>
 
   <ul class="sc-events" aria-label="选一场训练赛">
@@ -76,41 +90,52 @@
         </thead>
         <tbody>
           {% for r in rows %}
-          <tr class="{{ 'top3' if r.rank <= 3 }}">
+          {% set pid = 'sc-p-' ~ loop.index %}
+          <tr class="{{ 'top3' if r.rank <= 3 }}{{ ' has-players' if r.players }}">
             <td class="sc-rank num">{{ r.rank }}</td>
-            <th scope="row" class="sc-team"><span class="sc-team-in">
+            <th scope="row" class="sc-team">
+              {#- 有选手数据的队：整格是一个按钮，点了展开下面几行（aria-expanded / aria-controls） -#}
+              {% if r.players %}<button type="button" class="sc-team-in sc-team-btn" aria-expanded="false" aria-controls="{{ pid }}-1" data-players="{{ pid }}">
+              {%- else %}<span class="sc-team-in">{% endif %}
               {# 队徽和看直播页的一样（.watch-team-logo：深色方块、图整张放进去，不裁成圆的） #}
               {% if r.logo %}<span class="watch-team-logo has-img" aria-hidden="true"><img src="{{ r.logo }}" alt="" width="28" height="28" loading="lazy" referrerpolicy="no-referrer"></span>
               {%- else %}<span class="watch-team-logo" aria-hidden="true">{{ r.initial }}</span>{% endif %}
-              <span class="es-ell">{{ r.name }}</span></span></th>
+              <span class="es-ell">{{ r.name }}</span>
+              {% if r.players %}<span class="sr-only">，展开选手</span><svg class="sc-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg></button>
+              {%- else %}</span>{% endif %}</th>
             <td class="sc-num sc-pts sc-pts-col num">{{ r.points if r.points is not none else '—' }}</td>
             <td class="sc-num num">{{ r.kills if r.kills is not none else '—' }}</td>
             {% for x in r.cells %}<td class="sc-game">{% if x %}<span class="sc-place {{ x.cls }} num" title="{{ x.tip }}"><span aria-hidden="true">{{ x.p }}</span><span class="sr-only">{{ x.tip }}</span></span>{% else %}<span class="muted" aria-label="这局没有成绩">—</span>{% endif %}</td>{% endfor %}
             <td class="sc-fill" aria-hidden="true"></td>
           </tr>
+          {# 这队的选手：一人一行，和积分榜同样的列（击杀那一列是合计，每一局一格：上面击杀、下面伤害），平时收着 #}
+          {% for p in r.players %}
+          <tr class="sc-player{{ ' last' if loop.last }}" id="{{ pid }}-{{ loop.index }}" data-of="{{ pid }}" hidden>
+            <td class="sc-rank" aria-hidden="true"></td>
+            <th scope="row" class="sc-team"><span class="sc-player-in">
+              {{ legend_icon(p.legend.icon if p.legend else None) }}
+              <span class="sc-player-text"><span class="es-ell sc-player-name">{{ p.name }}</span>
+                {% if p.line %}<span class="sc-player-line es-ell">{{ p.line }}</span>{% endif %}</span>
+              <span class="sr-only">，{{ r.name }}{% if p.legend %}，常用 {{ p.legend.zh }}{% endif %}</span></span></th>
+            <td class="sc-num sc-pts-col" aria-hidden="true"></td>
+            <td class="sc-num num"><span class="sr-only">合计 </span>{{ p.kills if p.kills is not none else '—' }}</td>
+            {% for x in p.cells %}<td class="sc-game">{% if x %}<span class="sc-pg" title="{{ x.tip }}"><span class="sc-pg-top" aria-hidden="true">{{ legend_icon(x.icon) }}<span class="num">{{ x.kills if x.kills is not none else '—' }}</span></span><span class="sc-pg-dmg num" aria-hidden="true">{{ x.damage if x.damage is not none else '—' }}</span><span class="sr-only">{{ x.tip }}</span></span>{% else %}<span class="muted" aria-label="这局没上">—</span>{% endif %}</td>{% endfor %}
+            <td class="sc-fill" aria-hidden="true"></td>
+          </tr>
+          {% endfor %}
           {% endfor %}
         </tbody>
       </table>
     </div>
     <div class="sc-legend" aria-hidden="true">
       <span><i class="sc-key p1"></i>冠军</span><span><i class="sc-key p2"></i>第 2–3</span>
+      {% if rows|selectattr('players')|list %}<span class="sc-legend-tip">点队名展开选手：每局上面是击杀、下面是伤害，鼠标停上去看英雄、助攻、击倒、存活时间</span>{% endif %}
     </div>
   </div>
 </section>
 
-{# 数据来源（用户 12-01 定的："Powered by APEX DATA TOOLBOX 薄荷佬"，有设计感、不像超链接；跟在内容最后，滚到底才看到）。
-   整块能点，用玩家的默认浏览器打开他的网站；叶子图标是 Evo 自己画的，没用他的 logo #}
-<footer class="pw">
-  <a class="pw-badge" href="{{ powered_url }}" target="_blank" rel="noopener noreferrer"
-     aria-label="Powered by APEX DATA TOOLBOX 薄荷佬，用浏览器打开他的网站">
-    <svg class="pw-leaf" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19c0-8.5 5.5-13.5 14-14-.5 8.5-5.5 14-14 14Z"></path><path d="M5 19l7.5-7.5"></path></svg>
-    <span class="pw-by" aria-hidden="true">Powered by</span>
-    <span class="pw-name" aria-hidden="true">APEX DATA TOOLBOX</span>
-    <span class="pw-sep" aria-hidden="true"></span>
-    <span class="pw-author" aria-hidden="true">薄荷佬</span>
-    <svg class="pw-go" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 16 16 8"></path><path d="M9.5 8H16v6.5"></path></svg>
-  </a>
-</footer>
+{# 数据来源：页面最底下的署名（_powered.html，和每周总结共用） #}
+{{ powered(powered_url) }}
 {% endif %}
 </div>
 </div>
@@ -126,5 +151,14 @@
     box.addEventListener("scroll", mark, { passive: true });
     mark();
   })();
+  // 点队名展开 / 收起这队的选手（几行一起），按钮上写着展开了没有
+  document.querySelectorAll("[data-players]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var open = btn.getAttribute("aria-expanded") !== "true";
+      btn.setAttribute("aria-expanded", String(open));
+      btn.closest("tr").classList.toggle("open", open);
+      document.querySelectorAll('tr[data-of="' + btn.dataset.players + '"]').forEach(function (row) { row.hidden = !open; });
+    });
+  });
 </script>
 {% endblock %}

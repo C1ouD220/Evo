@@ -19,6 +19,7 @@
 
 import logging
 import queue
+import subprocess
 import sys
 import threading
 import winreg
@@ -29,7 +30,6 @@ from unittest import mock
 import fake_game
 from fake_game import BLACK, ROOT, report  # 要在项目代码之前导入（设置临时数据文件夹）
 
-import dxcam  # noqa: E402
 import numpy as np  # noqa: E402
 from comtypes import COMError  # noqa: E402
 
@@ -70,7 +70,7 @@ def open_with(error, restart=True, exe=EXE):
     logs = []
     fake = object()
     create = mock.Mock(side_effect=error) if error is not None else mock.Mock(return_value=fake)
-    with mock.patch.object(dxcam, "create", create):
+    with fake_game.patch_dxcam_create(create):
         try:
             camera, notes = capture.open_camera(log=logs.append, restart=restart, exe=exe)
         except capture.NeedRestart as e:
@@ -167,17 +167,29 @@ def open_checks():
 def mss_checks():
     """真的截：mss 和 dxcam 截的是同一个主显示器、同样的格式。"""
     out = {}
-    real = dxcam.create(output_color="BGR", processor_backend="numpy")
+    dxcam_err = None
     frame = None
-    for _ in range(20):  # dxcam 刚建好时可能还没有画面
-        frame = real.grab()
-        if frame is not None:
-            break
-    size = (real.width, real.height)
-    real.release()
+    size = None
+    try:
+        import dxcam
+
+        real = dxcam.create(output_color="BGR", processor_backend="numpy")
+        try:
+            for _ in range(20):  # dxcam 刚建好时可能还没有画面
+                frame = real.grab()
+                if frame is not None:
+                    break
+            size = (real.width, real.height)
+        finally:
+            real.release()
+    except Exception as e:  # noqa: BLE001  无头/远程会话下 dxcam 不可用时跳过对比
+        dxcam_err = e
     cam = capture.MssCamera()
     shot = cam.grab()
-    if frame is None and not fake_game.screen_ready():
+    if dxcam_err is not None:
+        out[f"mss 能截主显示器（{cam.width}x{cam.height}）；当前环境 dxcam 不可用（{type(dxcam_err).__name__}），跳过与 dxcam 对比"] = (
+            shot.shape[:2] == (cam.height, cam.width) and shot.shape[2] == 3)
+    elif frame is None and not fake_game.screen_ready():
         # 这台电脑现在 dxcam 一张画面都拿不到（显示器息屏了）：只比尺寸，画面那一项跳过
         out[f"mss 截主显示器，尺寸和 dxcam 一样（{cam.width}x{cam.height}，dxcam 的输出 {size[0]}x{size[1]}）"
             "；这台电脑现在截不到屏幕（显示器息屏？），比画面这一项跳过"] = (
@@ -204,7 +216,7 @@ def recorder_checks(tmp):
     live = CAPTURES_DIR / "live"
     before = set(live.iterdir()) if live.exists() else set()
     logs = []
-    with mock.patch.object(dxcam, "create", side_effect=UNSUPPORTED), mock.patch.object(capture, "program_exe", lambda: EXE):
+    with fake_game.patch_dxcam_create(mock.Mock(side_effect=UNSUPPORTED)), mock.patch.object(capture, "program_exe", lambda: EXE):
         try:
             live_collect.collect(db_path=tmp / "restart.db", stop=threading.Event(), log=logs.append)
             restarted = False
@@ -237,7 +249,7 @@ def recorder_checks(tmp):
     stop = threading.Event()
     camera = fake_game.FakeCamera(list(range(5)), lambda i: BLACK, stop)
     logs = []
-    with mock.patch.object(dxcam, "create", side_effect=UNSUPPORTED), mock.patch.object(capture, "program_exe", lambda: EXE), \
+    with fake_game.patch_dxcam_create(mock.Mock(side_effect=UNSUPPORTED)), mock.patch.object(capture, "program_exe", lambda: EXE), \
             mock.patch.object(capture, "MssCamera", lambda: camera), \
             mock.patch.object(live_collect, "time", fake_game.FakeClock(camera)):
         live_collect.collect(db_path=tmp / "mss.db", stop=stop, log=logs.append)
@@ -444,7 +456,7 @@ def grab_error_recorder_checks(tmp):
     camera = ErrorCamera(stop)
     logs = []
     # 只看写日志：不让截屏对象重建、改用 mss（wgc_capture 的那部分在 test_wgc_capture.py 里测）
-    with mock.patch.object(dxcam, "create", lambda **kw: camera), \
+    with fake_game.patch_dxcam_create(lambda **kw: camera), \
             mock.patch.object(wgc_capture.GameCamera, "SCREEN_ERROR_SECONDS", 10 ** 6), \
             mock.patch.object(live_collect.game_window, "game_in_front", lambda: True), \
             mock.patch.object(live_collect, "time", fake_game.FakeClock(camera)):
@@ -464,7 +476,7 @@ def stuck_checks(tmp):
     stop = threading.Event()
     camera = StuckCamera(stop)
     logs = []
-    with mock.patch.object(dxcam, "create", lambda **kw: camera), \
+    with fake_game.patch_dxcam_create(lambda **kw: camera), \
             mock.patch.object(live_collect.game_window, "game_in_front", lambda: True), \
             mock.patch.object(live_collect, "time", fake_game.FakeClock(camera)):
         live_collect.collect(db_path=tmp / "stuck.db", stop=stop, log=logs.append)
@@ -483,7 +495,7 @@ def stuck_checks(tmp):
 def tester_checks():
     out = {}
     logs = []
-    with mock.patch.object(dxcam, "create", side_effect=UNSUPPORTED), mock.patch.object(capture, "program_exe", lambda: EXE):
+    with fake_game.patch_dxcam_create(mock.Mock(side_effect=UNSUPPORTED)), mock.patch.object(capture, "program_exe", lambda: EXE):
         dxcam_mod, camera, notes = tester_capture.open_camera(logs.append)
     info = tester_info.collect_info(dxcam_mod, camera, notes, [])
     text = tester_info.render_info(info)
@@ -494,11 +506,48 @@ def tester_checks():
         and "全部显卡（包括没接显示器的）：" in text and f"{camera.width}×{camera.height}" in text)
     camera.release()
     with mock.patch.object(capture, "MssCamera", side_effect=OSError("测试：mss 也坏了")), \
-            mock.patch.object(dxcam, "create", side_effect=RuntimeError("测试：dxcam 坏了")):
+            fake_game.patch_dxcam_create(mock.Mock(side_effect=RuntimeError("测试：dxcam 坏了"))):
         _, camera, notes = tester_capture.open_camera(logs.append)
     out["连 mss 也建不起来：测试工具照样能跑（只看进程、存缩略图）"] = camera is None and "mss 也坏了" in notes["错误"]
     remove_test_key()
     return out
+
+
+def headless_dxcam_checks():
+    """契约测试：无头/缺显示输出导致 import dxcam 报 NULL COM pointer access 时，fake_game 仍可导入并驱动测试。"""
+    probe = (
+        "import sys\n"
+        "from unittest import mock\n"
+        "class _FailDxcam:\n"
+        "    def find_spec(self, name, path=None, target=None):\n"
+        "        if name == 'dxcam' or name.startswith('dxcam.'):\n"
+        "            raise ValueError('NULL COM pointer access')\n"
+        "        return None\n"
+        "sys.meta_path.insert(0, _FailDxcam())\n"
+        f"sys.path.insert(0, {str(ROOT / 'tests')!r})\n"
+        "import fake_game\n"
+        "import capture\n"
+        "assert fake_game.screen_ready() is False, 'screen_ready should be False'\n"
+        "sentinel = object()\n"
+        "with fake_game.patch_dxcam_create(lambda **kw: sentinel):\n"
+        "    cam, notes = capture.open_camera(log=lambda _: None)\n"
+        "assert cam is sentinel and notes['截法'] == 'dxcam', (cam, notes)\n"
+        "assert 'dxcam' not in sys.modules, 'stub should be cleaned up'\n"
+        "fake_mss = object()\n"
+        "with mock.patch.object(capture, 'MssCamera', lambda: fake_mss):\n"
+        "    cam2, notes2 = capture.open_camera(log=lambda _: None)\n"
+        "assert cam2 is fake_mss and notes2['截法'] == 'mss' and 'NULL COM pointer access' in notes2['dxcam'], (cam2, notes2)\n"
+        "print('HEADLESS_OK')\n"
+    )
+    res = subprocess.run(
+        [sys.executable, "-c", probe],
+        cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+    )
+    ok = res.returncode == 0 and "HEADLESS_OK" in res.stdout
+    detail = "" if ok else f"（rc={res.returncode} err={(res.stderr or res.stdout).strip()[-200:]}）"
+    return {
+        f"无头环境 import dxcam 报 NULL COM pointer access 时：fake_game 可正常导入、screen_ready 返回 False、open_camera 回退 mss{detail}": ok,
+    }
 
 
 def main():
@@ -509,7 +558,8 @@ def main():
     try:
         checks = {**rules_checks(), **open_checks(), **mss_checks(), **recorder_checks(tmp), **tester_checks(),
                   **fresh_checks(), **black_checks(), **stuck_checks(tmp),
-                  **grab_error_checks(), **grab_error_recorder_checks(tmp)}
+                  **grab_error_checks(), **grab_error_recorder_checks(tmp),
+                  **headless_dxcam_checks()}
     finally:
         remove_test_key()
     return report(checks)

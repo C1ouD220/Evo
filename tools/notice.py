@@ -1,6 +1,6 @@
-"""发开发者公告：Evo 窗口顶部显示，重要的再用托盘通知提醒一次（格式和 Evo 怎么读见 code/notice_check.py）。
+"""发开发者公告：在 Evo 窗口的公告卡片里显示（notice_center.py），重要的再用托盘通知提醒一次（格式和 Evo 怎么读见 code/notice_check.py）。
 
-    python tools/notice.py "公告正文"                          发一条普通公告（只在 Evo 窗口里显示）
+    python tools/notice.py "公告正文"                          发一条普通公告（只在 Evo 的公告卡片里显示）
     python tools/notice.py "公告正文" --important              重要公告：也用托盘通知提醒一次（Apex 开着时等关了游戏再弹）
         可以加：--link https://evotracker.cn/……（只能是自己的网站）、--until 2026-11-05（过了这天不显示）、
                 --versions "<=0.5.0"（只给这些版本看，逗号隔开的都要满足，如 ">=0.5.1,<0.6.0"）
@@ -10,7 +10,9 @@
                                                                 香港（*.cnevo.cn），off 关上、照常先直连；公告不变。发公告、
                                                                 撤公告时开关照原样留着（见 code/notice_check.py、net_route.py）
 
-一次只发一条：新的换掉旧的。原文先在聊天里给用户确认；加 --yes 不再问"确认上传吗"。
+平时在后台 team.evotracker.cn 的「公告」页发（2026-12-07 起，只有管理员；可以同时挂几条、一条条撤，见 server/team/notices.js）。
+这个脚本还用来看线上（--show）、拨远程开关（--hk-first）。用它发公告一次只发一条：会换掉线上所有的公告（后台发的也换掉）。
+原文先在聊天里给用户确认；加 --yes 不再问"确认上传吗"。
 传到 R2（https://dl.evotracker.cn/notice.json）并下载回来核对。
 Evo 开着"自动检查新版本"时每 30 分钟读一次，打开窗口时也会读，所以发出去以后最慢约半小时大家都能看到；撤下也一样。
 只有带公告功能的 Evo 能看到（0.5.0 及以前没有）。

@@ -4,10 +4,14 @@
 
 - 登录只用邮箱验证码，不用密码；第一次登录就是注册（用户定的，不做 Steam）
 - 登录钥匙用 Windows 自带的数据保护加密，存在数据库旁边的 account_login.bin（secret_store，和 B站登录一样）：
-  {"token", "id", "email", "nickname"}。别的电脑、别的 Windows 用户解不开，数据文件夹被拷走也用不了
-- 设备编号 account_device 存在 settings.json（第一次登录时随机生成）：服务器按它分开每台电脑的云备份
+  {"token", "id", "email", "nickname", "device"}。别的电脑、别的 Windows 用户解不开，数据文件夹被拷走也用不了
+- 设备编号（第一次登录时随机生成）：登录时一起存进 account_login.bin（里面的 device），同时也记在 settings.json 的
+  account_device。服务器按它分开每台电脑的云备份；备份时用 account_login.bin 里的那份，settings.json 丢了、重装以后
+  也还对得上，不用重新收验证码（2026-12-06 维护者提的）
 - 电脑的名字：Windows 里的计算机名，登录、备份时带上，只用来在"从云端恢复"时分清是哪台电脑
 - 服务器说钥匙不对（在别的地方注销了、在这台电脑重新登录过）：当作退出登录，删掉本机的钥匙
+- 设备编号对不上（服务器回 401 device_mismatch）不是钥匙失效：钥匙留着、不退出登录，提示玩家在账户页点"退出登录"、
+  再用邮箱验证码登录一次（2026-12-06）
 - 头像、头像颜色只存在本机（settings.json，用户定的：不上传云端），见 panel_account.py；昵称存在服务器上，换电脑也跟着走
 
 测试时把 ACCOUNT_URL 换成本机的测试地址（环境变量 EVO_ACCOUNT_URL）：tests/test_account.py。
@@ -49,6 +53,9 @@ ERRORS = {
     "too_many_tries": "输错太多次，这个验证码作废了，重新发一个",
     "bad_request": "请求的格式不对",
     "signed_out": "登录已失效，请重新登录",
+    # 2026-12-06：和"钥匙失效"分开。这台电脑的备份编号和登录时那台不一样（换过数据文件夹、清过 settings.json、
+    # 重装过），钥匙本身还是好的，只是这份备份不能记在这把钥匙名下；这时提示玩家自己重新登录一次
+    "device_mismatch": "这台电脑的备份编号和登录时的不一样（换过数据文件夹或重装过）。在账户页点\"退出登录\"，再用邮箱验证码登录一次",
     "bad_nickname": "昵称不能是空的",
     "nickname_too_long": f"昵称最多 {NICK_MAX} 个字",
     "nickname_wait": "昵称 30 天只能改一次",  # 2026-12-05 用户定的（组队大厅会公开昵称）；服务器带上 until 时写哪天能再改
@@ -122,13 +129,31 @@ def mask(email):
     return (local[0] + "***" if len(local) > 1 else local) + "@" + domain
 
 
+def _is_device(value):
+    """像不像设备编号：32 位小写十六进制（和服务器 worker.js 的 DEVICE 一样）。"""
+    return isinstance(value, str) and len(value) == 32 and all(c in "0123456789abcdef" for c in value)
+
+
 def device_id():
-    """这台电脑的设备编号（32 位十六进制），第一次用到时随机生成、存在 settings.json。"""
+    """这台电脑的设备编号（32 位十六进制）。登录时一起存进 account_login.bin（"device"），云备份用它；
+    settings.json 丢了、重装以后也还对得上，不用重新收验证码（2026-12-06 维护者提的）。
+    没登录时用 settings.json 的 account_device，第一次用到时随机生成。"""
+    data = _load()
+    saved = (data or {}).get("device")
+    if _is_device(saved):
+        return saved
     value = app_settings.get(DEVICE_KEY)
-    if isinstance(value, str) and len(value) == 32 and all(c in "0123456789abcdef" for c in value):
-        return value
-    value = secrets.token_hex(16)
-    app_settings.set_value(DEVICE_KEY, value)
+    if not _is_device(value):
+        value = secrets.token_hex(16)
+        app_settings.set_value(DEVICE_KEY, value)
+    # 登录着、但 account_login.bin 里没有编号（老版本存的钥匙），或者和 settings 那份不一样：顺手补进去，
+    # 这样 settings.json 丢了也还对得上。复核指出以前在 settings 那条分支直接 return，只有"重新登录过"的人
+    # 才迁移，现役老玩家一个都没动（2026-12-06）。写不进去也照样能用这一份。
+    if data is not None and saved != value:
+        try:
+            _save({**data, "device": value})
+        except OSError:
+            pass
     return value
 
 
@@ -172,7 +197,9 @@ def call(method, path, body=None, data=None, headers=None, raw=False, timeout=TI
             reply = json.loads(e.read(MAX_REPLY).decode("utf-8"))
         except (OSError, ValueError):
             reply = {}
-        if e.code == 401 and signed:
+        if e.code == 401 and signed and not (isinstance(reply, dict) and reply.get("error") == "device_mismatch"):
+            # 只有"钥匙真的失效了"才删本机的登录信息。设备编号对不上时钥匙是好的，删了就得重新收验证码，
+            # 还会把真正的原因掩盖成"还没登录"（2026-12-06；服务器为此把这一种从 signed_out 改成 device_mismatch）
             forget()
         raise _error(reply, e.code) from e
     except OSError as e:
@@ -188,11 +215,13 @@ def call(method, path, body=None, data=None, headers=None, raw=False, timeout=TI
     return reply
 
 
-def _remember(account, key=None):
+def _remember(account, key=None, device=None):
+    """记下账户。登录时把设备编号一起存进来（device）：以后备份用它，settings.json 丢了也对得上。"""
     data = _load() or {}
     nick_next = account.get("nick_next")
     _save({**data, "token": key or data.get("token"), "id": account["id"], "email": account.get("email", ""),
-           "nickname": account.get("nickname", ""), "nick_next": nick_next if isinstance(nick_next, (int, float)) else None})
+           "nickname": account.get("nickname", ""), "device": device or data.get("device"),
+           "nick_next": nick_next if isinstance(nick_next, (int, float)) else None})
 
 
 def nick_next(now=None):
@@ -217,11 +246,13 @@ def send_code(email):
 
 
 def login(email, code, nickname=None):
-    """核对验证码，登录（第一次就是注册：nickname 是建议的昵称）。返回账户 {"id", "email", "nickname"}。"""
+    """核对验证码，登录（第一次就是注册：nickname 是建议的昵称）。返回账户 {"id", "email", "nickname"}。
+    登录用的设备编号一起存进 account_login.bin：以后云备份用它，settings.json 丢了也对得上（2026-12-06）。"""
+    device = device_id()
     reply = call("POST", "/v1/login", {"email": (email or "").strip(), "code": (code or "").strip(),
-                                       "device": device_id(), "label": device_label(), "nickname": nickname or ""},
+                                       "device": device, "label": device_label(), "nickname": nickname or ""},
                  signed=False)
-    _remember(reply["account"], reply["token"])
+    _remember(reply["account"], reply["token"], device=device)
     return state()
 
 

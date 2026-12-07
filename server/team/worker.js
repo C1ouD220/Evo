@@ -4,6 +4,7 @@
 // 12-02 起「方案」页：玩家在 Evo 工具页「启动项」分享的方案，审方案名、藏、删、拉黑（presets.js、pages_presets.js）。
 // 12-04 起「网友启动项」页：启动项页「非官方」栏里网友投稿的启动项，审核、转正、藏、删（tips.js、pages_tips.js）。
 // 12-04 起「素材」页（只有管理员）：给训练识别的人发素材池的下载钥匙，对方用 tools/pool_sync.py 批量下载（poolkeys.js、pages_pool.js）。
+// 12-07 起「公告」页（只有管理员）：发、撤 Evo 的开发者公告，写公开存储桶里的 notice.json（notices.js、pages_notices.js）。
 // 几个人一起管选手库、赛程和从 Liquipedia 抓来的选手资料，管好了发布成 Evo 赛事页读的 esports.json。
 // 部署、怎么用见 docs/底座.md"协作网页"。
 //
@@ -50,6 +51,8 @@ import { VIEWS as TIP_VIEWS, tipAction, tipCounts, tipList } from "./tips.js";
 import { tipsPage } from "./pages_tips.js";
 import { createPoolKey, poolApi, poolKeys, revokePoolKey } from "./poolkeys.js";
 import { poolPage } from "./pages_pool.js";
+import { MAX_NOTICES, fromForm as noticeForm, live as liveNotices, publishNotice, withdrawNotice } from "./notices.js";
+import { noticesPage } from "./pages_notices.js";
 import { daily, isoDay, rollup } from "./statsroll.js";
 import { createPro, deletePro, manualPros, onLiquipedia, savePro, visible } from "./manualpros.js";
 import { merged, overrides, removeOverride, resolveConflict, setOverride } from "./overrides.js";
@@ -790,6 +793,36 @@ export async function handle(request, env, now = Date.now()) {
     } catch (error) {
       if (!(error instanceof Refuse)) throw error;
       return show({ error: error.message }, 400);
+    }
+  }
+
+  // ---------- 公告（12-07，只有管理员）：发、撤 Evo 的开发者公告（notice.json），见 notices.js、pages_notices.js ----------
+  // 发一条先预览（/notices/preview，表单原样带回来、每一格的错写在那一格下面），再确认发布（/notices/publish 再检查一遍）
+  if (path === "/notices" || path.startsWith("/notices/")) {
+    if (!can(me, "members")) return respond(messagePage("只有管理员能看", "公告页只有管理员能打开。", me), { status: 403 });
+    const view = async (options = {}, status = 200) => respond(noticesPage(me, { current: await liveNotices(env.PUBLIC), now, ...options }), { status });
+    if (path === "/notices" && method === "GET") return view({ ok: url.searchParams.get("ok") ?? "" });
+    if (method !== "POST") return notFound();
+    try {
+      if (path === "/notices/preview") {
+        const form = await readFields(request);
+        const { notice, errors } = noticeForm(form, now);
+        const bad = Object.keys(errors).length > 0;
+        return view({ form, errors, preview: bad ? null : notice }, bad ? 400 : 200);
+      }
+      if (path === "/notices/publish") {
+        await publishNotice(env, me, await readFields(request), now);
+        return redirect("/notices?ok=published");
+      }
+      const withdraw = path.match(/^\/notices\/([A-Za-z0-9_-]{1,40})\/withdraw$/);
+      if (withdraw) {
+        await withdrawNotice(env, me, withdraw[1], now);
+        return redirect("/notices?ok=withdrawn");
+      }
+      return notFound();
+    } catch (error) {
+      if (!(error instanceof Refuse)) throw error;
+      return view({ error: error.message }, 400);
     }
   }
 

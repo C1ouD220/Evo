@@ -1,0 +1,151 @@
+{# 公告卡片（notice_center.py，2026-12-07 用户定的，取代顶部的公告提示条；样子见 docs/面板.md「公告卡片」）。
+   每一页都放着：托盘新开窗口以后的第一页该弹时一打开就弹（data-auto-open）；设置页"更新"里的"查看"（data-notice-center-open）、
+   网址带 #notice-center 也能打开。左边两栏「公告」「更新日志」（tablist，↑↓ 换栏），右边能滚动；
+   关卡片：知道了、×、Esc、点卡片外面。看了哪一栏悄悄告诉面板（/notice-center/seen），关的时候"保持关闭"变了也告诉它。
+   更新日志打开那一栏时才取（/notice-center/log）。
+   公告正文是开发者写的，只当纯文字显示（自动转义）；链接只有自己网站的（notice_check.safe_link）才有 #}
+{% set nc = notice_center(name_question) %}
+{% set megaphone = '<path d="M3 11 L21 6 V18 L3 14 Z"></path><path d="M11.6 16.8 a3 3 0 1 1 -5.8 -1.6"></path>' %}
+<dialog class="dialog nc-dialog" id="nc-dialog" aria-label="公告和更新日志" data-tab="{{ nc.tab }}"
+        data-closed="{{ '1' if nc.closed else '0' }}"{{ ' data-auto-open'|safe if nc.open }}>
+  <div class="nc">
+    <div class="nc-rail">
+      <div class="nc-brand"><span class="brand-name nc-brand-name">EVO</span><span class="num nc-brand-ver">{{ nc.version }}</span></div>
+      <div class="nc-tabs" role="tablist" aria-orientation="vertical" aria-label="公告和更新日志">
+        <button type="button" class="nc-tab" role="tab" id="nc-t-notice" aria-controls="nc-p-notice" data-key="notice">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{{ megaphone|safe }}</svg>
+          <span class="nc-tab-label">公告</span>
+          {% if nc.new_count %}<span class="nc-count num"><span class="sr-only">，</span>{{ nc.new_count }}<span class="sr-only"> 条新的</span></span>{% endif %}
+        </button>
+        <button type="button" class="nc-tab" role="tab" id="nc-t-log" aria-controls="nc-p-log" data-key="log">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h12"></path><path d="M8 12h12"></path><path d="M8 18h12"></path><path d="M4 6h.01"></path><path d="M4 12h.01"></path><path d="M4 18h.01"></path></svg>
+          <span class="nc-tab-label">更新日志</span>
+          {% if nc.log_new %}<span class="nc-tag-new">新</span>{% endif %}
+        </button>
+      </div>
+    </div>
+    <div class="nc-main">
+      <div class="nc-head">
+        <h2 class="nc-title" id="nc-title">公告</h2>
+        <button type="button" class="nc-x" data-nc-close aria-label="关闭">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg>
+        </button>
+      </div>
+      <div class="nc-body" id="nc-body">
+        <div role="tabpanel" id="nc-p-notice" aria-labelledby="nc-t-notice" tabindex="0">
+          {% if not nc.enabled %}
+          {# "自动检查新版本"关着：读不到公告（文字是用户 12-07 定的） #}
+          <div class="nc-empty">
+            <span class="nc-empty-icon" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{{ megaphone|safe }}<path d="M3 3l18 18"></path></svg></span>
+            <p class="nc-empty-title">请打开自动检查更新以接收公告</p>
+            <a class="btn" href="{{ url_for('settings') }}#h-update">去设置打开</a>
+          </div>
+          {% elif not nc.notices %}
+          <div class="nc-empty">
+            <span class="nc-empty-icon" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{{ megaphone|safe }}</svg></span>
+            <p class="nc-empty-title">现在没有公告</p>
+          </div>
+          {% else %}
+          <ol class="nc-list" data-new-ids="{{ nc.notices|selectattr('new')|map(attribute='id')|join(',') }}">
+            {% for n in nc.notices %}
+            <li class="nc-notice{{ ' is-important' if n.level == 'important' }}">
+              <div class="nc-notice-top">
+                <span class="nc-notice-tag">{{ '重要公告' if n.level == 'important' else '公告' }}</span>
+                {% if n.new %}<span class="nc-new">新</span>{% endif %}
+                {% if n.date %}<span class="nc-date num">{{ n.date }}</span>{% endif %}
+              </div>
+              <p class="nc-notice-text">{{ n.text }}</p>
+              {% if n.link %}<a class="nc-link" href="{{ n.link }}" target="_blank" rel="noopener noreferrer">详情 ↗</a>{% endif %}
+            </li>
+            {% endfor %}
+          </ol>
+          {% endif %}
+        </div>
+        {# 更新日志打开这一栏时才去取（/notice-center/log，_notice_log.html）：每一页都放着卡片，不把整份更新日志塞进每一页 #}
+        <div role="tabpanel" id="nc-p-log" aria-labelledby="nc-t-log" tabindex="0" hidden data-src="{{ url_for('notice_center_log') }}">
+          <div class="nc-empty"><p class="nc-empty-title">正在读取…</p></div>
+        </div>
+      </div>
+      <div class="nc-foot">
+        <label class="check nc-keep"><input type="checkbox" id="nc-keep"{{ ' checked' if nc.closed }}> 在新版本更新之前保持关闭</label>
+        <button type="button" class="btn btn-primary" data-nc-close>知道了</button>
+      </div>
+    </div>
+  </div>
+</dialog>
+<script>
+  (function () {
+    var dialog = document.getElementById("nc-dialog");
+    if (!dialog || !dialog.showModal) return;
+    var tabs = Array.prototype.slice.call(dialog.querySelectorAll('[role="tab"]'));
+    var title = document.getElementById("nc-title"), body = document.getElementById("nc-body"), keep = document.getElementById("nc-keep");
+    var token = {{ token|tojson }}, wasClosed = dialog.dataset.closed === "1", told = {};
+    function send(url, fields) {
+      var form = new FormData();
+      form.append("token", token);
+      Object.keys(fields).forEach(function (k) { form.append(k, fields[k]); });
+      fetch(url, { method: "POST", body: form, keepalive: true }).catch(function () {});
+    }
+    // 看了这一栏：告诉面板一次。公告 → 这几条不再标"新"；更新日志 → 这一版看过了（这一页里还照样标着，下次打开才没有）
+    function seen(key) {
+      if (told[key]) return;
+      told[key] = true;
+      if (key === "log") {
+        if (dialog.querySelector(".nc-tag-new")) send({{ url_for('notice_center_seen')|tojson }}, { what: "log" });
+      } else {
+        var list = dialog.querySelector("[data-new-ids]");
+        if (list && list.dataset.newIds) send({{ url_for('notice_center_seen')|tojson }}, { what: "notices", ids: list.dataset.newIds });
+      }
+    }
+    // 更新日志：第一次打开这一栏时取来换上（取不到写一句，下次打开卡片再取）
+    function loadLog(panel) {
+      if (!panel.dataset.src || panel.dataset.loading) return;
+      panel.dataset.loading = "1";
+      fetch(panel.dataset.src)
+        .then(function (r) { if (!r.ok) throw new Error(r.status); return r.text(); })
+        .then(function (html) { panel.innerHTML = html; delete panel.dataset.src; })
+        .catch(function () { panel.querySelector(".nc-empty-title").textContent = "没读到更新日志"; })
+        .finally(function () { delete panel.dataset.loading; });
+    }
+    function select(tab, focus) {
+      tabs.forEach(function (t) {
+        var on = t === tab;
+        t.setAttribute("aria-selected", on ? "true" : "false");
+        t.tabIndex = on ? 0 : -1;
+        document.getElementById(t.getAttribute("aria-controls")).hidden = !on;
+      });
+      if (tab.dataset.key === "log") loadLog(document.getElementById("nc-p-log"));
+      title.textContent = tab.querySelector(".nc-tab-label").textContent;
+      body.scrollTop = 0;
+      if (focus) tab.focus();
+      if (dialog.open) seen(tab.dataset.key);
+    }
+    tabs.forEach(function (t, i) {
+      t.addEventListener("click", function () { select(t); });
+      t.addEventListener("keydown", function (e) {
+        var n = tabs.length;
+        var j = { ArrowDown: (i + 1) % n, ArrowRight: (i + 1) % n, ArrowUp: (i - 1 + n) % n, ArrowLeft: (i - 1 + n) % n,
+                  Home: 0, End: n - 1 }[e.key];
+        if (j !== undefined) { e.preventDefault(); select(tabs[j], true); }
+      });
+    });
+    function open(key) {
+      select(tabs.filter(function (t) { return t.dataset.key === key; })[0] || tabs[0]);
+      if (!dialog.open) dialog.showModal();
+      seen(key);
+      dialog.querySelector('[aria-selected="true"]').focus();
+    }
+    dialog.addEventListener("close", function () {
+      if (keep.checked !== wasClosed) {
+        wasClosed = keep.checked;
+        send({{ url_for('notice_center_closed')|tojson }}, { keep: keep.checked ? "1" : "0" });
+      }
+    });
+    dialog.querySelectorAll("[data-nc-close]").forEach(function (b) { b.addEventListener("click", function () { dialog.close(); }); });
+    dialog.addEventListener("click", function (e) { if (e.target === dialog) dialog.close(); });  // 点卡片外面（背景）
+    document.querySelectorAll("[data-notice-center-open]").forEach(function (b) {
+      b.addEventListener("click", function () { open(dialog.dataset.tab); });
+    });
+    if (dialog.hasAttribute("data-auto-open") || location.hash === "#notice-center") open(dialog.dataset.tab);
+  })();
+</script>

@@ -78,7 +78,7 @@ TESTS = {"总结页停留": "test_summary_page", "轻量（按需加载模型）
          "总览页\"关注我\"（B 站、小黑盒、Evo 官网）、右上角派圈助手、设置页支持我和鸣谢卡片": "test_follow",
          "鸣谢卡片的贡献者名单和头像（按合并的 PR 数排前五、头像统一成 PNG、变了才改文件、面板读文件）": "test_contributors",
          "总览页的地图轮换（下载、中文名、倒计时、过了点、连不上、设置页的开关）": "test_map_rotation",
-         "开发者公告（和检查新版本共用开关、读公告、显示规则、托盘提醒、提示条）": "test_notice",
+         "开发者公告（和检查新版本共用开关、读公告、显示规则、托盘提醒、公告卡片）": "test_notice",
          "赛事数据（赛事文件的格式和下载、查开播状态、抖音签名、发赛事数据的脚本）": "test_esports",
          "协作网页生成的赛事文件和 tools/esports.py 的一模一样（要 Node.js，没有就跳过）": "test_team_publish",
          "赛事页（导航、三块、没读到、几位选手在播）": "test_esports_page",
@@ -129,7 +129,7 @@ TESTS["素材池的同步脚本（给训练的人批量下载：钥匙、只下�
 TESTS["更新日志（提交分类、草稿生成、幂等同步 CHANGELOG.md 与发版校验）"] = "test_changelog"
 TESTS["赞助位（清单格式、下载和核对图片、挑哪一条、关掉、页面、接口、计数、上传工具）"] = "test_promo"
 # 2026-12-01、12-02 加的 4 组忘了登记，0.8.2 发版跑全部时没跑（12-05 发现；现在没登记的也会跑，见开头的说明）
-TESTS["电竞页的训练赛积分（下载、60 秒内不重下、子页）"] = "test_scrims"
+TESTS["电竞页的训练赛积分和每周总结（下载、60 秒内不重下、子页、选手、赛事通知、排序）"] = "test_scrims"
 TESTS["总览页的猎杀线（谁能看到、先问一句、下载、卡片）"] = "test_predator_line"
 TESTS["设置页的收支公示（什么时候下载、卡片、tools/finance.py）"] = "test_finance"
 TESTS["找以前的战绩（新的数据文件夹没有战绩时找这台电脑上以前的、顶部问一次要不要接着用）"] = "test_old_data"
@@ -365,7 +365,7 @@ def run_group(module):
     try:
         done = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--one", module], cwd=ROOT,
                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT,
-                              env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+                              env={**os.environ, "PYTHONIOENCODING": "utf-8", "OPENBLAS_NUM_THREADS": "1"})
         code, text = done.returncode, done.stdout + done.stderr
     except subprocess.TimeoutExpired as e:
         text = e.stdout.decode("utf-8", "replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
