@@ -1010,9 +1010,6 @@ progress.switch-spinner:indeterminate::slider-fill { display: none; background: 
     mask-image: radial-gradient(farthest-side, transparent calc(100% - var(--thickness)), #000 calc(100% - var(--thickness)));
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  progress.switch-spinner:indeterminate:not([hidden]) { --_used-spinner-duration: 6s; }
-}
 @media (forced-colors: active) {
   progress.switch-spinner:indeterminate:not([hidden]) { forced-color-adjust: none; --spinner-color: CanvasText; --track-color: Canvas; }
   .switch[aria-checked="true"] progress.switch-spinner:indeterminate:not([hidden]) { --spinner-color: HighlightText; --track-color: Highlight; }

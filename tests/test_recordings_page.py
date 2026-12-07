@@ -926,15 +926,17 @@ def settings_checks(client, token, base):
         box, said = note(client, "/settings/recording", {"on": "1"}, token)
         on_toggle_form = (re.findall(r'<form[^>]*action="/settings/recording"[^>]*>.*?</form>', box, re.S) or [""])[0]
         css_raw = (Path(panel_app.app.static_folder) / "style.css").read_text(encoding="utf-8")
-        out[f"录下每一局开关忙碌态：evo 关→开标正在检测…、开→关标正在关闭…，圆点内嵌隐藏 <progress> 不走 data-busy，脚本跳过抢先翻状态且监听 pageshow"] = (
-            'data-switch-busy="正在检测…"' in evo_toggle_form and 'data-busy=' not in evo_toggle_form
+        out[f"录下每一局开关忙碌态：evo 关→开标检测中、开→关标关闭中（三个字，和已开启、已关闭一样宽），圆点内嵌隐藏 <progress> 不走 data-busy，脚本跳过抢先翻状态、提交时换开关旁边的字且监听 pageshow 换回来"] = (
+            'data-switch-busy="检测中"' in evo_toggle_form and 'data-busy=' not in evo_toggle_form
             and '<span class="switch-knob"><progress class="switch-spinner" aria-hidden="true" hidden></progress></span>' in evo_toggle_form
             and 'data-switch-live' in evo_toggle_form
-            and 'data-switch-busy="正在关闭…"' in on_toggle_form
+            and 'data-switch-busy="关闭中"' in on_toggle_form
+            and 'state.textContent = form.dataset.switchBusy;' in evo_off_page
+            and 'state.textContent = btn.dataset.stateText;' in evo_off_page
             and 'if (sw.hasAttribute("data-switch-busy")) return;' in evo_off_page
             and 'addEventListener("pageshow"' in evo_off_page
             and '.switch[disabled]:not([aria-busy="true"])' in css_raw
-            and 'prefers-reduced-motion: reduce' in css_raw and 'forced-colors: active' in css_raw)
+            and 'forced-colors: active' in css_raw)
         check = app_settings.get(panel_recordings.CHECK_KEY) or {}
         out[f"有 ffmpeg 时显示这一栏，标着\"实验\"；打开：问内置 OBS 检测了编码器（重新探了 {tried}）、记住了；"
             f"写着用 NVIDIA 显卡；显示画质、上限、位置（{said}）"] = (
@@ -994,13 +996,13 @@ def settings_checks(client, token, base):
 
         rules = recorder.load_rules()
         line = panel_recordings.estimate(rules, (2560, 1440), "1080p", 60, "best", "h264", 30)
-        out[f"估一局多大：1080p 60 帧很高约 12 Mbps、一局 1.7 GB、30 GB 存 17 局；写着现在的硬盘上限和按当前画质能存几局（{line}）"] = (
+        out[f"估一局多大：1080p 60 帧很高约 12 Mbps、一局 1.7 GB、30 GB 存 17 局；写着硬盘上限能存几局（{line}）"] = (
             "1920 × 1080" in line and "约 12.4 Mbps" in line and "约 1.7 GB" in line
-            and "你现在的硬盘上限 30 GB" in line and "按当前画质约能存 17 局" in line)
+            and "硬盘上限 30 GB 约能存 17 局" in line and "你现在" not in line)
         line = panel_recordings.estimate(rules, (2560, 1440), "1080p", 60, "standard", "h264", 30)
         out[f"默认那一档（1080p 60 帧标准）约 5.6 Mbps、一局约 800 MB、30 GB 存 38 局（{line}）"] = (
             "约 5.6 Mbps" in line and "约 801 MB" in line
-            and "你现在的硬盘上限 30 GB" in line and "按当前画质约能存 38 局" in line)
+            and "硬盘上限 30 GB 约能存 38 局" in line)
         table = json.loads(re.findall(r"data-estimates='([^']*)'", box)[0].replace("&#34;", '"')) if "data-estimates" in box else {}
         out[f"每种组合都先算好了（{len(table)} 种，加上自定义的每种码率），页面上改选项时换那一行"] = (
             len(table) == len(rules["sizes"]) * len(rules["fps"]) * len(rules["bits_per_pixel"]) * len(rules["encoders"])
@@ -1156,7 +1158,7 @@ def settings_checks(client, token, base):
         want_limit_line = panel_recordings.estimate(recorder.load_rules(), (1920, 1080), "720p", 30, "small", "h264", 50)
         out[f"硬盘上限填 50：存成 50（{said}），框里是 50，写着现在几个录像、多大，估算跟着写 50 GB 能存几局"] = (
             app_settings.get("recording_limit_gb") == 50 and said == "status:保存了" and 'value="50"' in box
-            and "2</span> 个录像" in box and "你现在的硬盘上限 50 GB" in box and want_limit_line in box)
+            and "2</span> 个录像" in box and "硬盘上限 50 GB 约能存" in box and want_limit_line in box)
 
         box, said = note(client, "/settings/recording/folder", {"folder": "录像"}, token)
         out[f"保存位置不是完整路径：不保存，\"更改保存位置\"展开着，填的留在框里，原因写在框下面（{said}）"] = (
@@ -1222,8 +1224,8 @@ def settings_checks(client, token, base):
         try:
             obs_off_box = section(client.get("/settings").get_data(as_text=True))
             obs_toggle_form = (re.findall(r'<form[^>]*action="/settings/recording"[^>]*>.*?</form>', obs_off_box, re.S) or [""])[0]
-            out["录下每一局开关忙碌态（OBS 策略）：关→开标正在开启…（不显示正在检测…）"] = (
-                'data-switch-busy="正在开启…"' in obs_toggle_form and '已关闭</span>' in obs_toggle_form)
+            out["录下每一局开关忙碌态（OBS 策略）：关→开标开启中（不显示检测中）"] = (
+                'data-switch-busy="开启中"' in obs_toggle_form and '已关闭</span>' in obs_toggle_form)
         finally:
             app_settings.set_value(panel_recordings.obs_control.STRATEGY_KEY, None)
     finally:

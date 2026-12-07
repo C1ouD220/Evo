@@ -1023,7 +1023,7 @@
   });
 
   // 开关（开机自动启动、提示音、保留全部截图、自动检查）：点下去先把圆点滑过去，再提交保存（页面会重新打开）；
-  // 带 data-switch-busy 的开关（如「录下每一局」）不抢先翻蓝/换字，提交期间圆点直接变转圈并防连点
+  // 带 data-switch-busy 的开关（如「录下每一局」）不抢先翻蓝，提交期间圆点直接变转圈、字换成 data-switch-busy（检测中等），并防连点
   document.querySelectorAll(".switch").forEach(function (sw) {
     if (sw.hasAttribute("data-switch-busy")) return;
     sw.addEventListener("click", function () {
@@ -1042,6 +1042,8 @@
       btn.setAttribute("aria-busy", "true");
       var spin = btn.querySelector(".switch-spinner");
       if (spin) spin.hidden = false;
+      var state = btn.querySelector(".switch-state");
+      if (state && form.dataset.switchBusy) { btn.dataset.stateText = state.textContent; state.textContent = form.dataset.switchBusy; }
       var live = form.querySelector("[data-switch-live]");
       if (live) live.textContent = form.dataset.switchBusy || "";
     });
@@ -1053,6 +1055,8 @@
       btn.disabled = btn.dataset.wasDisabled === "1";
       var spin = btn.querySelector(".switch-spinner");
       if (spin) spin.hidden = true;
+      var state = btn.querySelector(".switch-state");
+      if (state && btn.dataset.stateText) state.textContent = btn.dataset.stateText;
       var live = btn.form && btn.form.querySelector("[data-switch-live]");
       if (live) live.textContent = "";
     });
