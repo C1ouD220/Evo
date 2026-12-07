@@ -1,5 +1,5 @@
-// 后台「素材」页（2026-12-04，只有管理员能打开）：素材池现在有多少、给协作者批量下载素材去训练用的下载钥匙（生成、撤销）、
-// 对方怎么用同步脚本。钥匙和下载接口见 poolkeys.js，外框、颜色在 pages.js（只用现有的样式）。
+// 后台「素材」页（2026-12-04，只有管理员能打开）：素材池现在有多少、清空 Evo 自动传的（2026-12-07）、
+// 给协作者批量下载素材去训练用的下载钥匙（生成、撤销）、对方怎么用同步脚本。钥匙和下载接口见 poolkeys.js，外框、颜色在 pages.js（只用现有的样式）。
 
 import { ago, escape, layout } from "./pages.js";
 
@@ -23,10 +23,38 @@ function createdCard(created) {
 </section>`;
 }
 
-// overview：素材池的 overview()（没接上素材池时是 null）；keys：pool_keys.json 里的钥匙
-export function poolPage(me, { overview, keys, now, created = null, error = "", ok = "" }) {
+// 清空 Evo 自动传的（2026-12-07 用户定的）：删了几份、还剩几份
+function purgedText({ deleted, left } = {}) {
+  if (!Number.isFinite(deleted) || !Number.isFinite(left)) return "";
+  return left > 0 ? `删掉了 ${number(deleted)} 份，Evo 自动传的还剩 ${number(left)} 份：再点一次「删掉」接着删。`
+    : `删完了：这次删掉 ${number(deleted)} 份，Evo 自动传的一份不剩。`;
+}
+
+// Evo 自动传的还有的时候才显示（藏起来的也算）；一次删一部分，没删完再点
+function purgeCard(overview) {
+  if (!(overview?.evo > 0)) return "";
+  return `<section class="card">
+  <h2>清空 Evo 自动传的</h2>
+  <ul class="list"><li class="row">
+    <div class="row-main">
+      <div class="row-name">还有 ${number(overview.evo)} 份</div>
+      <div class="row-meta"><span>Evo「帮 Evo 变得更准」自动传的，藏起来的也算</span><span>网站上手动传的不动</span></div>
+    </div>
+    <div class="row-actions">
+      <details class="act"><summary class="btn btn-danger">删掉</summary>
+        <div class="panel"><p class="small">文件和记录一起删，找不回来。一次删一部分，删完回到这一页说还剩几份，没删完再点。
+          自动上传要一直停着（素材池 wrangler.toml 的 EVO_UPLOAD_PAUSED 是 "1"），不然删了又会传上来。</p>
+          <form method="post" action="/pool/purge-evo"><button class="btn btn-danger btn-wide" type="submit">确定删掉 Evo 自动传的素材</button></form></div></details>
+    </div>
+  </li></ul>
+</section>`;
+}
+
+// overview：素材池的 overview()（没接上素材池时是 null）；keys：pool_keys.json 里的钥匙；purged：刚删完的 {deleted, left}
+export function poolPage(me, { overview, keys, now, created = null, error = "", ok = "", purged = null }) {
+  const okText = ok === "purged" ? purgedText(purged) : OK[ok];
   const notes = (error ? `<p class="note note-error" role="alert">${escape(error)}</p>` : "")
-    + (OK[ok] ? `<p class="note note-ok" role="status">${escape(OK[ok])}</p>` : "");
+    + (okText ? `<p class="note note-ok" role="status">${escape(okText)}</p>` : "");
   const totals = overview?.totals;
   const summary = totals
     ? `<p>算数的素材 <b>${number(totals.items)}</b> 份（截图 ${number(totals.images)}、录像片段 ${number(totals.clips)}），
@@ -53,6 +81,7 @@ ${createdCard(created)}
   ${summary}
   <p class="small">玩家在 Evo「帮 Evo 变得更准」和网站 pool.evotracker.cn 贡献的截图、录像片段。这里只发下载钥匙，给训练识别的人批量下载用。</p>
 </section>
+${purgeCard(overview)}
 <section class="card">
   <h2>生成下载钥匙</h2>
   <form class="stack" method="post" action="/pool/keys">

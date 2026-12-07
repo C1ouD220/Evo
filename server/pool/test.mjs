@@ -640,6 +640,43 @@ const jar2 = { Cookie: login2.headers.get("Set-Cookie").split(";")[0] };
 await pool.deleteAccount(env, ACCOUNT.accounts.get("dave@example.com").id);
 check((await call("/v1/me", { headers: jar2 })).status === 401, "注销以后网站的登录也作废");
 
+// ---------- 清空 Evo 自动传的（2026-12-07）----------
+{
+  const DB = new FakeD1();
+  const FILES = new FakeR2();
+  const a = "a".repeat(32), b = "b".repeat(32);
+  const now = Date.now();
+  let i = 0;
+  const addItem = (owner, source, hidden = 0, bytes = 10) => {
+    const id = pool.newId(now + ++i);
+    DB.run("INSERT INTO items (id, account_id, kind, source, content_type, bytes, sha256, r2_key, aspect, lang, event, hidden, created_at) "
+      + "VALUES (?, ?, 'image', ?, 'image/jpeg', ?, ?, ?, '16:9', 'zh-CN', ?, ?, ?)",
+    id, owner, source, bytes, i.toString(16).padStart(64, "0"), id, source === "web" ? "lobby" : "kill", hidden, now + i);
+    FILES.objects.set(id, { bytes: new Uint8Array(1) });
+    return id;
+  };
+  const webIds = [addItem(a, "web", 0, 7), addItem(b, "web", 0, 7), addItem(b, "web", 1, 7)];
+  for (let k = 0; k < 1100; k++) addItem(k % 2 ? a : b, "evo");
+  addItem(a, "evo", 1);  // 藏起来的也删
+  DB.run("INSERT INTO coverage (kind, aspect, lang, event, n) VALUES ('image', '16:9', 'zh-CN', 'kill', 1100), ('image', '16:9', 'zh-CN', 'lobby', 2)");
+  for (const who of [a, b]) DB.run("INSERT INTO contributors (account_id, items, images, bytes, first_at, last_at) VALUES (?, 999, 999, 9999, ?, ?)", who, now, now);
+  const e2 = { DB, FILES };
+
+  check((await pool.overview(e2)).evo === 1101, "后台总览带着 Evo 自动传的还有几份（藏了的也算）");
+  const first = await pool.purgeEvo(e2, 1);
+  check(first.deleted === pool.PURGE_BATCH && first.left === 1101 - pool.PURGE_BATCH, "清空 Evo 自动传的：一次只删几批，回删了几份、还剩几份");
+  const rest = await pool.purgeEvo(e2);
+  check(rest.deleted === 1101 - pool.PURGE_BATCH && rest.left === 0, "再点一次删完");
+  check(!DB.one("SELECT 1 FROM items WHERE source = 'evo'") && FILES.objects.size === 3 && webIds.every((id) => FILES.objects.has(id))
+    && DB.one("SELECT COUNT(*) AS n FROM items").n === 3, "清空 Evo 自动传的：文件和记录都删了，网站上传的（藏了的也）一份不动");
+  check(DB.one("SELECT n FROM coverage WHERE event = 'kill'").n === 0 && DB.one("SELECT n FROM coverage WHERE event = 'lobby'").n === 2,
+    "覆盖表只减掉删的（藏起来的本来就不算）");
+  const ca = DB.one("SELECT * FROM contributors WHERE account_id = ?", a), cb = DB.one("SELECT * FROM contributors WHERE account_id = ?", b);
+  check(ca.items === 1 && ca.images === 1 && ca.bytes === 7 && ca.web_items === 1 && cb.items === 1 && cb.web_items === 1 && cb.bytes === 7,
+    "贡献者的份数按剩下的重数");
+  check((await pool.purgeEvo(e2)).deleted === 0 && (await pool.overview(e2)).evo === 0, "没有了再点：删 0 份");
+}
+
 // ---------- 后台总览 ----------
 const ov = await pool.overview(env);
 check(Array.isArray(ov.coverage) && ov.campaigns.length === 3 && typeof ov.totals.items === "number", "后台总览：覆盖表、征集清单、总数");

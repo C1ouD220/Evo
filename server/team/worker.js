@@ -838,7 +838,10 @@ export async function handle(request, env, now = Date.now()) {
       }
       return respond(poolPage(me, { overview, keys: await poolKeys(bucket), now, ...options }), { status });
     };
-    if (path === "/pool" && method === "GET") return view({ ok: url.searchParams.get("ok") ?? "" });
+    if (path === "/pool" && method === "GET") {
+      const count = (name) => Number.parseInt(url.searchParams.get(name) ?? "", 10);
+      return view({ ok: url.searchParams.get("ok") ?? "", purged: { deleted: count("deleted"), left: count("left") } });
+    }
     if (method !== "POST") return notFound();
     try {
       if (path === "/pool/keys") return view({ created: await createPoolKey(bucket, me, (await readForm(request)).name, now) });
@@ -846,6 +849,13 @@ export async function handle(request, env, now = Date.now()) {
       if (revoke) {
         await revokePoolKey(bucket, revoke[1]);
         return redirect("/pool?ok=revoked");
+      }
+      // 下面这些都要问素材池
+      if (!env.POOL && path === "/pool/purge-evo") throw new Refuse("现在问不到素材池，没有改。");
+      // 清空 Evo 自动传的（2026-12-07 用户定的）：一次删一部分，回到素材页说删了几份、还剩几份
+      if (path === "/pool/purge-evo") {
+        const { deleted, left } = await env.POOL.purgeEvo();
+        return redirect(`/pool?ok=purged&deleted=${deleted}&left=${left}`);
       }
       return notFound();
     } catch (error) {

@@ -17,7 +17,7 @@
 //   test_feedback.mjs  「反馈」页：玩家在 Evo 反馈版发的反馈，回复、改状态、藏、删、下载日志（11-30）
 //   test_presets.mjs   「方案」页：玩家在 Evo 工具页「启动项」分享的方案，审名字、藏、删、拉黑（12-02）
 //   test_tips.mjs      「网友启动项」页：启动项页「非官方」栏的投稿，审核、转正、藏、删、拉黑（12-04）
-//   test_pool.mjs      「素材」页：素材池的下载钥匙（只有管理员）、钥匙接口列素材和下载文件（12-04）
+//   test_pool.mjs      「素材」页：素材池的下载钥匙（只有管理员）、钥匙接口列素材和下载文件（12-04）、清空 Evo 自动传的（12-07）
 //   test_notices.mjs   「公告」页：发、撤 Evo 的开发者公告（notice.json，只有管理员；12-07）
 //
 // 另外几个用法（tests/test_team_publish.py 用，和 tools/esports.py 对照）：

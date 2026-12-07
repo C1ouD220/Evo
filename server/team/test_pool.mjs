@@ -1,7 +1,7 @@
 // 后台「素材」页和下载钥匙接口的测试（2026-12-04）。由 test.mjs 运行。素材池用假的（照 server/pool/worker.js 的 Admin 回答）。
 // 只有管理员能打开、导航里才有；生成钥匙（只显示一次、只存 SHA-256、名字不能空、最多 20 把）、撤销；
 // 接口只认钥匙不认 Cookie、只能 GET；列编号、要详情（最多 100 份）、下载文件原样转过去；一天只记一次"上次用"；
-// 没接上素材池时回 503、页面照样能管钥匙；别的网站提交的不收。
+// 没接上素材池时回 503、页面照样能管钥匙；别的网站提交的不收；清空 Evo 自动传的（只有管理员、一次删一部分、说还剩几份，12-07）。
 
 import { handle } from "./worker.js";
 import { hash, newToken, update } from "./auth.js";
@@ -20,10 +20,19 @@ class FakePool {
     ];
     this.rowCalls = [];
     this.broken = false;
+    this.evo = 12345;
+    this.purges = 0;
   }
   async overview() {
     if (this.broken) throw new Error("pool down");
-    return { totals: { items: 3, images: 2, clips: 1, contributors: 1 }, coverage: [], campaigns: [] };
+    return { totals: { items: 3, images: 2, clips: 1, contributors: 1 }, coverage: [], campaigns: [], evo: this.evo };
+  }
+  // 清空 Evo 自动传的：一次删 10000 份（真的是 20 批 × 500）
+  async purgeEvo() {
+    const deleted = Math.min(this.evo, 10000);
+    this.evo -= deleted;
+    this.purges += 1;
+    return { deleted, left: this.evo };
   }
   async exportIds({ after } = {}) {
     const rest = this.items.filter((i) => i.id > (after ?? ""));
@@ -169,6 +178,28 @@ r = await api("/api/pool/ids", key);
 check("撤销以后钥匙马上用不了", r.status === 401);
 r = await admin.get("/pool?ok=revoked");
 check("撤销以后的提示", r.text.includes("撤销了：这把钥匙马上就用不了了"));
+
+// ---------- 清空 Evo 自动传的（2026-12-07）----------
+r = await admin.get("/pool");
+check("还有 Evo 自动传的：显示几份和「删掉」按钮（要再点一次确定）", r.text.includes("清空 Evo 自动传的") && r.text.includes("还有 12,345 份")
+  && r.text.includes('action="/pool/purge-evo"') && r.text.includes("确定删掉 Evo 自动传的素材"));
+r = await editor.post("/pool/purge-evo");
+check("编辑不能删", r.status === 403 && pool.purges === 0);
+r = await admin.post("/pool/purge-evo", {}, { origin: "https://evil.example" });
+check("别的网站提交的删除不收", r.status === 403 && pool.purges === 0);
+r = await admin.post("/pool/purge-evo");
+check("删一部分：回到素材页，带着删了几份、还剩几份", r.status === 303 && r.location === "/pool?ok=purged&deleted=10000&left=2345" && pool.purges === 1);
+r = await admin.get(r.location);
+check("没删完：说还剩几份、再点一次", r.text.includes("删掉了 10,000 份，Evo 自动传的还剩 2,345 份") && r.text.includes("还有 2,345 份"));
+r = await admin.post("/pool/purge-evo");
+r = await admin.get(r.location);
+check("删完了：说一份不剩，「删掉」按钮不再显示", r.text.includes("删完了：这次删掉 2,345 份") && !r.text.includes('action="/pool/purge-evo"'));
+r = await admin.get("/pool?ok=purged&deleted=abc");
+check("地址里的数乱写：不显示提示", r.status === 200 && !r.text.includes("删完了") && !r.text.includes("删掉了"));
+env.POOL = undefined;
+r = await admin.post("/pool/purge-evo");
+check("没接上素材池：说没删", r.status === 400 && r.text.includes("现在问不到素材池，没有改"));
+env.POOL = pool;
 
 // ---------- 最多 20 把 ----------
 for (let i = 0; i < 20; i++) await admin.post("/pool/keys", { name: `人${i}` });
