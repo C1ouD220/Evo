@@ -44,6 +44,7 @@ import obs_control
 import paths
 import process_info
 import recorder
+import system_load
 
 DIR_ENV = "EVO_OBS_DIR"  # 精简版 OBS 的文件夹（不设时找 Evo\obs、dist\obs）
 PROFILE = COLLECTION = "Evo"
@@ -86,7 +87,7 @@ VENDOR_FAMILY = {0x10DE: "nvenc", 0x1002: "amf", 0x8086: "qsv"}
 # （rtmp-services 的推流平台列表、win-capture 的游戏采集兼容名单，2026-11-30 实测会连 OBS 官网）一下就失败，录像用不着网
 NO_NETWORK_PROXY = "http://127.0.0.1:9"
 PROXY_VARS = ("http_proxy", "https_proxy", "all_proxy", "no_proxy")
-NORMAL_PRIORITY_CLASS, CREATE_NEW_PROCESS_GROUP = 0x20, 0x200
+NORMAL_PRIORITY_CLASS, CREATE_NEW_PROCESS_GROUP = 0x20, 0x200  # 内置 OBS 用"正常"：降到"低于正常"本机实测过不行（launch）
 TRACK_NAMES = recorder.TRACK_TITLES  # 每条音轨的名字（和 Evo 自己录的一样）
 
 _user32 = ctypes.windll.user32
@@ -479,7 +480,7 @@ def _release(obj):
 
 
 def adapters():
-    """DXGI 列出来的显卡 [(编号, 名字, [接着的显示器 HMONITOR], 厂家编号 VendorId, LUID, 型号编号 DeviceId)]，
+    """DXGI 列出来的显卡 [(编号, 名字, [接着的显示器 HMONITOR], 厂家编号 VendorId, LUID, 型号编号 DeviceId, 专用显存字节)]，
     做法和 OBS 一样（CreateDXGIFactory1 + EnumAdapters1；软件模拟的也在里面，编号不跳）。出错返回 []。
     注意：顺序是 Evo 这个进程看到的。双显卡的电脑上每个进程看到的顺序跟着它在 Windows 图形设置里的选择变，
     接着屏幕的显示器也可能列在独显下面（反馈版 #117：OBS 那边第 0 块是 N 卡，两块显示器都列在 N 卡下面，
@@ -526,7 +527,8 @@ def adapters():
                 pass
             finally:
                 _release(adapter)
-            out.append((index, desc.Description, monitors, desc.VendorId, desc.AdapterLuid, desc.DeviceId))
+            out.append((index, desc.Description, monitors, desc.VendorId, desc.AdapterLuid, desc.DeviceId,
+                        desc.DedicatedVideoMemory))
             index += 1
     finally:
         _release(factory)
@@ -1104,7 +1106,9 @@ def focus_text(status):
 
 def launch(obs_dir, pipe=None, game_window=None):
     """隐藏启动精简版 OBS（没有窗口：托盘图标关着、启动时让 Windows 藏起来，2026-11-30 实测）。pipe：控制插件开的命名管道
-    的名字（不给就不开，探编码器时）。优先级"正常"（记录程序是"低于正常"，子进程默认跟着低，会掉帧）；
+    的名字（不给就不开，探编码器时）。优先级"正常"（记录程序是"低于正常"，子进程默认跟着低）：2026-12-07 本机实测过降到
+    "低于正常"（用户想让游戏优先）：CPU 占满时录像大半帧卡住、像幻灯片，游戏那边量不出变化；从启动就低的话 N 卡插件的检测
+    还会超时、录不了（数据见 docs/录像.md"一局怎么录"第 5 步）；
     放进作业对象：Evo 崩了、被结束，OBS 也跟着退。"""
     exe = exe_path(obs_dir)
     info = subprocess.STARTUPINFO()
@@ -1317,7 +1321,17 @@ class EmbeddedRecording(obs_control.ObsRecording):
         if self.capture_mode == "window":
             self._check_window()
         self.log(self.start_text(self.plan["fps"]))
+        threading.Thread(target=self._log_load, name="开录时的内存、显存", daemon=True).start()  # 第一次读约 0.5 秒，不拖开录
         self._note_focus(status)
+
+    def _log_load(self):
+        """开录时电脑还剩多少内存、显存用了多少（system_load；查"开了录像游戏卡"用，读不到的项不写）。"""
+        try:
+            load = system_load.snapshot_text()
+        except Exception:  # noqa: BLE001  只是写日志，出错不管
+            return
+        if load:
+            self.log(f"录像：开录时电脑：{load}")
 
     def _choose(self, found, capture):
         """挑编码器（self.encoder）：按 OBS 用的那块显卡（capture 的 gpu、prefer，见 obs_gpu）。这台电脑编不了设置里选的
