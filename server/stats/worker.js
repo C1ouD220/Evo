@@ -37,7 +37,7 @@
 // 看统计：python tools/stats_report.py
 
 import { LOGS_PATH, receiveLogs } from "./logs.js";
-import { handleFeedback, isFeedbackPath } from "./feedback.js";
+import { INVISIBLE, handleFeedback, isFeedbackPath } from "./feedback.js";
 import { MAPS_PATH, maps, refreshMaps } from "./maps.js";
 import { PREDATOR_PATH, predator, refreshPredator } from "./predator.js";
 import { SCRIMS_PATH, refreshScrims, scrims } from "./scrims.js";
@@ -102,10 +102,18 @@ function reply(body, status = 200) {
 }
 
 // 可以为空的短文字（传奇、地图……）；太长、不是文字就当作格式不对
+// 玩家上报的字符串最后会被 tools/stats_report.py 打到维护者的终端里：一个 ESC 序列就能清屏、改标题，
+// 甚至用 OSC52 往剪贴板里写东西；双向控制符还能把表格里的字反过来显示（2026-12-06）。
+// 先把整段转义序列去掉（只去 ESC 会留下 "[2J]0;PWNED" 这种可见残渣），再去掉看不见的字符：和反馈版用同一份清单
+// （feedback.js 的 INVISIBLE：控制字符、C1 控制符、零宽、改文字方向的……，2026-12-07 统一的），这里都是单行的字，换行也去掉。
+const ESCAPE = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[@-Z\\-_]/g;
+
 function text(value, max = 40) {
   if (value === null || value === undefined) return null;
-  if (typeof value !== "string" || value.length > max) throw new Bad();
-  return value;
+  if (typeof value !== "string") throw new Bad();
+  const clean = value.replace(ESCAPE, "").replace(INVISIBLE, "").replace(/\n/g, "").trim();
+  if (clean.length > max) throw new Bad();
+  return clean;
 }
 
 function pattern(value, re) {
