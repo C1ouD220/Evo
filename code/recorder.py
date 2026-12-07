@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from ctypes import wintypes
 from dataclasses import dataclass
@@ -23,6 +24,7 @@ from pathlib import Path
 import game_lang
 import modes
 import paths
+import process_info
 
 CONFIG_NAME = "recording.json"
 FALLBACK_CODEC = "h264"  # 选的编码格式这台电脑编不了时改用它（哪里都能放）
@@ -36,6 +38,7 @@ CUSTOM = "custom"  # 画质"自定义"：按玩家选的码率（kbps）录（20
 TEMP_PREFIX = "_"
 KEEP_KIND = "edit"  # 旁边 .json 的 highlight.kind 是它的录像（快速剪辑，highlights.save_edit）超过上限时不自动删（kept）
 CREATE_NO_WINDOW = 0x08000000
+_FFMPEG_SLOTS = threading.BoundedSemaphore(2)  # 限制同时跑的 ffmpeg 个数，防局末收尾与缩略图并发抢核/抢盘
 SIDECAR_TRIES, SIDECAR_WAIT = 4, 0.02  # 换 .json 时碰到别人正在读它：隔 20 毫秒再试，最多 4 次（见 _replace）
 
 
@@ -60,19 +63,38 @@ def find_ffmpeg(preferred=None, data_dir=None):
 
 
 def run_ffmpeg(ffmpeg, args, timeout=30, cwd=None):
-    """跑一条 ffmpeg 命令（不弹窗口），返回 (退出码, 标准错误的文字)。超时返回 (None, "超时")。"""
-    try:
-        r = subprocess.run([ffmpeg, "-hide_banner", *args], capture_output=True, timeout=timeout, cwd=cwd,
-                           creationflags=CREATE_NO_WINDOW)
-    except subprocess.TimeoutExpired:
-        return None, "超时"
-    return r.returncode, r.stderr.decode("utf-8", "replace")
+    """跑一条 ffmpeg 命令（不弹窗口），返回 (退出码, 标准错误的文字)。超时返回 (None, "超时")。
+    只给 Evo 自己起的 ffmpeg 限视频线程、降优先级、开省电限速并限并发，不碰玩家的 OBS、游戏。"""
+    # 只限滤镜线程（-filter_threads 是全局选项）；不加 -threads：放在 -i 前会限解码器，
+    # 实测 2560×1440 缩略图墙钟 206→412 ms 翻倍、CPU 仅降约 20%；峰值由低优先级 + EcoQoS + 并发上限控制
+    command = [ffmpeg, "-hide_banner", "-filter_threads", "1", *args]
+    flags = CREATE_NO_WINDOW | process_info.BELOW_NORMAL_PRIORITY_CLASS
+    with _FFMPEG_SLOTS:
+        proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd,
+                                creationflags=flags)
+        try:
+            process_info.throttle(proc.pid, handle=getattr(proc, "_handle", None))
+            _, stderr = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            return None, "超时"
+        except BaseException:
+            if proc.poll() is None:
+                proc.kill()
+            proc.communicate()
+            raise
+    return proc.returncode, stderr.decode("utf-8", "replace")
+
+
+SOURCE_KEY = "recording_source"
+SOURCES = ("window", "desktop")  # window = 只录 Apex 的窗口（WGC，默认，仅 Win11）；desktop = 录整个屏幕（桌面复制，游戏所在的那块）
 
 
 @dataclass
 class Options:
     """怎么录（设置页的选项，没设过的用 config/recording.json 的默认）。"""
-    source: str = "window"  # window = 只抓游戏窗口（找不到、Windows 10 时录整个主显示器）；desktop = 直接录整个主显示器
+    source: str = "window"  # window = 只抓游戏窗口（默认，2026-11-20 用户定的；找不到、Windows 10 时录整个屏幕）；desktop = 录整个屏幕（游戏所在的那块）
     size: str = "1080p"  # config 里 sizes 的一项：native / 1080p / 720p（默认 1080p 60 帧标准：2026-11-20 用户看样片选的）
     fps: int = 60
     codec: str = "h264"  # config 里 encoders 的一项：h264（默认，2026-11-26 用户定的：先在游戏里试过 AV1 再说）/ av1
@@ -157,7 +179,7 @@ def options_from(settings, rules=None):
         except (TypeError, ValueError):
             return fallback
         return value if value in allowed else fallback
-    return Options(source=settings.get("recording_source", default.source),
+    return Options(source=pick(SOURCE_KEY, SOURCES, default.source),
                    size=pick("recording_size", rules["sizes"], default.size),
                    fps=pick("recording_fps", rules["fps"], default.fps, int),
                    codec=pick("recording_codec", rules["encoders"], default.codec),
