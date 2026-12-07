@@ -851,11 +851,31 @@ export async function handle(request, env, now = Date.now()) {
         return redirect("/pool?ok=revoked");
       }
       // 下面这些都要问素材池
-      if (!env.POOL && path === "/pool/purge-evo") throw new Refuse("现在问不到素材池，没有改。");
+      if (!env.POOL && (path === "/pool/purge-evo" || path.startsWith("/pool/campaigns"))) throw new Refuse("现在问不到素材池，没有改。");
       // 清空 Evo 自动传的（2026-12-07 用户定的）：一次删一部分，回到素材页说删了几份、还剩几份
       if (path === "/pool/purge-evo") {
         const { deleted, left } = await env.POOL.purgeEvo();
         return redirect(`/pool?ok=purged&deleted=${deleted}&left=${left}`);
+      }
+      // 征集（2026-12-07）：加一条；停用 / 开启、删掉（素材池网站征集清单最上面显示开着的）
+      if (path === "/pool/campaigns") {
+        const f = await readFields(request);
+        const id = await env.POOL.saveCampaign({ title: f.title ?? "", note: f.note ?? "", aspect: f.aspect ?? "", lang: f.lang ?? "",
+          event: f.event ?? "", kind: "", active: true, sort: 0 });
+        if (id == null) throw new Refuse("标题不能空着（也不能有不合适的词）");
+        return redirect("/pool?ok=campaign_added#campaigns");
+      }
+      const campaign = path.match(/^\/pool\/campaigns\/(\d{1,9})\/(on|off|delete)$/);
+      if (campaign) {
+        const id = Number(campaign[1]);
+        if (campaign[2] === "delete") {
+          if (!(await env.POOL.deleteCampaign(id))) throw new Refuse("没有这条征集");
+          return redirect("/pool?ok=campaign_deleted#campaigns");
+        }
+        const c = (await env.POOL.overview()).campaigns.find((x) => x.id === id);
+        if (!c) throw new Refuse("没有这条征集");
+        await env.POOL.saveCampaign({ ...c, active: campaign[2] === "on" });
+        return redirect(`/pool?ok=campaign_${campaign[2]}#campaigns`);
       }
       return notFound();
     } catch (error) {

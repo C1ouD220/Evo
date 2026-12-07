@@ -123,6 +123,10 @@ p, li { text-wrap: pretty; }
 .need-have { margin-top: auto; display: flex; align-items: baseline; gap: 8px; color: var(--muted); font-size: 14px; }
 .need-have .num { font-size: 30px; font-weight: 700; color: var(--fg); }
 .need-empty { padding: 28px 24px; background: var(--plane); color: var(--muted); }
+/* 正在征集（2026-12-07）：征集清单最上面，用上面这套"一格一条"的样子，底下一行是已有几份和要你点的按钮 */
+.campaigns { margin-bottom: 20px; }
+.need-foot { margin-top: auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+.need-foot .need-have { margin-top: 0; }
 
 .table-wrap { overflow-x: auto; }
 .coverage { width: 100%; max-width: 720px; border-collapse: collapse; font-size: 15px; }

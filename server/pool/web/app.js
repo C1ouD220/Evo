@@ -42,6 +42,7 @@ const LANG = Object.fromEntries(LANGS);
 // 画面比例（2026-12-02 用户定的）：4:3 分拉伸和带黑边，其他的让玩家填游戏的长和宽
 const ASPECT_LABEL = { "4:3-stretch": "4:3 拉伸", "4:3-bars": "4:3 带黑边", other: "其他" };
 const ASPECT_HINT = {
+  "16:11": "16:11：游戏是 16:11 的分辨率（如 1920×1320），比 16:9 高一些。",
   "4:3-stretch": "4:3 拉伸：游戏是 4:3 的分辨率（如 1440×1080），拉满了 16:9 的屏幕，人物看起来变宽，没有黑边。",
   "4:3-bars": "4:3 带黑边：游戏画面的上下或左右有黑边（4:3 的显示器、没加去黑边的启动项时常见）。",
   other: "其他：填你在游戏里设的分辨率，长是横着的像素、宽是竖着的像素。",
@@ -61,7 +62,7 @@ const STORE = "evo-pool-setup";
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const state = { me: null, before: null, needs: null, cube: new Map(), levels: [5, 30, 200], events: Object.keys(EVENTS),
-  aspects: ["16:9", "16:10", "4:3-stretch", "4:3-bars"], setup: { lang: "zh-CN", aspect: "16:9", w: "", h: "" }, guessed: null, sheet: null, after: null };
+  aspects: ["16:9", "16:10", "16:11", "4:3-stretch", "4:3-bars"], setup: { lang: "zh-CN", aspect: "16:9", w: "", h: "" }, guessed: null, sheet: null, after: null };
 
 // ---------- 小工具 ----------
 
@@ -231,6 +232,39 @@ function renderCards() {
     el("span", { class: "ecard-foot" }, el("span", {}, "已有 ", el("b", { text: fmt(n) }), " 份"), el("span", { class: "ecard-go" }, "交这一类", icon("arrow")))));
   }));
 }  // 卡片下面原来有一行"急缺（0–4 份）……"的图例，用户 12-02 说不要
+
+// ---------- 正在征集（2026-12-07，第一条是 16:11）----------
+// 后台写的征集（/v1/needs 的 campaigns，只有开着的）显示在征集清单最上面。指定了事件的点了直接交这一类；
+// 只指定了语言、比例的点了把上面的配置换成它，下面的卡片就是这种配置缺的画面
+function pickCampaign(c) {
+  if (c.lang && LANG[c.lang]) state.setup.lang = c.lang;
+  if (c.aspect) state.setup.aspect = state.aspects.includes(c.aspect) ? c.aspect : "other";
+  state.chosen = true;
+  store(state.setup);
+  renderSetup();
+  renderCards();
+  $("#setup").scrollIntoView({ block: "start" });
+}
+
+function renderCampaigns() {
+  const list = $("#campaigns");
+  const items = (state.needs && Array.isArray(state.needs.campaigns)) ? state.needs.campaigns : [];
+  list.hidden = !items.length;
+  list.replaceChildren(...items.map((c) => {
+    const target = { lang: c.lang, aspect: c.aspect, event: c.event, title: c.title, note: c.note };
+    const tags = [c.lang && (LANG[c.lang] || c.lang), c.aspect && aspectName(c.aspect), c.event && eventLabel(c.event)].filter(Boolean);
+    const go = c.event ? { text: "交这一类", onclick: () => openSheet(target) }
+      : c.aspect ? { text: `我玩的是 ${aspectName(c.aspect)}`, onclick: () => pickCampaign(c) }
+        : { text: "去上传", onclick: () => openSheet(target) };
+    return el("li", { class: "need" },
+      el("h3", { class: "need-title", text: c.title }),
+      c.note ? el("p", { class: "need-note", text: c.note }) : null,
+      tags.length ? el("div", { class: "need-tags" }, ...tags.map((t) => el("span", { class: "tag latin", text: t }))) : null,
+      el("div", { class: "need-foot" },
+        el("span", { class: "need-have" }, "已有 ", el("b", { class: "num", text: fmt(c.have || 0) }), " 份"),
+        el("button", { type: "button", class: "btn btn-primary btn-sm", onclick: go.onclick }, go.text, icon("arrow"))));
+  }));
+}
 
 // ---------- 成果展示 ----------
 
@@ -665,6 +699,7 @@ async function start() {
   }
   loadSetup();
   renderSetup();
+  renderCampaigns();
   renderCards();
   renderShowcase();
   fillFreeForm();

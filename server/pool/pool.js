@@ -85,8 +85,9 @@ const MATCH = /^[0-9a-f]{16}$/;
 export const EVENTS = ["summary", "xp", "lobby", "match_start", "hud_top", "knock", "assist_knock", "kill", "eliminated", "champion",
   "spectate", "pack_open", "pack_multi", "in_match"];  // assist_knock 助攻击倒提示（用户 12-02 要的，和击倒分开）
 // 网站上分开显示的画面比例（2026-12-02 用户定的：4:3 分拉伸和带黑边；21:9、32:9 不算主流），别的算"其他"
-// （other；网站上让玩家填游戏的长和宽，存在 meta 里；Evo 传的 21:9 照原样存，网站上算进"其他"）
-export const ASPECTS = ["16:9", "16:10", "4:3-stretch", "4:3-bars"];
+// （other；网站上让玩家填游戏的长和宽，存在 meta 里；Evo 传的 21:9 照原样存，网站上算进"其他"）。
+// 16:11 是 2026-12-07 加的（用户要征集 16:11 的截图，准备适配）。Evo 记的 29:20（2088×1440 这类）先照原样存、不算进 16:11（用户 12-07 说的）
+export const ASPECTS = ["16:9", "16:10", "16:11", "4:3-stretch", "4:3-bars"];
 export const LEVELS = [5, 30, 200];  // 少于 5 份急缺、少于 30 还要、少于 200 有一些、再多够多了（网站上传的照样收）
 // 收够了就不收 Evo 自动传的（2026-12-05 用户定的：0.8.1 发布以后一天收七万份、三十几 GB，九成落在同几格的击杀、对局中、总结页截图）：
 // 一格（类型 × 比例 × 语言 × 事件，和覆盖表、网站上的格子一样）没藏的满 ENOUGH 份以后，Evo 自动传来的回 400 enough

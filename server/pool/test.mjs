@@ -676,6 +676,8 @@ check((await call("/v1/me", { headers: jar2 })).status === 401, "注销以后网
     "贡献者的份数按剩下的重数");
   check((await pool.purgeEvo(e2)).deleted === 0 && (await pool.overview(e2)).evo === 0, "没有了再点：删 0 份");
 }
+check(pool.aspectOf("16:11") === "16:11" && pool.ASPECTS.includes("16:11") && pool.aspectOf("29:20") === "29:20",
+  "16:11 单独一种比例；Evo 记的 29:20 照原样存，不算进 16:11");
 
 // ---------- 后台总览 ----------
 const ov = await pool.overview(env);
