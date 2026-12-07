@@ -83,9 +83,10 @@
     {% elif login_prompt %}
     <div class="acct-menu-head">
       {{ empty_avatar("md") }}
-      <div class="acct-menu-who"><div class="acct-menu-name">还没登录</div><div class="acct-menu-mail">登录后战绩自动备份到云端</div></div>
+      <div class="acct-menu-who"><div class="acct-menu-name">还没登录</div><div class="acct-menu-mail">可选：登录后云备份、发反馈</div></div>
     </div>
     <div class="acct-menu-cta"><a class="btn btn-primary" href="{{ url_for('account.page') }}" role="menuitem">用邮箱登录</a></div>
+    <div class="acct-menu-opt">不登录也能照常记录、看战绩、看录像</div>
     <form method="post" action="{{ url_for('account.login_prompt_setting') }}" class="acct-menu-quiet">
       <input type="hidden" name="token" value="{{ token }}">
       <input type="hidden" name="next" value="{{ request.full_path }}">

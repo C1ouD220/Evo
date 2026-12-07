@@ -2704,6 +2704,10 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .acct-menu-mail { margin-top: 2px; color: var(--muted); font-size: 13px; }
 .acct-menu-cta { padding: 0 10px 10px; }
 .acct-menu-cta .btn { width: 100%; justify-content: center; }
+
+  /* 没登录时那句"不登录也能照常记录、看战绩、看录像"（2026-12-07 需求 1：以前只写
+     "登录后战绩自动备份到云端"，玩家容易以为登录是使用前提） */
+  .acct-menu-opt { margin: -4px 0 0; padding: 0 10px 10px; color: var(--muted); font-size: 12px; line-height: 1.6; }
 /* 没登录时菜单里那一行小字"不想看到这个窗口？关闭登录提示（你可以随时在设置里开启）"（2026-12-01 用户要的） */
 .acct-menu-quiet { margin: 0; padding: 0 10px 10px; color: var(--muted); font-size: 12px; line-height: 1.7; }
 .acct-menu-quiet button { padding: 0; border: 0; background: none; color: var(--info-text); font: inherit; text-decoration: underline;
@@ -2731,6 +2735,12 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .acct-hero { display: flex; align-items: center; gap: 16px; padding: 0 0 18px; }
 .acct-hero-text { min-width: 0; }
 .acct-hero-name { font-size: 20px; font-weight: 600; overflow-wrap: anywhere; }
+
+  /* 账户页没登录时列"登录才有 / 没有也行"（2026-12-07 需求 1） */
+  .acct-hero-why { margin: 8px 0 0; padding-left: 20px; font-size: 13px; line-height: 1.9; }
+  .acct-hero-why li { list-style: disc; }
+  .acct-hero-note { margin-top: 8px; padding: 8px 10px; border-left: 3px solid var(--p3-bg);
+    background: var(--card-2, rgba(127, 127, 127, 0.08)); border-radius: 4px; }
 .acct-hero .setting-desc { margin-top: 2px; line-height: 1.6; }
 .acct-hero + .setting { border-top: 1px solid var(--row-border); }
 .acct-hero-mail { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; }
