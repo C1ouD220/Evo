@@ -2271,10 +2271,10 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .rec-clip-thumb { position: relative; display: block; aspect-ratio: 16 / 9; background: var(--inset); overflow: hidden; }
 .rec-clip-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .rec-clip-thumb img.missing { visibility: hidden; }
-.rec-clip-body { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 8px; padding: 8px 10px 10px; }
+.rec-clip-body { display: grid; gap: 2px; padding: 8px 10px 10px; }
 .rec-clip-name { font-size: 14px; font-weight: 600; }
 .rec-clip-range { font-size: 12px; color: var(--muted); font-weight: 500; }
-.rec-clip-icons { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.rec-clip-icons { display: flex; flex-wrap: wrap; gap: 6px; }
 .rec-clip-icons .ev-icon { display: block; color: var(--ev-ink, var(--ev)); }
 [data-theme="light"] .rec-clip-icons > span { --ev-ink: color-mix(in srgb, var(--ev) 72%, #000); }  /* 要写在带 .ev-* 的那一层 */
 @media (prefers-reduced-motion: reduce) { .rec-clip { transition: none; } }

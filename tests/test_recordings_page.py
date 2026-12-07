@@ -1,12 +1,12 @@
 """录像页（panel_recordings.py、recordings.html、recordings_watch.html）和战绩页的"看录像"按钮。
 
-不用 ffmpeg：录像文件用几 KB 的假数据，时长写在 .json 里，缩略图用现成的 .jpg。
+不用 ffmpeg：录像文件用假数据，时长写在 .json 里，缩略图用现成的 .jpg。
 - 导航："录像"常驻，在"战绩"后面（2026-12-01 起；以前没打开录像、也没有录像时没有）；没开过录像时录像页写试验阶段的提示
-- 列表：从新到旧，每张卡片有缩略图、时长、传奇、模式和地图（对上的战绩里的）、名次、击杀、伤害、事件数；
+- 列表：从新到旧，每张卡片有缩略图、时长、占用空间、传奇、模式和地图（对上的战绩里的）、名次、击杀、伤害、事件数；
   没 .json 的（上次崩了拼回来的）标"未完成"；上面写共多大、上限；没有录像时的说明
 - 播放页：播放器不自动播放；时间轴上事件标在对应位置（时长 120 秒、60 秒处的倒地在 50%），每个是按钮、念得出名字和时刻；
   挨得很近的几个合成一个标记（几段颜色、个数、悬停写出全部），下面的列表照样一条一条列；
-  断掉的那段画出来；下面的事件列表；对上的战绩能点过去；网址带 t= 从那一刻开始；删除要先确认
+  断掉的那段画出来；下面的事件列表、高光和剪辑各自的占用空间；对上的战绩能点过去；网址带 t= 从那一刻开始；删除要先确认
 - 录像文件支持拖动（Range 请求回 206）；缩略图；网址不能指到录像文件夹以外、分段文件夹里的文件
 - 删除：MP4、.json、.jpg 一起删；没有口令不让删
 - 批量删除（2026-11-29）：每张卡片一个勾选框；勾的每一局连同高光片段、快速剪辑一起删，没勾的不动，id 不对的不理；
@@ -61,6 +61,19 @@ def nav_labels(raw):
     return text(nav).split()
 
 
+def set_size_mib(video, size):
+    with video.open("r+b") as f:
+        f.truncate(size * 2 ** 20)
+
+
+def card_has_size(card, size):
+    title = re.search(r'<h3 class="rec-title".*?</h3>', card, re.S)
+    return (
+        re.search(rf'<p class="rec-sub">[^<]*<span class="num rec-size">{size}</span></p>', card) is not None
+        and title is not None
+        and re.search(rf'<span class="sr-only">[^<]*，{size}(?:，|</span>)', title[0]) is not None)
+
+
 def make_recording(base, started, name, duration, events=(), outages=(), legend="班加罗尔", sidecar=True):
     month = base / started.strftime("%Y-%m")
     month.mkdir(parents=True, exist_ok=True)
@@ -101,6 +114,7 @@ def edit_page_checks(client, token, base):
     started = NOW - timedelta(hours=12)
     full = make_recording(base, started, "排位_恶灵", 300, legend="恶灵",
                           events=[{"t": 40, "kind": "kill", "kills": 1, "count": 1}, {"t": 120, "kind": "knock"}])
+    set_size_mib(full, 12)
     fid = f"{full.parent.name}/{full.stem}"
     real = highlights.save_edit
     calls = []
@@ -113,6 +127,7 @@ def edit_page_checks(client, token, base):
         highlights.check_pieces(pieces, 300)
         clip = Path(video).with_name(f"{Path(video).stem}_剪辑1.mp4")
         clip.write_bytes(bytes(range(256)) * 4)
+        set_size_mib(clip, 3)
         clip.with_suffix(".json").write_text(json.dumps({
             "version": 1, "video": clip.name, "started": started.isoformat(timespec="seconds"), "first_frame": 0.4,
             "highlight": {"of": Path(video).name, "name": "剪辑1", "kind": "edit", "index": 1, "from": 118.0, "to": 45.0,
@@ -160,12 +175,26 @@ def edit_page_checks(client, token, base):
             'role="status">剪好了：2 段接成一个视频' in raw and "不会因为硬盘超过上限被自动删掉" in raw and "· 剪辑 1" in raw
             and "整局的 <span class=\"num\">2 段</span>" in raw and "删除这个剪辑" in raw and "确定删除这个剪辑吗" in raw
             and 'id="rec-edit"' not in raw and 'id="rec-lane"' not in raw)
-        make_clip(full, "击杀1", 1, 1, 28.0, 50.0, started=started)
+        highlight = make_clip(full, "击杀1", 1, 1, 28.0, 50.0, started=started)
+        set_size_mib(highlight, 2)
         raw = client.get("/recordings/watch", query_string={"v": fid}).get_data(as_text=True)
         strip = (re.findall(r'<section class="rec-clips".*?</section>', raw, re.S) or [""])[0]
         names = re.findall(r'<span class="rec-clip-name">([^<]*)</span>', strip)
         out[f"整局那一页：标题'高光和剪辑'，剪辑排在自动剪的高光后面（{names}）"] = (
             "高光和剪辑" in strip and names == ["击杀 1", "剪辑 1"])
+        clip_cards = re.findall(r'<a class="rec-clip" .*?</a>', strip, re.S)
+        expected = [("击杀 1", "0:28–0:50", "2 MB"), ("剪辑 1", "2 段", "3 MB")]
+        out["播放页小卡片：高光 2 MB、剪辑 3 MB，分别显示各自的文件大小，读屏文案也包含大小"] = (
+            len(clip_cards) == len(expected) and all(
+                f'<span class="rec-clip-name">{name}</span>' in card
+                and f'<span class="rec-clip-range num" aria-hidden="true">{span} · {size}</span>' in card
+                and re.search(rf'<span class="sr-only">[^<]*，{size}，', card) is not None
+                for card, (name, span, size) in zip(clip_cards, expected))
+            and '· <span class="num">5 MB</span>' in strip)
+        listed = client.get("/recordings").get_data(as_text=True)
+        card = re.search(rf'<li data-group="{re.escape(fid)}">.*?</li>', listed, re.S)
+        out["列表卡片：整局 12 MB 加高光 2 MB 和剪辑 3 MB，显示合计 17 MB，读屏文案也包含合计"] = (
+            card is not None and card_has_size(card[0], "17 MB"))
         (full.with_name(f"{full.stem}_击杀1.mp4")).unlink()
         (full.with_name(f"{full.stem}_击杀1.json")).unlink()
         raw = client.get("/recordings/watch", query_string={"v": fid}).get_data(as_text=True)
@@ -354,8 +383,10 @@ def clip_folder_checks(client, token, base):
     gone_start = NOW - timedelta(hours=14)
     gone = base / f"{gone_start:%Y-%m}" / f"{gone_start:%Y-%m-%d_%H%M%S}_匹配.mp4"
     gone_gid = f"{gone.parent.name}/{gone.stem}"
-    a1 = make_clip(gone, "成盒1", 1, 1, 400.0, 415.0, started=gone_start, folder=hi)
+    a1 = make_clip(gone, "成盒1", 1, 2, 400.0, 415.0, started=gone_start, folder=hi)
+    set_size_mib(a1, 4)
     a1_id = f"{a1.parent.name}/{a1.stem}"
+    a2 = None
     try:
         out[f"「highlights」文件夹：新的片段在录像根目录下、和月份文件夹同级，老的片段还在整局旁边；两处都找得到"
             f"（{highlights.folder(full)}，{[c.parent.name for c in highlights.existing(full)]}）"] = (
@@ -393,12 +424,19 @@ def clip_folder_checks(client, token, base):
             playing[0] == 206 and playing[1] == bytes(range(10)) and playing[2] == 200 and playing[3] == b"\xff\xd8")
 
         listed = client.get("/recordings").get_data(as_text=True)
-        card = text((re.findall(r'<li data-group="' + re.escape(gone_gid) + r'">.*?</li>', listed, re.S) or [""])[0])
+        card = (re.findall(r'<li data-group="' + re.escape(gone_gid) + r'">.*?</li>', listed, re.S) or [""])[0]
         links = [unquote(url) for url in re.findall(r'<a class="rec-thumb" href="([^"]+)"', listed)]
         out["只录高光：整局删了、片段在新文件夹里，列表照样标'只有高光'、时长写片段加起来的，点了放这一段"] = (
             "只有高光" in card and "0:15" in card and any(url.endswith("v=" + a1_id) for url in links))
         raw = client.get("/recordings/watch", query_string={"v": a1_id}).get_data(as_text=True)
         out["只有高光（片段在 highlights 里）的片段页：没有'看整局'，删掉回列表"] = "看整局" not in raw and 'name="back"' not in raw
+
+        a2 = make_clip(gone, "击杀1", 2, 2, 440.0, 450.0, started=gone_start, folder=hi)
+        set_size_mib(a2, 5)
+        listed = client.get("/recordings").get_data(as_text=True)
+        card = re.search(rf'<li data-group="{re.escape(gone_gid)}">.*?</li>', listed, re.S)
+        out["列表卡片：只有高光时合计 4 MB 和 5 MB，显示 9 MB，读屏文案也包含合计"] = (
+            card is not None and card_has_size(card[0], "9 MB"))
 
         files = panel_recordings.group_files(fid)
         out[f"批量删除按卡片 id 找这一局的全部文件：整局和两处片段都找得到（{[p.name for p in files]}）"] = (
@@ -410,11 +448,13 @@ def clip_folder_checks(client, token, base):
             and full.exists() and old.exists())
         r = client.post("/recordings/delete-many", data={"g": [fid, gone_gid], "token": token})
         raw = client.get(r.headers["Location"]).get_data(as_text=True)
-        left = [p for video in (full, old, a1) for p in (video, video.with_suffix(".json"), video.with_suffix(".jpg"))]
+        left = [p for video in (full, old, a1, a2) for p in (video, video.with_suffix(".json"), video.with_suffix(".jpg"))]
         out["批量删除：整局旁边的老片段和「highlights」里的片段一起删（MP4、.json、.jpg），只录高光的那一局也删"] = (
             r.status_code == 302 and not any(p.exists() for p in left) and "删掉了 2 局录像" in raw and fid not in raw)
     finally:
-        for video in (full, old, new, a1):
+        for video in (full, old, new, a1, a2):
+            if video is None:
+                continue
             for path in (video, video.with_suffix(".json"), video.with_suffix(".jpg")):
                 path.unlink(missing_ok=True)
         if hi.is_dir() and not any(hi.iterdir()):
@@ -850,6 +890,7 @@ def settings_checks(client, token, base):
     """设置页的"录像"一栏。base：现在的录像文件夹（里面有一个录像）。"""
     out = {}
     real_find, real_probe, real_dir = recorder.find_ffmpeg, obs_engine.probe, panel_recordings._obs_dir
+    real_exe_dir = panel_recordings.EXE_DIR
     ffmpeg = {"path": None}
     recorder.find_ffmpeg = lambda *_, **__: ffmpeg["path"]
     panel_recordings._obs_dir = lambda: FAKE_OBS
@@ -1083,6 +1124,8 @@ def settings_checks(client, token, base):
             said.startswith("alert:请写完整的路径") and app_settings.get("recording_dir") is None
             and re.search(r'<details class="move-data" id="rec-folder"\s+open>', box) is not None
             and 'name="folder" value="录像"' in box and 'aria-describedby="rec-note-folder rec-folder-status"' in box)
+        # 模拟程序目录，让临时保存位置可以在工作区内，同时位于程序目录外。
+        panel_recordings.EXE_DIR = base.parent / "program"
         _, said = note(client, "/settings/recording/folder", {"folder": str(panel_recordings.EXE_DIR / "录像")}, token)
         out[f"保存位置在程序文件夹里：不保存（{said}）"] = (
             "程序文件夹" in said and app_settings.get("recording_dir") is None)
@@ -1137,6 +1180,7 @@ def settings_checks(client, token, base):
         out[f"关掉：只剩开关，下面写'已关闭'（2026-11-29 用户改的说法，{said}）"] = (
             app_settings.get("recording_enabled") is False and said == "status:已关闭" and "rec-size" not in box)
     finally:
+        panel_recordings.EXE_DIR = real_exe_dir
         recorder.find_ffmpeg, obs_engine.probe, panel_recordings._obs_dir = real_find, real_probe, real_dir
     return out
 
@@ -1275,6 +1319,8 @@ def checks(extra=None):
                                  {"t": 30, "kind": "kill", "kills": 2, "count": 2},
                                  {"t": 45, "kind": "assist", "assists": 1, "count": 1}],
                          outages=[[30, 36]])
+    set_size_mib(old, 2)
+    set_size_mib(new, 12)
     linked = storage.insert_match(conn, {"player_name": "Me", "ended_at": f"{second + timedelta(seconds=118):%Y-%m-%d %H:%M:%S}",
                                          "placement": 3, "kills": 4, "damage": 1234, "mode": "pubs", "map": "残月",
                                          "legend": "班加罗尔"})
@@ -1292,9 +1338,15 @@ def checks(extra=None):
     out["列表：没有 .json 的（上次崩了拼回来的）标\"未完成\"、写\"没对上战绩\""] = "未完成" in oldest and "没对上战绩" in oldest
     out["列表：缩略图按需加载、先占好位置；上面写共多大、上限 30 GB"] = (
         'loading="lazy"' in cards[0] and 'width="480" height="270"' in cards[0] and "上限" in raw and "30 GB" in raw)
+    out["列表卡片：没有片段的两局显示各自占用的 12 MB 和 2 MB，读屏文案也包含大小，顶部合计 14 MB"] = (
+        len(cards) == 2 and card_has_size(cards[0], "12 MB") and card_has_size(cards[1], "2 MB")
+        and '共 <span class="num">14 MB</span>' in raw)
 
     rid = f"{new.parent.name}/{new.stem}"
     raw = client.get("/recordings/watch", query_string={"v": rid, "t": "61.5"}).get_data(as_text=True)
+    out["播放页顶部：当前整局录像的文件大小是 12 MB"] = (
+        re.search(r'<p class="note">[^\n]* · <span class="num">2:00</span> · <span class="num">12 MB</span></p>', raw)
+        is not None)
     marks = re.findall(r'<button type="button" class="rec-mark [^"]*"[^>]*>', raw)
     out["播放页：播放器不自动播放、先只读时长；网址带 t= 时从那一刻开始"] = (
         "<video" in raw and "autoplay" not in raw and 'preload="metadata"' in raw and 'data-start="61.5"' in raw)
