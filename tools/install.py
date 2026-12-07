@@ -11,6 +11,7 @@
 """
 
 import argparse
+import re
 import shutil
 import subprocess
 import sys
@@ -26,9 +27,10 @@ DIST = ROOT / "dist" / "Evo"
 
 
 def _ps_quote(value):
-    """PowerShell 单引号串里的转义：一个撇号写成两个。不转义的话，路径里带 `'`（Windows 文件名允许）
-    会把后面的内容当成命令执行（2026-12-06 查出来的）。"""
-    return str(value).replace("'", "''")
+    """PowerShell 单引号串里的转义：一个撇号写成两个。不转义的话，路径里带撇号（Windows 文件名允许）
+    会把后面的内容当成命令执行（2026-12-06 查出来的）。PowerShell 把弯撇号 ‘ ’ ‚ ‛（U+2018–U+201B）也当成单引号，
+    这四个也要写两遍（2026-12-07 补的：只转义 `'` 时，路径里带 `’` 照样建不出快捷方式、藏的命令照样执行）。"""
+    return re.sub("(['\u2018\u2019\u201a\u201b])", r"\1\1", str(value))
 
 
 def make_shortcut(link, target, folder):

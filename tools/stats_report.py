@@ -47,16 +47,18 @@ def query(statements, local):
 
 
 ESCAPE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[@-Z\\-_]")
-CONTROL = re.compile(r"[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
+# 看不见的字符：和 server/stats/feedback.js 的 INVISIBLE 同一份清单（统计服务器的 text() 引用的就是它；改了那边这里跟着改），
+# 再加上换行（打的是一行一行的表）。控制字符、C1 控制符、零宽、改文字方向的都在里面
+INVISIBLE = re.compile(r"[\x00-\x1f\x7f-\x9f\xad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]")
 
 
 def plain(text):
     """打印前去掉转义序列和控制字符（2026-12-06）：表里的传奇、段位、来源、版本号都是**玩家上报**的字符串，
     里面塞一个 ESC 序列就能清屏、改标题，甚至用 OSC52 往剪贴板里写东西；双向控制符还能把文字反过来显示。
-    先整段去转义序列（只去 ESC 会留下 "[2J]0;PWNED" 这种可见残渣），再扫剩下的控制字符。
+    先整段去转义序列（只去 ESC 会留下 "[2J]0;PWNED" 这种可见残渣），再去掉看不见的字符（INVISIBLE，和服务端同一份清单）。
     服务端（server/stats/worker.js 的 text()）已经会剥一遍，这里再兜一层——这个工具读的是线上库，
     也可能读到旧数据。"""
-    return CONTROL.sub("", ESCAPE.sub("", str(text)))
+    return INVISIBLE.sub("", ESCAPE.sub("", str(text)))
 
 
 def width(text):

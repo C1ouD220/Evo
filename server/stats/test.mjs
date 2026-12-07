@@ -253,6 +253,31 @@ check(Object.entries(aspects).every(([a, code]) => (a === "32:9" ? code === 400 
         `玩家上报的字符串里的控制字符（ESC、OSC、双向）存之前就剥掉了（${JSON.stringify(row)}）`);
 }
 
+// 剥的字符和反馈版同一份清单（feedback.js 的 INVISIBLE，2026-12-07）：C1 控制符（U+009B 是单字节的终端控制码开头）、
+// U+2060–U+2064、U+061C（也是改方向的）、字中间的 U+FEFF 也去掉；正常的传奇名、地图、版本号原样存
+{
+  const env4 = { DB: new FakeD1() };
+  const id = hex(32);
+  const [k1, k2] = [hex(20), hex(20)];
+  const res = await worker.fetch(new Request("https://stats.test/v1/report", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id, version: "0.8.4b", matches: [
+      { k: k1, day: "2026-12-07", version: "0.8\u009b.4b", mode: "\u061cranked", map: "世界\ufeff尽头",
+        legend: "恶\u009b\u0085灵", tier: "钻\u2060\u2061\u2062\u2063\u2064石", mates: ["探\u00ad路者", "\u009d幻象"] },
+      { k: k2, day: "2026-12-07", version: "0.8.4b", mode: "ranked", map: "World's Edge", legend: "Mad Maggie",
+        tier: "Apex 猎杀者", rp_source: "段位核对", mates: ["探路者", "恶灵"] },
+    ] }),
+  }), env4, {});
+  const got = (k) => env4.DB.rows("SELECT version, mode, map, legend, tier, rp_source, mate1, mate2 FROM matches WHERE k = ?", k)[0];
+  const [bad, good] = [got(k1), got(k2)];
+  check(res.status === 200 && bad && bad.version === "0.8.4b" && bad.mode === "ranked" && bad.map === "世界尽头"
+        && bad.legend === "恶灵" && bad.tier === "钻石" && bad.mate1 === "探路者" && bad.mate2 === "幻象",
+        `C1 控制符、U+2060–U+2064、U+061C、字中间的 U+FEFF、软连字符也剥掉了（${JSON.stringify(bad)}）`);
+  check(good && good.version === "0.8.4b" && good.mode === "ranked" && good.map === "World's Edge" && good.legend === "Mad Maggie"
+        && good.tier === "Apex 猎杀者" && good.rp_source === "段位核对" && good.mate1 === "探路者" && good.mate2 === "恶灵",
+        `正常的传奇名、段位、地图、版本号原样存（${JSON.stringify(good)}）`);
+}
+
 // ---------- 每天的电脑和使用情况（profile、daily，2026-11-30）：daily 表一人一天一行，各改各的列，不影响汇总 ----------
 {
   const env2 = { DB: new FakeD1() };
