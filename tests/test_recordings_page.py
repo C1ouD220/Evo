@@ -958,11 +958,13 @@ def settings_checks(client, token, base):
 
         rules = recorder.load_rules()
         line = panel_recordings.estimate(rules, (2560, 1440), "1080p", 60, "best", "h264", 30)
-        out[f"估一局多大：1080p 60 帧很高约 12 Mbps、一局 1.7 GB、30 GB 存 17 局（{line}）"] = (
-            "1920 × 1080" in line and "约 12.4 Mbps" in line and "约 1.7 GB" in line and "约 17 局" in line)
+        out[f"估一局多大：1080p 60 帧很高约 12 Mbps、一局 1.7 GB、30 GB 存 17 局；写着现在的硬盘上限和按当前画质能存几局（{line}）"] = (
+            "1920 × 1080" in line and "约 12.4 Mbps" in line and "约 1.7 GB" in line
+            and "你现在的硬盘上限 30 GB" in line and "按当前画质约能存 17 局" in line)
         line = panel_recordings.estimate(rules, (2560, 1440), "1080p", 60, "standard", "h264", 30)
         out[f"默认那一档（1080p 60 帧标准）约 5.6 Mbps、一局约 800 MB、30 GB 存 38 局（{line}）"] = (
-            "约 5.6 Mbps" in line and "约 801 MB" in line and "约 38 局" in line)
+            "约 5.6 Mbps" in line and "约 801 MB" in line
+            and "你现在的硬盘上限 30 GB" in line and "按当前画质约能存 38 局" in line)
         table = json.loads(re.findall(r"data-estimates='([^']*)'", box)[0].replace("&#34;", '"')) if "data-estimates" in box else {}
         out[f"每种组合都先算好了（{len(table)} 种，加上自定义的每种码率），页面上改选项时换那一行"] = (
             len(table) == len(rules["sizes"]) * len(rules["fps"]) * len(rules["bits_per_pixel"]) * len(rules["encoders"])
@@ -1115,9 +1117,10 @@ def settings_checks(client, token, base):
         out[f"硬盘上限：不到 1、不是数、太大都不保存（{results['0.5']}）"] = (
             all(r.startswith("alert:没保存") for r in results.values()) and app_settings.get("recording_limit_gb") is None)
         box, said = note(client, "/settings/recording/limit", {"gb": "50"}, token)
-        out[f"硬盘上限填 50：存成 50（{said}），框里是 50，写着现在几个录像、多大"] = (
+        want_limit_line = panel_recordings.estimate(recorder.load_rules(), (1920, 1080), "720p", 30, "small", "h264", 50)
+        out[f"硬盘上限填 50：存成 50（{said}），框里是 50，写着现在几个录像、多大，估算跟着写 50 GB 能存几局"] = (
             app_settings.get("recording_limit_gb") == 50 and said == "status:保存了" and 'value="50"' in box
-            and "2</span> 个录像" in box)
+            and "2</span> 个录像" in box and "你现在的硬盘上限 50 GB" in box and want_limit_line in box)
 
         box, said = note(client, "/settings/recording/folder", {"folder": "录像"}, token)
         out[f"保存位置不是完整路径：不保存，\"更改保存位置\"展开着，填的留在框里，原因写在框下面（{said}）"] = (

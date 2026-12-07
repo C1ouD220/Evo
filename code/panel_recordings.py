@@ -688,7 +688,8 @@ def estimate(rules, native, size, fps, quality, codec, limit, kbps=None):
     per_match = rate / 8 * MATCH_MINUTES * 60
     keep = int(limit * 2 ** 30 // per_match)
     head = f"按 {rate // 1000} kbps 算" if quality == recorder.CUSTOM else f"按 {width} × {height} 算约 {rate / 1e6:.1f} Mbps"
-    return f"{head}，一局（{MATCH_MINUTES} 分钟）约 {size_text(per_match)}，{limit:g} GB 能存约 {keep} 局"
+    return (f"{head}，一局（{MATCH_MINUTES} 分钟）约 {size_text(per_match)}；"
+            f"你现在的硬盘上限 {limit:g} GB，按当前画质约能存 {keep} 局")
 
 
 def quality_labels(rules, native, size, fps, codec):
