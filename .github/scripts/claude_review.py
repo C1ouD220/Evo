@@ -141,9 +141,8 @@ def build_prompt(
 5. 数据库：只加列、加表；改了表结构要把 SCHEMA_VERSION 加 1，并在 MIGRATIONS 里写怎么升级
 6. 安全：pywebview 暴露给页面的函数、打开链接或程序、subprocess、下载和一键更新、新的联网地址（隐私说明要跟着改）；
    改了 .github/workflows/、.github/scripts/、tools/release.py、tools/publish.py 的格外仔细
-7. 仓库：没带进截图、数据库、别的玩家的名字和 ID、密钥、miniprogram/；文件放对文件夹；code/ 不 import tests/；
-   加、删、改名文件要在 tools/code_map.py 的 SECTIONS 里分组并重新生成 docs/代码地图.md
-8. 改了模型（识别、config/）：docs/模型流程.drawio、docs/对局全流程图.md 要跟着改
+7. 仓库：没带进截图、数据库、别的玩家的名字和 ID、密钥、miniprogram/；文件放对文件夹；code/ 不 import tests/
+8. 改了模型（识别、config/）：docs/对局全流程图.md 要跟着改
 9. 普通 bug：逻辑错误、边界情况、异常处理、Windows 路径和编码
 只报真问题：拿不准的写成疑问；不挑代码风格；CI 已经提示过的（PR 标题格式、红线 API 扫描、YAML 校验）不重复。
 

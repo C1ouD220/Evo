@@ -1,4 +1,4 @@
-"""云备份（2026-12-01，账户系统第一版，见 claude/todo.md"账户系统（Evo 账户）"）：登录了 Evo 账户（account.py），
+"""云备份（2026-12-01，账户系统第一版）：登录了 Evo 账户（account.py），
 就把整个数据库压缩以后传到账户服务器（server/account/worker.js），换电脑、重装以后能拿回来。没登录一个请求都不发。
 
 - 第一版是"整个数据库备份、换电脑时恢复"（用户点头的计划）。两台电脑自动来回同步（一局一局同步）不做（用户 12-01 说没兴趣）
@@ -7,7 +7,8 @@
 - 传什么：一个 tar.gz，里面是 evo.db（SQLite 自己的备份功能复制的，正在写也不会复制到写了一半的）和 extras.json
   （存在 settings.json、不在数据库里的：游戏账号的展示名、"打开 Evo 时先看"），恢复时一起放回。不传截图、录像、日志、设置
 - 有没有变：记下上次传的那份的 SHA-256（settings.json 的 backup_last），一样就不传
-- 服务器上每台电脑每天留一份、只留最近 7 份；按设备编号分开（account.device_id），恢复时选哪台电脑的
+- 服务器上每台电脑每天留一份、只留最近 7 份；按设备编号分开（account.device_id：登录时也存进了 account_login.bin，
+  所以 settings.json 里的编号丢了、重装以后也照样是对得上的那一个，不用重新收验证码），恢复时选哪台电脑的
 - 恢复（账户页"从云端恢复…"）：下载 → 解开 → 核对（SQLite 打得开、完整性检查通过、有对局表）→ 先把这台电脑现在的数据库
   另存一份（evo.db.bak-restore-时间）→ 用 SQLite 的备份功能把下载的那份整个写进现在的数据库（不换文件，托盘和窗口开着的连接照样能用）
   → 放回展示名。Apex 开着时不能恢复（记录程序可能正在写）
@@ -101,7 +102,7 @@ def backup_now(force=False, db_path=DB_PATH):
     if len(data) > MAX_ARCHIVE:
         raise AccountError(account.ERRORS["too_big"], code="too_big")
     reply = account.call("PUT", "/v1/backup", data=data, timeout=UPLOAD_TIMEOUT, headers={
-        "Content-Type": "application/gzip", "X-Evo-Device": account.device_id(),
+        "Content-Type": "application/gzip", "X-Evo-Device": account.device_id(),  # 登录时存进 account_login.bin 的那一个
         "X-Evo-Label": urllib.parse.quote(account.device_label()), "X-Evo-Matches": str(info["matches"]),
         "X-Evo-Last": str(info["last"])[:32], "X-Evo-Version": storage.APP_VERSION, "X-Evo-Schema": str(info["schema"])})
     app_settings.set_value(LAST_KEY, {"hash": info["hash"], "at": datetime.now().isoformat(timespec="seconds"),

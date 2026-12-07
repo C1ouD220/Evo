@@ -1,10 +1,12 @@
-"""记录程序（live_collect）存总结页截图存不下时怎么办：这一局照样记着，不连累记录进程。
+"""记录程序（live_collect）存总结页：截图存不下时这一局照样记着、不连累记录进程；补全过的局读队友用哪一帧。
 
 - 第一次存一局时截图存不下（磁盘满，OSError 28，用 mock.patch("live_collect.save_png") 模拟）：
   这一局照样入库、各项读数照样存，evidence_path 换成空（不然战绩页按它去找一个不存在的文件，显示坏图标）
 - 同一页又读到、补全数字时（只有没读全的局才会走到这里，见 SummaryWatcher._upgrade_if_same_page）
   补的那张截图也存不下：补上的名次照样写进库、编号不变、不多存一局，异常不再冲出主循环
 - 截图没存下时把写了一半的文件删掉，磁盘上不留一个坏图标
+- 补全过的局读队友、名字（catch_up）：先读补全时那一帧，先前存下的那一帧当 fallback 补没读准的项（2026-12-06）；
+  没补全过的局只读存下的那一帧；补全前已经读过队友的局不再重读。用真截图读的那一半在 test_teammates.py
 
 直接调 SummaryWatcher 存一局（假的引擎、假的 PostMatch），不读真截图：维护者电脑上没有 captures/ 也能跑。
 
@@ -47,8 +49,8 @@ class FakePost:
     def on_summary_mode(self, *args, **kwargs):
         pass
 
-    def on_summary_later(self, *args, **kwargs):
-        pass
+    def on_summary_later(self, match_id, when, mates, name, champion):
+        self.later = (match_id, mates, name)
 
 
 def read(name, label, value):
@@ -70,14 +72,78 @@ def results(placement=8, squad=3, kills=3, damage=688, survival="16:03", revives
     }
 
 
-def watcher(name):
+def watcher(name, names=None):
     """一个往临时文件夹里记的 SummaryWatcher → (watcher, 数据库连接, 假 PostMatch, 日志列表)。"""
     folder = DATA_DIR / "live-collect-test" / name
     folder.mkdir(parents=True, exist_ok=True)
     conn = storage.connect(folder / "test.db")
     log = []
     post = FakePost()
-    return live_collect.SummaryWatcher(None, {}, conn, post, folder, log.append, 10.0), conn, post, log
+    return live_collect.SummaryWatcher(None, {}, conn, post, folder, log.append, 10.0, names), conn, post, log
+
+
+OLD, NEW = np.full((40, 40, 3), 1, np.uint8), np.full((40, 40, 3), 2, np.uint8)  # 先存下的那一帧、补全时那一帧
+
+
+class FakeNames:
+    """假的读名字（PlayerNameReader）：只在 known 那一帧上读得到（按像素认帧：存下时会复制一份）；记下在哪几帧上读过。"""
+
+    def __init__(self, known):
+        self.known, self.read_on = int(known[0, 0, 0]), []
+
+    def read(self, frame, kind):
+        self.read_on.append(int(frame[0, 0, 0]))
+        return ("自己", 1.0) if self.read_on[-1] == self.known else None
+
+
+def mates_spy():
+    """替换 live_collect.read_teammates：记下每次读的是哪一帧、fallback 是哪一帧（没有记 None）。"""
+    calls = []
+
+    def fake(engine, frame, cfg, mode=None, fallback=None):
+        calls.append((int(frame[0, 0, 0]), None if fallback is None else int(fallback[0, 0, 0])))
+        return []
+    return calls, fake
+
+
+def newer_frame_checks():
+    """补全过的局：读队友、名字时先读补全时那一帧，先前那一帧补没读准的。"""
+    out = {}
+    # 补全过：第一次名次没滑进来就切走，4 秒后切回来补全；补全时那一帧上自己的名字没读到（只在先前那一帧上读得到）
+    names = FakeNames(known=OLD)
+    shot, conn, post, log = watcher("newer-frame", names)
+    calls, fake = mates_spy()
+    with mock.patch("live_collect.read_teammates", fake):
+        shot._record(results(placement=None), ["名次：没读到（OCR 原文：无）"], OLD, WHEN)
+        shot._record(results(), [], NEW, WHEN + timedelta(seconds=4))
+        shot.catch_up()
+    out["补全过的局：读队友用补全时那一帧，先前那一帧当 fallback 补没读准的项"] = calls == [(2, 1)]
+    out[f"补全过的局：名字先读补全时那一帧，没读到再读先前那一帧（读过 {names.read_on}）"] = (
+        names.read_on == [2, 1] and post.later[2] == "自己" and shot.name_reads == 2)
+    conn.close()
+
+    # 没补全过：只读存下的那一帧，名字读到了就不再读别的
+    names = FakeNames(known=OLD)
+    shot, conn, post, log = watcher("no-upgrade", names)
+    calls, fake = mates_spy()
+    with mock.patch("live_collect.read_teammates", fake):
+        shot._record(results(), [], OLD, WHEN)
+        shot.catch_up()
+    out["没补全过的局：只读存下的那一帧，没有 fallback"] = calls == [(1, None)]
+    out["没补全过的局：名字只读一次"] = names.read_on == [1] and shot.name_reads == 1
+    conn.close()
+
+    # 补全前已经读过队友（比如回过大厅又在大厅里打开这一局）：补全不会让它再读一次
+    shot, conn, post, log = watcher("already-read")
+    calls, fake = mates_spy()
+    with mock.patch("live_collect.read_teammates", fake):
+        shot._record(results(placement=None), ["名次：没读到（OCR 原文：无）"], OLD, WHEN)
+        shot.catch_up()
+        shot._record(results(), [], NEW, WHEN + timedelta(seconds=4))
+        shot.catch_up()
+    out["补全前已经读过队友的局：补全以后不再重读"] = calls == [(1, None)] and post.upgraded == post.saved
+    conn.close()
+    return out
 
 
 def disk_full_checks():
@@ -132,8 +198,8 @@ def catch_up_checks():
 
 
 def main():
-    print("记录程序存截图存不下（总结页先入库）")
-    return report({**disk_full_checks(), **catch_up_checks()})
+    print("记录程序存截图存不下（总结页先入库）；补全过的局读队友用哪一帧")
+    return report({**disk_full_checks(), **catch_up_checks(), **newer_frame_checks()})
 
 
 if __name__ == "__main__":

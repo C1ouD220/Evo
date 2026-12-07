@@ -4,7 +4,7 @@
 录一局的不在这里：录制策略"Evo"用 Evo 带的精简 OBS 录（obs_engine.EmbeddedRecording，2026-11-30 起），"OBS"用玩家自己的 OBS 录
 （obs_control.ObsRecording）。0.7.0–0.7.6 Evo 自己用 ffmpeg 抓画面（Windows Graphics Capture / 桌面复制）、显卡编码、分段写、
 拼 MP4（recorder.Recording），2026-11-30 用户定了换成内置 OBS 以后删掉了（A 卡、驱动版本、5060 这些兼容性问题交给 OBS），
-做法和踩过的坑在 git 历史和 docs/录屏实测.md 里。ffmpeg.exe 照旧带着（tools/build_ffmpeg.py 编的精简版）：转 MP4、剪高光、截缩略图。
+做法和踩过的坑在 git 历史里。ffmpeg.exe 照旧带着（tools/build_ffmpeg.py 编的精简版）：转 MP4、剪高光、截缩略图。
 """
 
 import ctypes
@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from contextlib import contextmanager
 from ctypes import wintypes
 from dataclasses import dataclass
@@ -35,7 +36,17 @@ CUSTOM = "custom"  # 画质"自定义"：按玩家选的码率（kbps）录（20
 # 录到一半的（obs_engine.TEMP_DIR_NAME），_recording 是 0.7.6 以前 Evo 自己录时的分段。录像都在"年-月"的文件夹里
 TEMP_PREFIX = "_"
 KEEP_KIND = "edit"  # 旁边 .json 的 highlight.kind 是它的录像（快速剪辑，highlights.save_edit）超过上限时不自动删（kept）
+HIGHLIGHT_DIR = "highlights"
+MONTH_DIR = re.compile(r"[0-9]{4}-[0-9]{2}")
+PATH_COMPONENT = re.compile(r'[^\\/:*?"<>|\x00-\x1f]+')
+CLIP_NAMES = {  # 生成片段的文件名；.json 损坏时也用这些名称找回所属的整局。
+    "kill": "击杀", "knock": "击倒", "assist_knock": "助攻击倒", "assist": "助攻", "champion": "冠军",
+    "knocked": "倒地", "revived": "被扶起", "respawned": "被复活", "dead": "成盒",
+}
+EDIT_NAME = "剪辑"
+CLIP_SUFFIX = re.compile(r"_(" + "|".join(map(re.escape, (*CLIP_NAMES.values(), EDIT_NAME))) + r")[1-9][0-9]*$")
 CREATE_NO_WINDOW = 0x08000000
+SIDECAR_TRIES, SIDECAR_WAIT = 4, 0.02  # 换 .json 时碰到别人正在读它：隔 20 毫秒再试，最多 4 次（见 _replace）
 
 
 def load_rules():
@@ -279,12 +290,40 @@ def is_hidden(path):
 
 def write_sidecar(video, meta):
     """写录像旁边同名的 .json（事件、选项……），写完设成隐藏（#12）。已经是隐藏的先去掉隐藏再写：Windows 上覆盖写
-    一个隐藏文件会被拒绝（PermissionError）。返回 .json 的路径。"""
+    一个隐藏文件会被拒绝（PermissionError）。返回 .json 的路径。
+
+    先写 `.json.tmp` 再换过去（2026-12-06）：写到一半被杀、断电，不会留下一个截断的 .json——那样这一局录像在录像页里
+    没有事件、没有名次和传奇，剪不了高光，"按条件保留"也判不了。"""
     path = Path(video).with_suffix(".json")
     set_hidden(path, False)
-    path.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+    temp = path.with_name(path.name + ".tmp")
+    try:
+        temp.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+        _replace(temp, path)  # 换过去的是个新文件，隐藏属性要在换完以后重设
+    except OSError:
+        temp.unlink(missing_ok=True)  # 换不过去：别把写了一半的 .tmp 留在录像文件夹里
+        # 原来那个 .json 别因为这次失败变成可见的（复核 2026-12-06）；设不回去也照样抛出原来那个异常
+        try:
+            set_hidden(path, True)
+        except OSError:
+            pass
+        raise
     set_hidden(path, True)
     return path
+
+
+def _replace(temp, path, tries=SIDECAR_TRIES, wait=SIDECAR_WAIT):
+    """把 temp 换到 path 上（os.replace）。别人正打开着 path 读（录像页、资源管理器、记录程序自己在读另一局的 .json）
+    时 Windows 上 os.replace 抛 PermissionError，以前直接把 add_events 带崩、记录程序整个停下（2026-12-06 维护者
+    反映的）；隔 20 毫秒再试，最多 4 次。还是不行就抛出去，由调用方决定（add_events 接住、记一行日志）。"""
+    for attempt in range(1, tries + 1):
+        try:
+            os.replace(temp, path)
+            return
+        except PermissionError:
+            if attempt >= tries:
+                raise
+            time.sleep(wait)
 
 
 def hide_sidecars(videos):
@@ -362,18 +401,51 @@ class RecordingUnavailable(Exception):
 
 
 def video_files(out_dir):
-    """录像文件夹里的录像（年-月文件夹里的 MP4）：不算 _ 开头的临时文件夹（内置 OBS 正在录的、以前没拼完的分段）。"""
-    return [p for p in Path(out_dir).glob("*/*.mp4") if not p.parent.name.startswith(TEMP_PREFIX)]
+    """录像文件夹里的录像：按月份分的文件夹（年-月）里的整局录像，和「highlights」文件夹（和月份文件夹同级）里的片段
+    ——都是一层子文件夹，下面这个遍历两处都看得到（2026-12-06 加了「highlights」文件夹）。不算 _ 开头的临时文件夹
+    （内置 OBS 正在录的、以前没拼完的分段）。"""
+    root = Path(out_dir).resolve()
+    return [video for parent in Path(out_dir).glob("*")
+            if not parent.name.startswith(TEMP_PREFIX) and parent.resolve() == root / parent.name
+            for video in parent.glob("*.mp4")]
 
 
 def group_path(video, meta):
-    """一局的整局录像路径。高光的 highlight.of 只接受同一月份文件夹里的 MP4 文件名。"""
+    """一局的整局路径。旧片段和整局同目录，新片段用安全的 highlight.of_dir 指向整局的文件夹。"""
     video = Path(video)
     highlight = meta.get("highlight") if isinstance(meta, dict) else None
-    name = highlight.get("of") if isinstance(highlight, dict) else None
-    if isinstance(name, str) and re.fullmatch(r'[^\\/:*?"<>|\x00-\x1f]+\.mp4', name, re.IGNORECASE):
-        return video.with_name(name)
-    return video
+    if not isinstance(highlight, dict):
+        return video
+    name = highlight.get("of")
+    if not isinstance(name, str) or not PATH_COMPONENT.fullmatch(name) or Path(name).suffix.lower() != ".mp4":
+        return video
+    if "of_dir" not in highlight:
+        return video.with_name(name) if video.parent.name.lower() != HIGHLIGHT_DIR else video
+    parent = _group_folder(video, highlight["of_dir"])
+    return parent / name if parent is not None else video
+
+
+def _group_folder(video, name):
+    if (not isinstance(name, str) or not PATH_COMPONENT.fullmatch(name) or name.endswith((".", " "))
+            or name.startswith(TEMP_PREFIX) or name.lower() == HIGHLIGHT_DIR):
+        return None
+    base = video.parent.parent
+    if video.parent.name.lower() == HIGHLIGHT_DIR and name == base.name and not MONTH_DIR.fullmatch(name):
+        return base  # 手动放在月份文件夹之外的整局，片段放在旁边的 highlights。
+    parent = base / name
+    return parent if parent.resolve().parent == base.resolve() else None
+
+
+def filename_group(video):
+    """旁注读不出归属时，用 Evo 生成片段的名字推回整局和片段类型。"""
+    suffix = CLIP_SUFFIX.search(video.stem)
+    if suffix is None:
+        return video, None
+    stem = video.stem[:suffix.start()]
+    parent = video.parent
+    if parent.name.lower() == HIGHLIGHT_DIR:
+        parent = _group_folder(video, stem[:7]) if MONTH_DIR.fullmatch(stem[:7]) else None
+    return (parent / (stem + ".mp4") if parent is not None else video), suffix[1]
 
 
 def is_favorite(full):
@@ -416,22 +488,49 @@ def library_lock(video):
 
 
 def kept(video):
-    """超过上限时保留已收藏的整局和片段、快速剪辑，以及暂时无法确认归属的录像。"""
+    """超过上限时保留已收藏的整局和片段，以及快速剪辑。"""
+    favorite, edit, _ = _protection(Path(video))
+    return favorite or edit
+
+
+def _protection(video):
+    """返回收藏、快速剪辑、是否遇到异常的 .json。读取收藏标记失败时由调用方决定。"""
+    bad = False
     try:
-        meta = json.loads(Path(video).with_suffix(".json").read_text(encoding="utf-8"))
+        meta = json.loads(video.with_suffix(".json").read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return is_favorite(video)
+        meta = None
     except (OSError, ValueError):
-        return True
-    if not isinstance(meta, dict):
-        return True
-    hl = meta.get("highlight")
-    if hl is None:
-        return is_favorite(video)
-    if not isinstance(hl, dict) or hl.get("kind") == KEEP_KIND:
-        return True
+        meta, bad = None, True
+    else:
+        bad = not isinstance(meta, dict)
+    hl = meta.get("highlight") if isinstance(meta, dict) else None
+    edit = isinstance(hl, dict) and hl.get("kind") == KEEP_KIND
     group = group_path(video, meta)
-    return group == Path(video) or is_favorite(group)
+    if group != video:
+        return is_favorite(video) or is_favorite(group), edit, bad
+    group, kind = filename_group(video)
+    edit = edit or kind == EDIT_NAME
+    bad = bad or hl is not None or kind is not None or video.parent.name.lower() == HIGHLIGHT_DIR
+    return is_favorite(video) or (group != video and is_favorite(group)), edit, bad
+
+
+def protected_usage(videos):
+    """收藏和免清理所占的字节数；同一个 MP4 既收藏又是快速剪辑时只计一次。"""
+    favorites = protected = 0
+    for video in videos:
+        video = Path(video)
+        try:
+            favorite, edit, _ = _protection(video)
+            if not (favorite or edit):
+                continue
+            size = video.stat().st_size
+        except OSError:
+            continue
+        protected += size
+        if favorite:
+            favorites += size
+    return favorites, protected
 
 
 def enforce_limit(out_dir, max_bytes, log=print):
@@ -440,13 +539,20 @@ def enforce_limit(out_dir, max_bytes, log=print):
     videos = sorted(video_files(out_dir), key=lambda p: p.stat().st_mtime)
     hide_sidecars(videos)  # 以前录的旁边的 .json、.jpg 也藏起来（#12）
     total = sum(p.stat().st_size for p in videos)
-    removed, stuck = [], []
+    protected = 0
+    removed, stuck, unreadable = [], [], []
     for video in videos:
-        if total <= max_bytes:
+        if total < max_bytes:
             break
         try:
             with library_lock(video):
-                if kept(video):
+                favorite, edit, bad = _protection(video)
+                if bad:
+                    unreadable.append(video.name)
+                if favorite or edit:
+                    protected += video.stat().st_size
+                    continue
+                if total == max_bytes:
                     continue
                 size = video.stat().st_size
                 video.unlink()
@@ -467,4 +573,9 @@ def enforce_limit(out_dir, max_bytes, log=print):
         log(f"录像：{len(stuck)} 个删不掉（录像目录可能正忙，或文件正在播放），跳过、下次再删：{'；'.join(stuck[:2])}{more}")
     if removed:
         log(f"录像：超过上限 {max_bytes / 2 ** 30:.0f} GB，删掉最旧的 {len(removed)} 个")
+    if unreadable:
+        log(f"录像：{len(unreadable)} 个录像的 .json 读不到或归属不正确，按文件名检查收藏和剪辑：{'；'.join(unreadable[:2])}")
+    if protected and protected >= max_bytes:
+        log(f"录像：收藏和快速剪辑共 {protected / 2 ** 30:.1f} GB，已达到硬盘上限，"
+            "新录的未收藏录像可能被清理。可调大上限或取消部分收藏。")
     return removed

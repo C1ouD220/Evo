@@ -399,6 +399,10 @@ class _QueueStatus(dict):
 
 def collect_process(stop, queue):
     """子程序的入口：在单独的进程里截屏、识别、记录。游戏关掉后整个进程退出，识别模型占的内存全部还给系统。"""
+    # numpy 用的 OpenBLAS 一加载就给每个 CPU 线程预订约 32 MB（16 线程约 500 MB 提交的内存，从来不用）；
+    # 识别用不到它的多线程（OpenCV、onnxruntime 也都只用 1 个线程），限成 1 个。
+    # 它只在第一次加载 numpy 时读这个变量，所以要在 import live_collect 之前设。
+    os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
     try:
         import live_collect
         from capture import NeedRestart
@@ -529,9 +533,15 @@ class Recorder:
     def _stop_collect(self):
         if self._recording():
             self._stop.set()
-            self._proc.join(timeout=60)  # 等它把没存完的局存好再退出
+            # 等它把没存完的局存好再退出。以前只等 60 秒就强杀，正好把"转 MP4、剪高光"砍在半路，
+            # 留下 .part 或半截 MP4（2026-12-06 改成 300 秒）。
+            # 但自动审查提醒：一键更新那边 `updater.OLD_EXIT_WAIT = 120`——新版本最多等旧 Evo 退出 120 秒，
+            # 这里要真等到 300 秒，安装会被判超时。所以改成 100 秒：比原来的 60 秒多留 40 秒给合成和剪辑，
+            # 又不越过 120 秒那条线。要真想等满子程序的 300 秒，得先把 OLD_EXIT_WAIT 一起调大——
+            # 那会让"点安装要等好几分钟"，是产品决定，留给维护者定
+            self._proc.join(timeout=100)
             if self._proc.is_alive():
-                self.log("记录子程序 60 秒内没有停下，强制结束")
+                self.log("记录子程序 100 秒内没有停下（可能还在转 MP4 或剪高光），强制结束")
                 self._proc.terminate()
 
     def _set_state(self, state):
@@ -593,6 +603,9 @@ class PanelServer:
             if self._window is not None and self._window.is_alive():
                 self._focus.set()  # 已经开着：调到最前面
                 return url
+            import notice_center  # 新开窗口（不是调到前面）：窗口画的第一页弹公告卡片（2026-12-07 用户定的）
+
+            notice_center.request_open()
             if self._no_webview2 and not webview2.available():  # 用户后来自己装好了，就照常打开窗口
                 webbrowser.open(url)
                 return url

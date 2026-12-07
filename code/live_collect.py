@@ -1,4 +1,4 @@
-"""实战采集（模型的主循环）：打游戏时在后台运行，按画面识别、记录每一局。流程图见 docs/模型流程.drawio，
+"""实战采集（模型的主循环）：打游戏时在后台运行，按画面识别、记录每一局。流程和
 规则见 docs/对局全流程图.md。
 
 只截屏，不碰游戏（唯一的例外：读 Apex 自己的视频设置文件，知道游戏画面是 16:9、16:10、4:3 还是 5:4；文件里的只当初值，
@@ -49,6 +49,7 @@ dxcam 自己的警告也写进日志；截屏出错时同一种错 1 分钟只�
 import argparse
 import gc
 import time
+import traceback
 from datetime import datetime
 from pathlib import Path
 from time import perf_counter, process_time  # 单独导入：测试会把本文件的 time 换成假时钟，这两个仍是真的
@@ -162,7 +163,8 @@ class SummaryWatcher:
     数字停住了，第二张几乎不用读，名次滑进来时只重读名次那几项。
     存下时只读自己的数据（2026-11-01 用户同意）：两名队友、自己的名字、顶部是不是"捍卫者"先把截图留在内存里，
     回到大厅、下一局开局时再读（catch_up）。笔记本上读这些要 5–7 秒，读的时候不截图，玩家翻到经验值页、
-    离开都截不到（经验值页最后一帧还在动画里，RP 明细读不全，见 docs/识别经验.md）。"""
+    离开都截不到（经验值页最后一帧还在动画里，RP 明细读不全，见 docs/识别经验.md）。
+    补全过的局，留在内存里的换成补全时那一帧，先前那一帧也留着：没读准的队友项、名字再拿它补（_use_newer_frame）。"""
 
     def __init__(self, engine, cfg, conn, post, run_dir, log, timeout, names=None, on_read=None):
         """on_read(时间)：关键项读全、连续两次相同时调用（总结页读完了的提示音）；没读全就离开、等太久都不调用。"""
@@ -181,7 +183,9 @@ class SummaryWatcher:
         self.last_saved_image = None  # 这一局总结页截图的位置（补全时换成新读到的这一张，位置和名字不变）
         self.last_saved_partial = False  # 这一局存下时读数有问题（待确认），很快又读到同一张时要补全
         self.last_saved_mode = None  # 这一局存下时认出的轮换玩法（补全时它的末几项照旧不写，见 modes.is_rotational）
-        self.later = []  # 存下了、还没读队友和名字的总结页（编号、截图、时间、每一项上次读的那一小块、要不要看"捍卫者"）
+        # 存下了、还没读队友和名字的总结页（编号、截图、时间、每一项上次读的那一小块、要不要看"捍卫者"；
+        # 补全过的还有 fallback：先前那一帧）
+        self.later = []
 
     @property
     def waiting(self):
@@ -242,17 +246,22 @@ class SummaryWatcher:
         回到大厅、下一局开局、对局中认出了新的一局、停止记录时调用，要在对局中的数据交给 PostMatch 之前（队友要和它对上）。"""
         while self.later:
             job = self.later.pop(0)
-            frame, when = job["frame"], job["when"]
+            frame, when, fallback = job["frame"], job["when"], job.get("fallback")
             row = storage.get_match(self.conn, job["match_id"])
             if row is None:
                 continue
-            mates = read_teammates(self.engine, frame, self.cfg, row["mode"])  # 读不准的项留空，不因为队友标待确认
+            # 读不准的项留空，不因为队友标待确认；补全过的局先读补全时那一帧，没读准的项再拿先前那一帧补
+            mates = read_teammates(self.engine, frame, self.cfg, row["mode"], fallback=fallback)
             for mate in mates:
                 self.log(f"           队友 {describe(mate)}")
             name = None
             if self.names is not None:
-                self.name_reads += 1
-                found = self.names.read(frame, "summary")
+                found = None
+                for shot in (frame, fallback):
+                    if shot is None or found:
+                        continue
+                    self.name_reads += 1
+                    found = self.names.read(shot, "summary")
                 name = found[0] if found else None
             champion = job["banner"] and is_champion(self.engine, frame, self.cfg, job["memo"])
             self.post.on_summary_later(job["match_id"], when, mates, name, champion)
@@ -359,6 +368,7 @@ class SummaryWatcher:
             fields = summary_to_match(merged, problems, None, self.last_saved_image if shot_kept else None, mode, skip)
             del fields["ended_at"]
             fields.pop("mode", None)
+            self._use_newer_frame(frame)
         else:
             merged, values = self.last_saved_results, self.last_saved
             fields = dict.fromkeys(skip)
@@ -380,6 +390,18 @@ class SummaryWatcher:
                 self.log(f"           ⚠ {p}")
             self.post.on_summary_upgraded(self.last_saved_id, values, when)
         return True
+
+    def _use_newer_frame(self, frame):
+        """补全了同一局（_upgrade_if_same_page）：还没读的队友、名字改用补全时这一帧，先前那一帧留着补没读准的项。
+        起因（2026-12-06，一位玩家 12-05 的日志）：没读全就切走时存下的那一帧上，左边队友的击杀/助攻/击倒没读准
+        （切页的动画，或者卡片背景上飘动的彩带挡着）；4 秒后切回来补全了名次、截图也换了，队友却照旧从先前那一帧读，
+        这一栏留空。
+        只留两帧（这一帧和上一帧，2560×1440 的一帧约 11 MB），读完队友就丢；已经读过队友的局（回过大厅等）不再重读。"""
+        for job in self.later:
+            if job["match_id"] == self.last_saved_id:
+                job["fallback"], job["frame"] = job["frame"], frame.copy()
+                if self.visit is not None:  # "捍卫者"那一块也按这一帧看：沿用这一次停留里读过的小块
+                    job["memo"] = self.visit["memo"]
 
     def _record_best(self, note):
         """数字没等到读全：用这次停留里读得最全的一次存下（会标记待确认）。
@@ -1253,22 +1275,38 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
         log("已手动停止。")
     finally:
         now = datetime.now()
-        summary.finish()
-        summary.catch_up()
-        in_match.stop(now)
-        recording.close()  # 还在录的拼完，等后台拼 MP4 做完
-        other.leave()
-        post.finish()
-        pool.close()  # 素材池：等后台把对局中的截图写完
-        meter.finish(total())
-        aspect.reset()
-        seasons.stop(now)
-        speed.stop()
-        camera.release()
-        dx_warnings.detach()
-        conn.close()
+
+        def step(what, action):
+            """收尾时一步出错不能把后面全跳过（2026-12-06）：以前是一条线串下来的，`summary.finish()` 一抛，
+            后面的停录像、交数据、关数据库全被跳过——内置 OBS 停不下来、这一局的右上角数据也没交出去。
+            日志里带上 traceback（维护者的要求）：只知道"哪个名字出错"看不出是哪一行。"""
+            try:
+                return action()
+            except Exception as e:  # noqa: BLE001
+                log(f"收尾：{what}出错（{e!r}），接着收别的\n{traceback.format_exc().rstrip()}")
+                return None
+
+        # 收尾的顺序（2026-12-06 维护者定的）：先把这一局的战绩存下来，最后才停录像、拼 MP4。
+        # 存战绩的几步都很快（读总结页、交一局的数据）；停录像最慢——等后台拼 MP4、剪高光，还要把没读完的击杀那一行
+        # 读出来（最多 close_seconds 秒）。托盘到点就强杀记录程序（evo_app.Recorder._stop_collect 等 100 秒），
+        # 录像放最前面的话，最后一局的战绩还没交出去就被砍掉了。维护者模拟过一次：录像在前存下 0 局，改到这个顺序
+        # 以后和 main 一样存下 1 局。录像多录这零点几秒不影响什么（多录的尾巴本来就会被剪掉）
+        step("收总结页", summary.finish)
+        step("补读总结页", summary.catch_up)
+        step("收对局中那一局", lambda: in_match.stop(now))
+        step("收大厅、经验值页", other.leave)
+        step("交这一局的数据", post.finish)
+        step("停录像、拼 MP4", recording.close)  # 最慢的一步放在战绩之后：强杀时先保战绩
+        step("收素材池", pool.close)
+        step("收占用统计", lambda: meter.finish(total()))
+        step("收游戏画面比例", aspect.reset)
+        step("收赛季", lambda: seasons.stop(now))
+        step("收速度", speed.stop)
+        step("关截屏", camera.release)
+        step("摘掉 dxcam 的日志", dx_warnings.detach)
+        step("关数据库", conn.close)
         left = sum(1 for p in run_dir.rglob("*") if p.is_file() and p.suffix.lower() in (".png", ".jpg"))
-        screenshots.prune(run_dir)  # 删掉空的分类文件夹；一张截图都没留下时，这次记录的文件夹也删掉
+        step("删空的分类文件夹", lambda: screenshots.prune(run_dir))  # 删掉空的分类文件夹；一张截图都没留下时，这次记录的文件夹也删掉
         saved = total()
         per_call = f"（平均每次 {engine.busy / engine.calls:.2f} 秒）" if engine.calls else ""
         notes = [f"{feed.stale} 次没有新画面，沿用上一张"] if feed.stale else []

@@ -1,5 +1,5 @@
 {# 设置页的"录像"一栏（2026-11-20；panel_recordings.py 的 settings_view 和 /settings/recording…，规则见 docs/面板.md"设置页：录像"）。
-   开关默认关（原则 2）；打开以后才显示画质、硬盘上限、保存位置。改了从下一局开始生效。
+   开关默认关（原则 2）；打开以后才显示画质和保存位置。已经有录像时，关着也能调整硬盘上限。改了从下一局开始生效。
    改了就存（2026-11-28 用户要的：去掉"保存"按钮，settings.html 的 data-autosave），结果写在那一项下面、不刷新页面；
    开关、"重新检测"这类按钮照旧提交，结果写在那一项下面（rec.note，只显示一次），跳回这一栏（#h-video）。
    找不到 ffmpeg、录像也没开着时整栏不显示（rec.shown）：正式版不带 ffmpeg，只有测试版（0.7.0b，实验功能）有这一栏 #}
@@ -234,7 +234,8 @@
     <div class="setting">
       <div class="setting-text">
         <label class="setting-name" for="rec-codec">编码格式</label>
-        <div class="setting-desc">RTX 40系/RX 7000 系及以后的电脑推荐使用AV1，存储空间更省</div>
+        {# 这句只在选着 AV1 时显示（2026-12-07 用户定的；下面画质那段脚本跟着编码格式藏、显示）。原文是用户写的 #}
+        <div class="setting-desc" id="rec-codec-av1-note"{{ ' hidden' if rec.current.codec != 'av1' }}>AV1虽然在储存空间上会更省，但是其录制的MP4格式不被微信和QQ等主流平台识别，因此推荐使用H.264录制</div>
         {# 不能选的原因写在这里，不写进选项：选项一长下拉框就被撑宽，左边这几行挤成一窄条（2026-11-26） #}
         <div class="setting-desc" id="rec-codec-why">{% for one in rec.codecs if not one.ready %}{{ one.why }}{% if not loop.last %}<br>{% endif %}{% endfor %}</div>
       </div>
@@ -332,23 +333,30 @@
     </form>
   </div>
   {% endif %}
+  {% endif %}
 
+  {% if rec.enabled or rec.count %}
   <form method="post" action="{{ url_for('recordings.save_limit') }}" class="setting rec-group" id="rec-limit-form" data-autosave>
     <input type="hidden" name="token" value="{{ token }}">
     <div class="setting-text">
       <label class="setting-name" for="rec-limit">硬盘上限</label>
-      <div class="setting-desc" id="rec-limit-desc">当前有 <span class="num">{{ rec.count }}</span> 个录像，共 <span class="num">{{ rec.used }}</span>{% if rec.free %}，{{ rec.free }}{% endif %}。超过上限时，录完一局从最旧的删起，跳过收藏和快速剪辑</div>
+      <div class="setting-desc" id="rec-limit-desc">当前有 <span class="num">{{ rec.count }}</span> 个录像，共 <span class="num">{{ rec.used }}</span>，收藏占用 <span class="num">{{ rec.favorite_used }}</span>{% if rec.free %}，{{ rec.free }}{% endif %}。超过上限时，录完一局从最旧的删起，跳过收藏和快速剪辑</div>
+      {% if rec.protected_at_limit %}
+      <p class="banner-warn" id="rec-limit-warning"><span class="grow">收藏和快速剪辑共占 <span class="num">{{ rec.protected_used }}</span>，已达到上限。新录的未收藏录像也可能被自动清理。可调高上限，或<a class="banner-link" href="{{ url_for('recordings.page', favorites='1') }}">去录像页取消收藏</a>。</span></p>
+      {% endif %}
       {{ note(rec, "limit") }}
       <div class="setting-desc autosave-status" id="rec-limit-status" data-autosave-status role="status" aria-live="polite"></div>
     </div>
     <div class="setting-actions inline rec-limit">
       <input type="number" id="rec-limit" name="gb" value="{{ rec.limit }}" min="{{ rec.limit_range[0] }}" max="{{ rec.limit_range[1] }}"
-             step="any" inputmode="decimal" required aria-describedby="rec-limit-desc rec-limit-status">
+             step="any" inputmode="decimal" required aria-describedby="rec-limit-desc rec-limit-status{{ ' rec-limit-warning' if rec.protected_at_limit }}">
       <span class="rec-unit" aria-hidden="true">GB</span>
       <noscript><button type="submit" class="btn">保存</button></noscript>
     </div>
   </form>
+  {% endif %}
 
+  {% if rec.enabled %}
   {# 选的位置不能用时：下面"更改保存位置…"展开着，原因写在输入框下面（不写在这一行） #}
   {% set folder_failed = rec.note and rec.note.where == 'folder' and rec.note.error %}
   <div class="setting">
@@ -512,12 +520,14 @@
       var table = JSON.parse(form.dataset.estimates || "{}"), out = document.getElementById("rec-estimate");
       var labels = JSON.parse(form.dataset.qualityLabels || "{}"), kbpsRow = document.getElementById("rec-kbps-row");
       var deviceRow = document.getElementById("rec-device-row");  // 录哪个播放设备：只在"电脑上所有的声音"时显示
+      var av1Note = document.getElementById("rec-codec-av1-note");  // "AV1 发不了微信、QQ"那句：只在选着 AV1 时显示
       form.addEventListener("change", function () {
         var f = form.elements, custom = f.quality.value === "custom";
         var names = labels[[f.size.value, f.fps.value, f.codec.value].join("|")] || {};
         Array.prototype.forEach.call(f.quality.options, function (o) { if (names[o.value]) o.textContent = names[o.value]; });
         if (kbpsRow) kbpsRow.hidden = !custom;
         if (deviceRow && f.audio_source) deviceRow.hidden = f.audio_source.value !== "system";
+        if (av1Note && f.codec) av1Note.hidden = f.codec.value !== "av1";
         var text = table[custom ? "custom|" + f.kbps.value : [f.size.value, f.fps.value, f.quality.value, f.codec.value].join("|")];
         if (text) out.textContent = text;
       });

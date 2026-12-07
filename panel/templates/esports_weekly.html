@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+{% from "_esports_nav.html" import esports_nav %}
+{% from "_legend.html" import legend_icon %}
+{% from "_powered.html" import powered %}
+{% block title %}每周总结 · 电竞 · Evo{% endblock %}
+
+{# 电竞页的子页「每周总结」（panel_esports.weekly，2026-12-05 用户定的，和 APEX DATA TOOLBOX · 薄荷佬合作）：
+   Eternal 职业训练赛每周的队伍、选手、英雄三张榜。上面一排选一周（和训练赛积分选一场一样的卡片），榜的卡片里选地图、选榜；
+   点列头换排序（再点一次反过来），排着的那一列有一道淡色的横条。选的都写在网址里（服务器排好再显示，不用脚本）。
+   数据从统计服务器来（scrims_data.py），页面最底下是他的署名。样式在 style.css"每周总结" #}
+{% block content %}
+<div class="es-layout">
+{{ esports_nav('weekly') }}
+<div class="es-main">
+{% if off %}
+<section class="card empty-card" role="status">
+  <p class="es-empty-title">每周总结暂时不展示</p>
+</section>
+{% elif not weeks %}
+<section class="card empty-card" role="status">
+  <p class="es-empty-title">每周总结没有读到</p>
+  <p class="small">{{ error or '可能是网络连不上。' }} <a class="text-link" href="{{ url_for('esports.weekly') }}">再试一次</a></p>
+</section>
+{% else %}
+{% if not fresh %}
+<div class="banner-info" role="status">
+  <span class="grow">这次没连上，下面是{{ fetched_text }}读到的每周总结，可能不是最新的。</span>
+  <a class="banner-link" href="{{ url_for('esports.weekly') }}">再试一次</a>
+</div>
+{% elif stale_for %}
+<div class="banner-warn" role="status">
+  <span class="grow">已经 {{ stale_for }}没有更新了，下面的每周总结可能不是最新的。</span>
+</div>
+{% endif %}
+
+<section class="es-section" aria-labelledby="h-wk">
+  <div class="sc-head">
+    <div>
+      <h2 id="h-wk">职业训练赛每周总结</h2>
+      <p class="sc-source">Eternal 职业训练赛 · 北京时间周一到周日</p>
+    </div>
+  </div>
+
+  <ul class="sc-events" aria-label="选一周">
+    {% for w in weeks %}
+    <li>
+      <a class="sc-event{{ ' on' if w.on }}" href="{{ w.url }}"{% if w.on %} aria-current="true"{% endif %}
+         aria-label="{{ w.label }}{{ '，这周还没过完' if w.live }}{% if w.games %}，{{ w.games }} 局{% endif %}">
+        <span class="sc-event-top">{% if w.live %}<span class="es-live-dot" aria-hidden="true"></span>{% endif %}<span class="num">{{ w.label }}</span></span>
+        <span class="sc-event-sub">{{ '本周 · 进行中' if w.live else '已结束' }}{% if w.games %} · <span class="num">{{ w.games }}</span> 局{% endif %}</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+
+  <div class="card sc-board wk-board" id="wk-board">
+    <div class="sc-board-head">
+      <div>
+        <h3 id="h-wk-board">{{ board.label }}榜</h3>
+        <span class="sc-board-sub"><span class="num">{{ board.week }}</span> · {{ board.map }}{% if scope_games is not none %} · <span class="num">{{ scope_games }}</span> 局{% endif %}</span>
+      </div>
+      <div class="sc-status">
+        {% if board.live %}<span class="es-live-tag"><span class="es-live-dot" aria-hidden="true"></span>本周进行中</span>{% else %}<span class="es-tag">已结束</span>{% endif %}
+        {% if updated %}<span class="es-count">更新于 <span class="num">{{ updated }}</span></span>{% endif %}
+      </div>
+    </div>
+
+    {# 选榜、选地图、选赛区：一排胶囊（放不下就换行），选中的那个实心 #}
+    <div class="wk-filters">
+      <nav class="wk-chips" aria-label="选榜">
+        {% for b in boards %}<a class="wk-chip{{ ' on' if b.on }}" href="{{ b.url }}"{% if b.on %} aria-current="true"{% endif %}>{{ b.label }}</a>{% endfor %}
+      </nav>
+      <nav class="wk-chips" aria-label="选地图">
+        {% for m in maps %}<a class="wk-chip{{ ' on' if m.on }}" href="{{ m.url }}"{% if m.on %} aria-current="true"{% endif %}>{{ m.name }}{% if m.games is not none %}<span class="wk-chip-n num">{{ m.games }}</span>{% endif %}</a>{% endfor %}
+      </nav>
+      {% if regions %}
+      <nav class="wk-chips" aria-label="选赛区">
+        {% for r in regions %}<a class="wk-chip{{ ' on' if r.on }}" href="{{ r.url }}"{% if r.on %} aria-current="true"{% endif %}>{{ r.name }}</a>{% endfor %}
+      </nav>
+      {% endif %}
+    </div>
+
+    {% if rows %}
+    <div class="sc-scroll" role="region" aria-labelledby="h-wk-board" tabindex="0">
+      <table class="sc-table wk-table wk-{{ board.key }}">
+        <caption class="sr-only">{{ board.week }} {{ board.map }} {{ board.label }}榜{% for c in cols if c.on %}，按{{ c.label }}{{ '从小到大' if c.arrow == 'asc' else '从大到小' }}排{% endfor %}。点列头可以换排序</caption>
+        <thead>
+          <tr>
+            <th scope="col" class="sc-rank">排名</th>
+            <th scope="col" class="sc-team">{{ board.label }}</th>
+            {% for c in cols %}
+            <th scope="col" class="sc-num wk-col{{ ' on' if c.on }}"{% if c.aria %} aria-sort="{{ c.aria }}"{% endif %}>
+              <a class="wk-sort" href="{{ c.url }}">{{ c.label }}<svg class="wk-arrow{{ ' up' if c.arrow == 'asc' }}" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"></path></svg></a>
+            </th>
+            {% endfor %}
+            <td class="sc-fill" aria-hidden="true"></td>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in rows %}
+          <tr class="{{ 'top3' if r.rank <= 3 }}">
+            <td class="sc-rank num">{{ r.rank }}</td>
+            <th scope="row" class="sc-team"><span class="sc-team-in">
+              {% if board.key == 'teams' %}
+                {% if r.logo %}<span class="watch-team-logo has-img" aria-hidden="true"><img src="{{ r.logo }}" alt="" width="28" height="28" loading="lazy" referrerpolicy="no-referrer"></span>
+                {%- else %}<span class="watch-team-logo" aria-hidden="true">{{ r.initial }}</span>{% endif %}
+              {% elif board.key == 'legends' %}{{ legend_icon(r.icon) }}{% endif %}
+              {% if board.key == 'players' %}<span class="sc-player-text"><span class="es-ell">{{ r.name }}</span>{% if r.team %}<span class="sc-player-line es-ell">{{ r.team }}</span>{% endif %}</span>
+              {%- else %}<span class="es-ell">{{ r.name }}</span>{% endif %}</span></th>
+            {% for x in r.cells %}<td class="sc-num num wk-col{{ ' on' if x.on }}">{% if x.bar is not none %}<span class="wk-bar" style="--w: {{ x.bar }}" aria-hidden="true"></span>{% endif %}<span class="wk-val">{{ x.text }}</span></td>{% endfor %}
+            <td class="sc-fill" aria-hidden="true"></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="wk-none">这一周、这张图还没有{{ board.label }}够 {{ minimum }} 局。</p>
+    {% endif %}
+    <div class="sc-legend">
+      <span>点列头换排序，再点一次反过来</span>
+      {% if board.key == 'legends' %}<span>出场率：用了这个英雄的队伍局数 ÷ 全部队伍局数</span>
+      {% else %}<span>{{ '全部地图' if board.map == '全部地图' else '单张地图' }}至少打 <span class="num">{{ minimum }}</span> 局才上榜{% if hidden %}，另有 <span class="num">{{ hidden }}</span> {{ '支队伍' if board.key == 'teams' else '名选手' }}不够{% endif %}</span>{% if board.key == 'teams' %}<span>平均名次越小越好</span>{% endif %}{% endif %}
+    </div>
+  </div>
+</section>
+
+{{ powered(powered_url) }}
+{% endif %}
+</div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // 榜横着滚过以后，固定的两列右边加一条线（和训练赛积分一样）
+  (function () {
+    var box = document.querySelector(".sc-scroll");
+    if (!box) return;
+    function mark() { box.classList.toggle("scrolled", box.scrollLeft > 0); }
+    box.addEventListener("scroll", mark, { passive: true });
+    mark();
+  })();
+</script>
+{% endblock %}

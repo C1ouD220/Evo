@@ -156,7 +156,7 @@ def progress(conn, kind):
 
 HOME = """
 <h1>训练小模型：读数字</h1>
-<p class="muted">第一个小模型读对局中右上角的六项：剩余小队、击杀、助攻、老板分、伤害、本局 RP。流程和规矩见 claude/todo.md"哪些识别换成自己训练的小模型"。</p>
+<p class="muted">第一个小模型读对局中右上角的六项：剩余小队、击杀、助攻、老板分、伤害、本局 RP。</p>
 <div class="cards">
  <div class="card"><div class="muted">考卷（我们自己的真实截图，训练时不用）</div>
   <div class="big">{{ exam_total['done'] + exam_total['skip'] }} / {{ exam_total['need'] }}</div>

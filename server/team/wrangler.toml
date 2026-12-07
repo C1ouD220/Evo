@@ -19,7 +19,8 @@ crons = ["* * * * *"]
 binding = "DATA"
 bucket_name = "evo-team"
 
-# 放安装包的公开存储桶（https://dl.evotracker.cn/）：发布时写 esports.json、esports_test.json 这两个文件，别的一律不碰（publish.js）
+# 放安装包的公开存储桶（https://dl.evotracker.cn/）：发布时写 esports.json、esports_test.json 这两个文件（publish.js）、
+# 队徽（esports/logos/，logos.js）、「公告」页写 notice.json（notices.js，2026-12-07），别的一律不碰
 [[r2_buckets]]
 binding = "PUBLIC"
 bucket_name = "evotracker"

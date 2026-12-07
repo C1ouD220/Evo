@@ -14,9 +14,13 @@
 - 直接切、不重新压缩（ffmpeg -c copy）：开头挪到它前面最近的关键帧（录像每 keyframe_seconds 秒一个，最多早 2 秒），
   关键帧的位置直接读 MP4 里记着的表（keyframe_times，不到 0.1 秒；读不了再用 ffmpeg 只解关键帧，10 分钟约 2.5 秒）。
   2026-11-21 用 N 卡 3 个 B 帧的录像试过：片段开头和原片逐帧一样，声音对得上，几条音轨都在；结尾因为 B 帧少最后两三帧（约 0.05 秒）
-- 片段和整局放在同一个月份文件夹里，名字按这一段里最要紧的事件起：整局的名字 + "_击杀1"、"_击倒1"、"_击杀2"……
+- 片段存在录像根目录的「highlights」文件夹里（2026-12-06 用户定的：不要和整局混在按月份分的文件夹里），和月份文件夹同级、
+  不再按月份分一层：名字里带着整局的开始时刻，按局本来就分得开，一层子文件夹也让面板原来的那份遍历直接看得到
+  （recorder.video_files 只认一层子文件夹）。名字按这一段里最要紧的事件起：整局的名字 + "_击杀1"、"_击倒1"、"_击杀2"……
   （2026-11-21 用户要的），旁边同名的 .json（这一段的事件，时刻是片段里的位置；从整局第几秒到第几秒；这一局的传奇、
-  开始时刻，整局删了也能对上战绩）和缩略图 .jpg。哪些是某一局的片段看 .json 的 highlight.of（existing）
+  开始时刻，整局删了也能对上战绩；highlight.of_dir 是整局在哪个文件夹，面板按它把片段和整局归成一组）和缩略图 .jpg。
+  2026-12-06 以前存的片段还在整局旁边的月份文件夹里，不动它们（existing 两处都找）。哪些是某一局的片段看 .json 的
+  highlight.of
 - 先切到 .mp4.part 再改名：面板（另一个进程）列录像时不会看到切了一半的
 
 只用标准库和 recorder（面板也导入它）。
@@ -42,18 +46,17 @@ KEEP_EVENTS = ("champion", "kill", "knock", "assist")
 KEEP_LABELS = {"champion": "吃鸡（冠军）", "kill": "有击杀", "knock": "有击倒", "assist": "有助攻"}
 KEEP_MIN_KILLS_RANGE = (1, 20)
 KEEP_DEFAULT_EVENTS = ("champion", "kill")
-NAMES = {  # 片段的名字、日志里写的
-    "kill": "击杀", "knock": "击倒", "assist_knock": "助攻击倒", "assist": "助攻", "champion": "冠军",
-    "knocked": "倒地", "revived": "被扶起", "respawned": "被复活", "dead": "成盒",
-}
+NAMES = recorder.CLIP_NAMES
 # 一段里有好几个事件时按哪个起名：越靠前越要紧（和录像页时间轴上合成一个的标记画哪个图标一样）
 PRIORITY = ("champion", "kill", "dead", "respawned", "knocked", "revived", "knock", "assist_knock", "assist")
 # 切的时候 -ss 正好写关键帧的时刻（精确到微秒）：晚一点点（试过晚 0.0005 秒）那个关键帧在片段里就落在 0 之前，
 # 播放器不显示它，片段从下一帧开始（2026-11-21 试的）；早一点点没关系（ffmpeg 按解码时刻找，关键帧的解码时刻还要早几帧）
 EDIT_KIND = recorder.KEEP_KIND  # 快速剪辑存的视频：.json 里 highlight.kind 是它（不自动删，recorder.enforce_limit 认这个）
-EDIT_NAME = "剪辑"  # 名字：整局的名字 + "_剪辑1"、"_剪辑2"……
+EDIT_NAME = recorder.EDIT_NAME
 EDIT_MAX_PIECES = 30  # 一个剪辑最多几段
 EDIT_MIN_SECONDS = 0.5  # 每段至少多长（页面上也按这个挡）
+HIGHLIGHT_DIR = recorder.HIGHLIGHT_DIR
+MONTH_DIR = recorder.MONTH_DIR
 
 
 class HighlightError(Exception):
@@ -344,7 +347,7 @@ def read_meta(video):
 
 
 def is_clip(meta):
-    return isinstance((meta or {}).get("highlight"), dict)
+    return isinstance(meta, dict) and isinstance(meta.get("highlight"), dict)
 
 
 def is_edit(meta):
@@ -352,17 +355,50 @@ def is_edit(meta):
     return is_clip(meta) and meta["highlight"].get("kind") == EDIT_KIND
 
 
+def root(video):
+    """录像根文件夹：整局录像在"年-月"文件夹里，它的上一层就是（片段在「highlights」里时也一样）；不在月份文件夹里的
+    （测试、手动放的）就把它的文件夹当成根，片段照样放在旁边的「highlights」里。"""
+    parent = Path(video).parent
+    if MONTH_DIR.fullmatch(parent.name) or parent.name == HIGHLIGHT_DIR:
+        return parent.parent
+    return parent
+
+
+def folder(video):
+    """这个录像的片段放在哪：录像根文件夹下的「highlights」（和按月份分的文件夹同级，2026-12-06 用户定的）。
+    传进来的已经是片段时也返回它自己所在的「highlights」，不会套两层。"""
+    return root(video) / HIGHLIGHT_DIR
+
+
 def existing(video, edits=True):
     """这个整局录像已经存下的高光片段（.json 的 highlight.of 是它）：自动剪的按在整局里的先后排，自己剪的（快速剪辑）
-    排在后面、按第几个排。edits=False：只要自动剪的（"保存高光"按钮看这个：自己剪过不算存过高光）。"""
+    排在后面、按第几个排。edits=False：只要自动剪的（"保存高光"按钮看这个：自己剪过不算存过高光）。
+    两处都找：整局旁边（2026-12-06 以前的片段）和「highlights」文件夹里（新的片段；整局删了也找得到）。"""
     video = Path(video)
     found = []
-    for clip in video.parent.glob(f"{glob_escape(video.stem)}_*.mp4"):
+    for clip in _clip_files(video):
         meta = read_meta(clip)
-        if is_clip(meta) and meta["highlight"].get("of") == video.name and (edits or not is_edit(meta)):
+        if is_clip(meta) and recorder.group_path(clip, meta) == video and (edits or not is_edit(meta)):
             hl = meta["highlight"]
             found.append(((1, hl.get("index") or 0) if is_edit(meta) else (0, hl.get("from") or 0), clip.name, clip))
     return [clip for _, _, clip in sorted(found)]
+
+
+def _clip_files(video):
+    for where in dict.fromkeys((video.parent, folder(video))):
+        if where.resolve() == where.parent.resolve() / where.name:
+            yield from where.glob(f"{glob_escape(video.stem)}_*.mp4")
+
+
+def has_group_clip(video):
+    """清除收藏标记前也检查旁注损坏的片段。手动批量删除仍只用可核实的归属。"""
+    for clip in _clip_files(video):
+        group = recorder.group_path(clip, read_meta(clip))
+        if group == clip:
+            group, _ = recorder.filename_group(clip)
+        if group == video:
+            return True
+    return False
 
 
 def glob_escape(text):
@@ -380,8 +416,9 @@ def _remove(path):
 
 
 def save(ffmpeg, video, picked, log=print):
-    """按 picked（choices 的结果）从整局录像 video 切出高光，存在它旁边。返回片段的路径（按时间排）；
-    一个勾了的事件都没有返回 []。切不成抛 HighlightError（切了一半的删掉，整局不动）。"""
+    """按 picked（choices 的结果）从整局录像 video 切出高光，存在录像根目录的「highlights」文件夹里（2026-12-06 用户定的，
+    以前存在整局旁边）。返回片段的路径（按时间排）；一个勾了的事件都没有返回 []。
+    切不成抛 HighlightError（切了一半的删掉，整局不动）。"""
     video = Path(video)
     if not ffmpeg:
         raise HighlightError("找不到录像要用的组件（ffmpeg）")
@@ -400,11 +437,16 @@ def save(ffmpeg, video, picked, log=print):
     if not keys:
         raise HighlightError("读不出录像里的关键帧")
     segments = plan(events, duration, picked, keys)
+    out_dir = folder(video)
+    try:  # 建不了就别切了：整局留着（除了一局全删的），玩家还能从整局里剪
+        out_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise HighlightError(f"建不了「{HIGHLIGHT_DIR}」文件夹（{e}）") from e
     titles = recorder.track_title_args(((meta.get("audio") or {}).get("tracks")))
     made = []  # [(片段, 临时文件, 这一段, 名字, 最要紧的事件)]
     try:
         for seg, (kind, name) in zip(segments, names(segments)):
-            out = video.with_name(f"{video.stem}_{name}.mp4")
+            out = out_dir / f"{video.stem}_{name}.mp4"
             part = out.with_name(out.name + ".part")
             code, err = recorder.run_ffmpeg(ffmpeg, [
                 "-y", "-loglevel", "error", "-ss", f"{seg['start']:.6f}", "-to", f"{seg['end']:.6f}",
@@ -415,7 +457,7 @@ def save(ffmpeg, video, picked, log=print):
                 raise HighlightError(f"切{name}那一段时 ffmpeg 出错（{lines[-1] if lines else code}）")
             made.append((out, part, seg, name, kind))
     except HighlightError:  # 切了一半的（包括出错的那一个）都删掉
-        for leftover in video.parent.glob(f"{glob_escape(video.stem)}_*.mp4.part"):
+        for leftover in out_dir.glob(f"{glob_escape(video.stem)}_*.mp4.part"):
             leftover.unlink(missing_ok=True)
         raise
     clips = []
@@ -423,7 +465,9 @@ def save(ffmpeg, video, picked, log=print):
         start, end = seg["start"], seg["end"]
         clip_meta = {
             "version": 1, "video": out.name,
-            "highlight": {"of": video.name, "name": name, "kind": kind, "index": index, "count": len(made),
+            # of_dir：整局在哪个文件夹（新的片段不和整局在一个文件夹里了，面板按它把片段和整局归成一组）
+            "highlight": {"of": video.name, "of_dir": video.parent.name, "name": name, "kind": kind,
+                          "index": index, "count": len(made),
                           "from": round(start, 3), "to": round(end, 3), "of_duration": duration,
                           "hits": [e["kind"] for e in seg["hits"]]},
             "started": meta.get("started"), "ended": meta.get("ended"), "match": meta.get("match") or {},

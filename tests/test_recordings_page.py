@@ -11,6 +11,8 @@
 - 删除：MP4、.json、.jpg 一起删；没有口令不让删
 - 批量删除（2026-11-29）：每张卡片一个勾选框；勾的每一局连同高光片段、快速剪辑一起删，没勾的不动，id 不对的不理；
   没有口令不让删；有文件删不掉时那一局留着、说出来
+- 高光片段存在哪（2026-12-06）：新的片段在录像根目录的「highlights」文件夹里（和月份文件夹同级），老的还在整局旁边；
+  两处都列、和整局是一张卡片，个数、占用大小、播放、缩略图、删除、批量删除都覆盖新文件夹；只录高光（整局删了）的照样列
 - 战绩页：有录像的局多一个"看录像"按钮，指到那个录像；没录像的局没有
 - 设置页"录像"一栏（假的 ffmpeg 和编码器检测）：没有 ffmpeg 时整栏不显示、打不开（正式版）；配置里只有一种格式时不显示编码格式；
   H.264、AV1 两种（2026-11-26 加回 AV1）：显卡编不了的 AV1 不能选、不保存，编得了的能选、保存；页面脚本问 WebView2 放不放得了 AV1；
@@ -73,15 +75,18 @@ def make_recording(base, started, name, duration, events=(), outages=(), legend=
     return video
 
 
-def make_clip(full, name, index, count, start, end, events=(), of_duration=600, started=None, legend="恶灵"):
-    """一段假的高光片段（highlights.save 存的样子）：放在整局 full 旁边，名字是整局的名字 + "_击杀1" 这样。full 可以不存在（只录高光）。"""
-    clip = full.with_name(f"{full.stem}_{name}.mp4")
+def make_clip(full, name, index, count, start, end, events=(), of_duration=600, started=None, legend="恶灵", folder=None):
+    """一段假的高光片段（highlights.save 存的样子），名字是整局的名字 + "_击杀1" 这样。默认放在整局旁边
+    （2026-12-06 以前的存法，.json 里没有 of_dir）；folder 给「highlights」文件夹时是现在的存法，.json 里多一个
+    of_dir（整局在哪个月份文件夹）。full 可以不存在（只录高光）。"""
+    clip = Path(folder or full.parent) / f"{full.stem}_{name}.mp4"
     clip.parent.mkdir(parents=True, exist_ok=True)
     clip.write_bytes(bytes(range(256)) * 4)
     clip.with_suffix(".jpg").write_bytes(b"\xff\xd8\xff\xe0fakejpeg")
     clip.with_suffix(".json").write_text(json.dumps({
         "version": 1, "video": clip.name, "started": (started or NOW).isoformat(timespec="seconds"), "first_frame": 0.4,
-        "highlight": {"of": full.name, "name": name, "kind": "kill", "index": index, "count": count, "from": start, "to": end,
+        "highlight": {"of": full.name, **({"of_dir": full.parent.name} if clip.parent != full.parent else {}),
+                      "name": name, "kind": "kill", "index": index, "count": count, "from": start, "to": end,
                       "of_duration": of_duration, "hits": ["kill"]},
         "duration": end - start, "match": {"legend": legend}, "events": list(events), "outages": []}, ensure_ascii=False),
         encoding="utf-8")
@@ -334,11 +339,19 @@ def clip_checks(client, token, base, conn):
 def favorite_checks(client, token, base):
     base = base / "favorites"
     full = make_recording(base, NOW, "收藏整局", 60)
-    clip = make_clip(full, "击杀1", 1, 1, 5, 15)
-    clip_source = make_recording(base, NOW - timedelta(hours=1), "只有高光", 60)
-    only_clip = make_clip(clip_source, "击杀1", 1, 1, 5, 15, started=NOW - timedelta(hours=1))
-    clip_source.unlink()
+    clip = make_clip(full, "击杀1", 1, 1, 5, 15, folder=base / "highlights")
+    clip_start = NOW - timedelta(days=35)
+    clip_source = base / f"{clip_start:%Y-%m}" / f"{clip_start:%Y-%m-%d_%H%M%S}_只有高光.mp4"
+    only_clip = make_clip(clip_source, "击杀1", 1, 1, 5, 15, started=clip_start, folder=base / "highlights")
     ordinary = make_recording(base, NOW - timedelta(hours=2), "旧录像", 60, sidecar=False)
+    edit = make_clip(ordinary, "剪辑1", 1, 1, 0, 10, started=NOW - timedelta(hours=2))
+    edit_meta = edit.with_suffix(".json")
+    meta = json.loads(edit_meta.read_text(encoding="utf-8"))
+    meta["highlight"]["kind"] = "edit"
+    recorder.write_sidecar(edit, meta)
+    for video, mb in ((full, 4), (clip, 2), (only_clip, 1), (ordinary, 3), (edit, 2)):
+        with video.open("r+b") as f:
+            f.truncate(mb * 2 ** 20)
     group = f"{full.parent.name}/{full.stem}"
     clip_group = f"{clip_source.parent.name}/{clip_source.stem}"
     ordinary_group = f"{ordinary.parent.name}/{ordinary.stem}"
@@ -363,7 +376,7 @@ def favorite_checks(client, token, base):
         post(clip_group, token=token)
         post(ordinary_group, token=token)
         out["录像收藏：按对局筛选，整局、只有高光和没有 .json 的旧录像都能收藏，重试不反转状态"] = (
-            star.status_code == retry.status_code == 302 and shown() == [group, clip_group, ordinary_group])
+            star.status_code == retry.status_code == 302 and shown() == [group, ordinary_group, clip_group])
         with mock.patch.object(recorder, "is_favorite", side_effect=PermissionError):
             unavailable = client.get("/recordings")
         out["录像收藏：收藏状态读不到时仍能查看录像，并写明原因"] = (
@@ -371,6 +384,13 @@ def favorite_checks(client, token, base):
         r = post(ordinary_group, "0", token=token, favorites="1")
         out["录像收藏：取消后留在收藏筛选，录像文件仍存在"] = (
             r.headers.get("Location") == "/recordings?favorites=1" and shown() == [group, clip_group] and ordinary.exists())
+        with (mock.patch.object(panel_recordings, "limit_gb", return_value=9 / 1024),
+              mock.patch.object(panel_recordings, "_ffmpeg", return_value=Path("ffmpeg.exe"))):
+            listed = text(client.get("/recordings?favorites=1").get_data(as_text=True))
+            settings = text(client.get("/settings").get_data(as_text=True))
+        out["录像收藏：筛选时仍显示全部用量，收藏和快速剪辑占满上限时两页都提醒"] = (
+            "共 12 MB" in listed and "收藏 7 MB" in listed and "超过从最旧的删起" in listed
+            and "收藏和快速剪辑共占 9 MB" in listed and "收藏和快速剪辑共占 9 MB" in settings)
         with recorder.library_lock(full):
             busy = client.post("/recordings/delete", data={"v": group, "token": token}, follow_redirects=True)
         out["录像目录锁被占用时，手动删除提示目录可能正忙，录像仍在"] = (
@@ -378,9 +398,100 @@ def favorite_checks(client, token, base):
         client.post("/recordings/delete", data={"v": group, "token": token})
         out["录像收藏：手动删整局后仍保护同局片段，有片段的收藏卡继续显示"] = (
             not full.exists() and clip.exists() and group in shown())
+        damaged = make_clip(full, "助攻1", 1, 1, 5, 15, folder=base / "highlights")
+        damaged.with_suffix(".json").write_text("{", encoding="utf-8")
         client.post("/recordings/delete-many", data={"g": [group, clip_group], "token": token})
+        out["录像收藏：最后一个可识别的片段手动删除后，损坏旁注的同组高光仍受保护"] = (
+            not clip.exists() and damaged.exists() and recorder.kept(damaged))
+        client.post("/recordings/delete", data={"v": f"highlights/{damaged.stem}", "token": token})
         out["录像收藏：手动删整张卡后移除收藏记录，普通录像保留"] = (
-            not clip.exists() and not only_clip.exists() and ordinary.exists() and not list(base.glob("*/*.favorite")))
+            not damaged.exists() and not only_clip.exists() and ordinary.exists() and not list(base.glob("*/*.favorite")))
+    return out
+
+
+def clip_folder_checks(client, token, base):
+    """新的高光片段存在录像根目录的「highlights」文件夹里（2026-12-06 用户定的：不和整局混在月份文件夹里）：
+    列表上和整局是一张卡片、个数和占用大小都算得上，播放页列得出来、能放、有缩略图、能删；整局留在原来的月份文件夹、
+    老的片段（整局旁边的）也照旧在、两处一起列；批量删除两处都删；只录高光（整局删了）的片段照样列、照样放。"""
+    import highlights
+    out = {}
+    start = NOW - timedelta(hours=13)
+    full = make_recording(base, start, "排位_高光文件夹", 600, legend="恶灵",
+                          events=[{"t": 60, "kind": "kill", "kills": 1, "count": 1}])
+    fid = f"{full.parent.name}/{full.stem}"
+    hi = base / highlights.HIGHLIGHT_DIR
+    old = make_clip(full, "击杀1", 1, 2, 40.0, 70.0, started=start)  # 老位置：和整局放一个月份文件夹（没有 of_dir）
+    new = make_clip(full, "击倒1", 2, 2, 240.0, 270.0, started=start, folder=hi)
+    new_id = f"{new.parent.name}/{new.stem}"
+    # 只录高光：整局已经删了，片段在「highlights」里（.json 里记着整局原来在哪个月份文件夹）
+    gone_start = NOW - timedelta(hours=14)
+    gone = base / f"{gone_start:%Y-%m}" / f"{gone_start:%Y-%m-%d_%H%M%S}_匹配.mp4"
+    gone_gid = f"{gone.parent.name}/{gone.stem}"
+    a1 = make_clip(gone, "成盒1", 1, 1, 400.0, 415.0, started=gone_start, folder=hi)
+    a1_id = f"{a1.parent.name}/{a1.stem}"
+    try:
+        out[f"「highlights」文件夹：新的片段在录像根目录下、和月份文件夹同级，老的片段还在整局旁边；两处都找得到"
+            f"（{highlights.folder(full)}，{[c.parent.name for c in highlights.existing(full)]}）"] = (
+            hi.is_dir() and new.parent == hi and hi.parent == base and old.parent == full.parent
+            and highlights.folder(new) == hi and highlights.existing(full) == [old, new])
+
+        raw = client.get("/recordings").get_data(as_text=True)
+        card = text((re.findall(r'<li data-group="' + re.escape(fid) + r'">.*?</li>', raw, re.S) or [""])[0])
+        box = re.findall(r'<input type="checkbox"[^>]*name="g" value="' + re.escape(fid) + r'"[^>]*>', raw)
+        size = full.stat().st_size + old.stat().st_size + new.stat().st_size
+        want_total = panel_recordings.size_text(sum(p.stat().st_size for p in recorder.video_files(base)))
+        out[f"列表：整局和两处片段是一张卡片（'高光 2 段'）、勾选框里三段的占用大小都算；上面的总数、占用大小也算新文件夹"
+            f"（{' '.join(card.split())[:80]}）"] = (
+            "高光 2 段" in card and "10:00" in card and len(box) == 1 and f'data-size="{size}"' in box[0]
+            and 'data-clips="2"' in box[0] and f'共 <span class="num">{want_total}</span>' in raw)
+
+        raw = client.get("/recordings/watch", query_string={"v": fid}).get_data(as_text=True)
+        strip = (re.findall(r'<section class="rec-clips".*?</section>', raw, re.S) or [""])[0]
+        links = [unquote(url) for url in re.findall(r'<a class="rec-clip[^"]*" href="([^"]+)"', strip)]
+        out[f"整局的播放页：'高光片段'两处都列（老的击杀 1、新的击倒 1），新的那个能点进去"
+            f"（{re.findall(r'<span class=\"rec-clip-name\">([^<]*)</span>', strip)}）"] = (
+            "击杀 1" in strip and "击倒 1" in strip and "0:40–1:10" in strip and "4:00–4:30" in strip
+            and any(url.endswith("v=" + new_id) for url in links))
+        raw = client.get("/recordings/watch", query_string={"v": new_id}).get_data(as_text=True)
+        strip = (re.findall(r'<section class="rec-clips".*?</section>', raw, re.S) or [""])[0]
+        out["新片段的播放页：标题'击倒 1'、整局的 4:00–4:30，有'看整局'，正在放的那段标出来"] = (
+            "· 击倒 1" in raw and "整局的 <span class=\"num\">4:00–4:30</span>" in raw and "看整局" in strip
+            and 'aria-current="page"' in strip)
+        r = client.get("/recordings/video", query_string={"v": new_id}, headers={"Range": "bytes=0-9"})
+        thumb = client.get("/recordings/thumb", query_string={"v": new_id})
+        playing = (r.status_code, r.data, thumb.status_code, thumb.data[:2])
+        r.close()  # 下面要删这两个文件：Windows 上被 send_file 开着的文件删不掉
+        thumb.close()
+        out[f"新片段能播放（Range 回 {playing[0]}、那一段）和取缩略图（{playing[2]}）"] = (
+            playing[0] == 206 and playing[1] == bytes(range(10)) and playing[2] == 200 and playing[3] == b"\xff\xd8")
+
+        listed = client.get("/recordings").get_data(as_text=True)
+        card = text((re.findall(r'<li data-group="' + re.escape(gone_gid) + r'">.*?</li>', listed, re.S) or [""])[0])
+        links = [unquote(url) for url in re.findall(r'<a class="rec-thumb" href="([^"]+)"', listed)]
+        out["只录高光：整局删了、片段在新文件夹里，列表照样标'只有高光'、时长写片段加起来的，点了放这一段"] = (
+            "只有高光" in card and "0:15" in card and any(url.endswith("v=" + a1_id) for url in links))
+        raw = client.get("/recordings/watch", query_string={"v": a1_id}).get_data(as_text=True)
+        out["只有高光（片段在 highlights 里）的片段页：没有'看整局'，删掉回列表"] = "看整局" not in raw and 'name="back"' not in raw
+
+        files = panel_recordings.group_files(fid)
+        out[f"批量删除按卡片 id 找这一局的全部文件：整局和两处片段都找得到（{[p.name for p in files]}）"] = (
+            {p.resolve() for p in files} == {full.resolve(), old.resolve(), new.resolve()})
+        r = client.post("/recordings/delete", data={"v": new_id, "token": token, "back": fid})
+        out["删一段新片段：只删这一段（MP4、.json、.jpg），回到整局那一页；整局和老的片段都还在"] = (
+            r.status_code == 302 and r.headers["Location"].endswith("#h-clips") and not new.exists()
+            and not new.with_suffix(".json").exists() and not new.with_suffix(".jpg").exists()
+            and full.exists() and old.exists())
+        r = client.post("/recordings/delete-many", data={"g": [fid, gone_gid], "token": token})
+        raw = client.get(r.headers["Location"]).get_data(as_text=True)
+        left = [p for video in (full, old, a1) for p in (video, video.with_suffix(".json"), video.with_suffix(".jpg"))]
+        out["批量删除：整局旁边的老片段和「highlights」里的片段一起删（MP4、.json、.jpg），只录高光的那一局也删"] = (
+            r.status_code == 302 and not any(p.exists() for p in left) and "删掉了 2 局录像" in raw and fid not in raw)
+    finally:
+        for video in (full, old, new, a1):
+            for path in (video, video.with_suffix(".json"), video.with_suffix(".jpg")):
+                path.unlink(missing_ok=True)
+        if hi.is_dir() and not any(hi.iterdir()):
+            hi.rmdir()
     return out
 
 
@@ -1358,6 +1469,7 @@ def checks(extra=None):
     out.update(encoder_check_checks(client, token))
     out.update(clip_checks(client, token, base, conn))
     out.update(edit_page_checks(client, token, base))
+    out.update(clip_folder_checks(client, token, base))
     out.update(show_checks(client, token, base))
     out.update(bulk_delete_checks(client, token, base))
     out.update(favorite_checks(client, token, base))

@@ -4,7 +4,8 @@
 // 自己选显示、邮箱前缀和词表不能显示、后台藏昵称、拉黑）、我的（列、下载、删、不能动别人的）、网站登录（钥匙马上作废、
 // Cookie、防跨站伪造、Turnstile）、注销时全删（能重复调、注销那一刻正好在传的不留）、后台（藏、删、征集清单）、
 // 导出（2026-12-04：批量下载去训练，只给没藏的、不带账户编号）、
-// 配额（2026-12-04：一共、24 小时的字节和份数，新账户每天少一些，超了回 429 quota）。
+// 配额（2026-12-04：一共、24 小时的字节和份数，新账户每天少一些，超了回 429 quota）、
+// 暂停 Evo 自动上传（2026-12-07：EVO_UPLOAD_PAUSED 是 "1" 时 Evo 查重、上传回 503 paused，网站上传照常）。
 
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -64,10 +65,11 @@ async function hex(bytes) {
 }
 
 class FakeR2 {
-  constructor() { this.objects = new Map(); }
+  constructor() { this.objects = new Map(); this.failWith = null; }
   async put(key, value, options = {}) {
     const bytes = value instanceof Uint8Array ? value : new Uint8Array(await new Response(value).arrayBuffer());
-    if (options.sha256 && (await hex(bytes)) !== options.sha256) throw new Error("checksum mismatch");
+    if (this.failWith) throw this.failWith;  // 2026-12-06：模拟 R2 自己出事（超时、5xx、网络）
+    if (options.sha256 && (await hex(bytes)) !== options.sha256) throw new Error("put: The provided digest does not match the uploaded content. (10037)");
     this.objects.set(key, { bytes, options });
     return { key };
   }
@@ -224,6 +226,13 @@ check(bigClaim.status >= 400 && bigClaim.json.ok === false, "实际比 Content-L
 check((await put(alice, other, { extra: { "X-Pool-Meta": "%E0%A4%A" } })).json.error === "bad_meta", "X-Pool-Meta 解不开：bad_meta");
 check((await put(alice, other, { extra: { "X-Pool-Meta": meta([1, 2]) } })).json.error === "bad_meta", "X-Pool-Meta 不是对象：bad_meta");
 check(FILES.objects.size === 2 && DB.one("SELECT COUNT(*) AS n FROM items").n === 2, "上面这些都没存");
+// 2026-12-06：R2 自己出问题（超时、5xx、网络）时不能回 400——Evo 0.8.x 把 400 当成"这一份永久不收"，
+// 文件直接扔掉，素材就没了。认不出是校验和问题就回 503（Evo 收到 5xx 是"这一轮先停、过一会儿再传"）
+FILES.failWith = new Error("put: hash service unavailable. (10043)");
+const r2Down = await put(alice, jpeg(1600, 21), { m: { screen: "summary" } });
+FILES.failWith = null;
+check(r2Down.status === 503 && r2Down.json.error === "busy", `R2 自己出错（不是校验和）：回 503 让 Evo 重传，不丢素材（实际 ${r2Down.status} ${r2Down.json.error}）`);
+check(FILES.objects.size === 2 && DB.one("SELECT COUNT(*) AS n FROM items").n === 2, "R2 出错那一次：没存东西、也没记账");
 const weird = await put(alice, jpeg(1200, 4), { m: { screen: "Summary Page!", aspect: "wide", lang: "中文", width: -5,
   captured_at: Date.now() + 5 * 86400 * 1000, match: "not-a-match" } });
 const weirdRow = DB.one("SELECT screen, aspect, lang, width, captured_at, match_key FROM items WHERE id = ?", weird.json.id);
@@ -303,6 +312,33 @@ check((await put(alice, jpeg(1100, 6), { environment: slow })).status === 429, "
   check(q4.status === 429 && q4.json.which === "total" && q4.json.max === pool.QUOTA_TOTAL, "一共快到 20 GB：429 quota");
   qenv.DB.run("UPDATE contributors SET bytes = ? WHERE account_id = ?", pool.QUOTA_TOTAL - 3000, oldId);
   check((await quotaPut(veteran, 2000, 7)).status === 200, "删掉一些以后（一共没到）：照收");
+}
+
+// ---------- 暂停 Evo 自动上传（2026-12-07）：EVO_UPLOAD_PAUSED 是 "1" 时，Evo 带钥匙来查重、上传回 503 paused，
+// 不存、不为它问账户服务器；网站上传、我的照常 ----------
+{
+  const penv = { DB: new FakeD1(), FILES: new FakeR2(), ACCOUNT, UPLOAD_LIMITER: new FakeLimiter(100000), EVO_UPLOAD_PAUSED: "1" };
+  ACCOUNT.add("pause@example.com", "暂停");
+  const tok = ACCOUNT.token("pause@example.com");
+  const asks = ACCOUNT.ips.length;
+  const shot = jpeg(1500, 61);
+  const p1 = await put(tok, shot, { m: { screen: "summary" }, environment: penv });
+  check(p1.status === 503 && p1.json.ok === false && p1.json.error === "paused",
+    "暂停时 Evo 上传：503 paused（Evo 0.8.1 起当成这一轮先停、过一会儿再传，截图留着；不能回 400 一类，Evo 会删掉）");
+  const p2 = await call(`/v1/items/check?sha256=${await hex(shot)}`, { headers: { Authorization: `Bearer ${tok}` }, environment: penv });
+  check(p2.status === 503 && p2.json.error === "paused", "暂停时 Evo 传之前查重：也是 503 paused（Evo 每份先查重，查不了就不传）");
+  check(penv.FILES.objects.size === 0 && penv.DB.one("SELECT COUNT(*) AS n FROM items").n === 0, "暂停时什么都没存");
+  check(ACCOUNT.ips.length === asks, "暂停时挡在认人之前：没为它问账户服务器");
+  const me = await call("/v1/me", { headers: { Authorization: `Bearer ${tok}` }, environment: penv });
+  check(me.status === 200 && me.json.ok, "暂停时 Evo 侧边栏卡片问我的份数：照常");
+  const login = await call("/v1/web/login", { method: "POST", body: JSON.stringify({ email: "pause@example.com", code: "123456" }), environment: penv });
+  const web = { Cookie: login.headers.get("Set-Cookie").split(";")[0], "X-Pool": "1" };
+  check((await put(null, jpeg(1500, 62), { m: { screen: "summary" }, extra: web, environment: penv })).status === 200,
+    "暂停时网站上手动传的：照收");
+  check((await put(tok, shot, { m: { screen: "summary" }, environment: { ...penv, EVO_UPLOAD_PAUSED: "0" } })).status === 200,
+    "改回 \"0\"：Evo 自动传的照收");
+  check(/^\s*EVO_UPLOAD_PAUSED\s*=\s*"[01]"/m.test(readFileSync(new URL("./wrangler.toml", import.meta.url), "utf-8")),
+    "wrangler.toml 里有这个开关（名字和这里一样，值是 \"0\" 或 \"1\"）");
 }
 
 // ---------- 收够了（2026-12-05）：一格满 ENOUGH 份以后不收 Evo 自动传的；网站上传的、改过的、待确认的照收 ----------

@@ -16,7 +16,7 @@
   <div class="card-head">
     <h2 id="h-rec">录像{% if items %} <span class="num muted">{{ items | length }}</span>{% endif %}</h2>
     <div class="rec-head-side">
-      {% if has_recordings %}<span class="note">共 <span class="num">{{ total }}</span> · 上限 <span class="num">{{ limit }}</span> · 收藏免自动清理</span>{% endif %}
+      {% if has_recordings %}<span class="note">共 <span class="num">{{ total }}</span> · 收藏 <span class="num">{{ favorite_used }}</span> · 上限 <span class="num">{{ limit }}</span>，超过从最旧的删起，收藏的不删</span>{% endif %}
       {% if has_recordings or favorites_only %}
       <div class="seg" role="group" aria-label="录像筛选">
         <a href="{{ url_for('recordings.page') }}"{% if not favorites_only %} class="on" aria-current="page"{% endif %}>全部</a>
@@ -31,6 +31,10 @@
       </form>
     </div>
   </div>
+
+  {% if protected_at_limit %}
+  <p class="banner-warn" id="rec-protected-warning"><span class="grow">收藏和快速剪辑共占 <span class="num">{{ protected_used }}</span>，已达到上限。新录的未收藏录像也可能被自动清理。可<a class="banner-link" href="{{ url_for('settings') }}#rec-limit">调高硬盘上限</a>或取消收藏。</span></p>
+  {% endif %}
 
   {% if not items %}
   <div class="empty-card rec-empty">

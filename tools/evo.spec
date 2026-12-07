@@ -19,12 +19,15 @@ datas = [
     (os.path.join(ROOT, "config"), "config"),                    # 识别规则
     (os.path.join(ROOT, "panel", "templates"), "panel/templates"),  # 面板网页
     (os.path.join(ROOT, "panel", "static"), "panel/static"),        # 面板样式、字体
+    (os.path.join(ROOT, "CHANGELOG.md"), "."),                      # 公告卡片的"更新日志"（notice_center.py，2026-12-07）
     # 微软的 WebView2 安装程序（build.py 先下载、核对签名；电脑上没有 WebView2 时用，见 webview2.py）
     (os.path.join(ROOT, "build", "webview2", "MicrosoftEdgeWebview2Setup.exe"), "webview2"),
 ]
 datas += [(os.path.join(ROOT, path), os.path.dirname(path)) for path in ASSETS if path]  # 图标、传奇头像、段位徽章、提示音
 datas += collect_data_files("rapidocr")      # 识别模型（.onnx）和识别引擎的配置（.yaml）
 datas += copy_metadata("pystray")            # pystray 的许可证信息（LGPL 要求）
+datas += copy_metadata("cryptography")      # 局域网传战绩用的临时证书
+datas += copy_metadata("psutil")            # 局域网适配器和子网
 
 a = Analysis(
     [os.path.join(CODE, "evo_app.py")],

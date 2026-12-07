@@ -6,14 +6,16 @@
 - 上次 Evo 崩了拼回来的（名字带"_未完成"，没有 .json）也列出来，标"未完成"
 - "批量删除"（2026-11-29 用户要求，delete_many）：点了进入多选，点卡片勾选，底下一条写已选几局、共多大；确认以后勾的每一局
   连同高光片段、快速剪辑一起删（用户定的"这一局全删"）
-播放 /recordings/watch?v=<年-月/文件名>（recordings_watch.html）
+播放 /recordings/watch?v=<文件夹/文件名>（年-月，或「highlights」）（recordings_watch.html）
 - 播放器（不自动播放）、下面自己画的时间轴：事件标在对应的位置（击倒对手、助攻击倒、倒地、被扶起、成盒、被复活、冠军、击杀、助攻），
   断掉的那几段画成斜线；点事件从它前 EVENT_LEAD 秒开始放。挨得很近的几个（相隔不到 GROUP_GAP 的时长、至少 GROUP_MIN_SECONDS 秒，
   在进度条上会叠在一起）合成一个标记：上下分成几段颜色、角上写个数，悬停写出全部，点了从第一个前 EVENT_LEAD 秒开始放（2026-11-21
   用户选的）。事件也按时间一条一条列在下面（按钮，键盘、读屏软件都能用）
 - 网址带 t=秒：从那一刻开始（战绩页以后可以直接跳到某个事件）
 - "在资源管理器中显示"、"删除"（先确认；删 MP4 和同名的 .json、.jpg）
-高光片段（highlights.py，2026-11-21）：片段也是一个录像（旁边的 .json 里有 highlight），按它是哪一局的（highlight.of）和整局归成一组：
+高光片段（highlights.py，2026-11-21）：片段也是一个录像（旁边的 .json 里有 highlight），按它是哪一局的（highlight.of）
+和整局归成一组。2026-12-06 起新的片段存在录像根目录的「highlights」文件夹里（和月份文件夹同级，不和整局放一起），
+归组看 .json 的 highlight.of_dir（整局在哪个月份文件夹）；以前的片段还在整局旁边（load 的 group 按片段自己的文件夹算）：
 - 列表一局一张卡片（groups）：有片段的写"高光 N 段"；整局删了（只录高光）的标"只有高光"，点了放第一段
 - 播放页下面"高光片段"：这一局的每一段（缩略图、名字"击杀 1"、在整局里的哪一段、时长、里面的事件），正在放的那段标出来；
   整局录像上"保存高光"（POST /recordings/highlights，按设置页现在勾的切，整局留着；已经存过的不能再点，2026-11-21 用户定的）
@@ -142,7 +144,8 @@ def visible():
 def _videos(base):
     if not base.is_dir():
         return []
-    return recorder.video_files(base)  # _ 开头的临时文件夹（内置 OBS 正在录的）不算
+    # 按月份分文件夹里的整局录像 + 「highlights」文件夹里的片段（都是一层子文件夹）；_ 开头的临时文件夹不算
+    return recorder.video_files(base)
 
 
 def clock(seconds):
@@ -178,13 +181,9 @@ def _started(video, meta):
 
 def load(video):
     """一个录像的信息（字典）。"""
-    meta = {}
-    sidecar = video.with_suffix(".json")
-    if sidecar.exists():
-        try:
-            meta = json.loads(sidecar.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            meta = {}
+    meta = highlights.read_meta(video)
+    if not isinstance(meta, dict):
+        meta = {}
     started = _started(video, meta)
     duration = meta.get("duration") or recorder.mp4_duration(video) or 0
     events = []
@@ -210,7 +209,8 @@ def load(video):
         clip = {"name": spaced(hl.get("name") or "高光"), "index": hl.get("index") or 0, "from": start, "edit": edit,
                 "range": f"{len(pieces)} 段" if edit else f"{clock(start)}–{clock(stop)}",
                 "kinds": list(dict.fromkeys(e["css"] for e in events))}
-    group = f"{video.parent.name}/{recorder.group_path(video, meta).stem}"
+    full = recorder.group_path(video, meta)
+    group = f"{full.parent.name}/{full.stem}"
     return {
         "id": f"{video.parent.name}/{video.stem}", "path": video, "started": started,
         "end": started + timedelta(seconds=(meta.get("first_frame") or 0) + span),
@@ -332,7 +332,8 @@ def match_links(rows):
 
 
 def _inside(rid):
-    """网址里的录像 id（年-月/文件名）→ 录像文件夹里那个 MP4 的路径（文件可能不存在）；指到录像文件夹以外、分段文件夹里的返回 None。"""
+    """网址里的录像 id（文件夹/文件名：年-月，或「highlights」）→ 录像文件夹里那个 MP4 的路径（文件可能不存在）；
+    指到录像文件夹以外、分段文件夹里的返回 None。"""
     if not rid or "\\" in rid or rid.count("/") != 1:
         return None
     base = folder().resolve()
@@ -348,9 +349,12 @@ def resolve(rid):
     return video if video is not None and video.is_file() else None
 
 
-def group_files(full):
+def group_files(group):
     """列表上一张卡片（一局；id 是整局录像的 id，整局删了也照样是它）的全部录像：整局（还在的话）和它的高光片段、快速剪辑。
-    full 是已通过 _inside 校验的整局路径。"""
+    接受卡片 id 或调用方已校验的整局路径。"""
+    full = group if isinstance(group, Path) else _inside(group)
+    if full is None:
+        return []
     return ([full] if full.is_file() else []) + highlights.existing(full)
 
 
@@ -387,10 +391,17 @@ def page():
     if unreadable:
         flash("部分录像的收藏状态读不到，请重试。", "error")
     total = sum(r["size"] for r in items)
-    limit = float(app_settings.get("recording_limit_gb", DEFAULT_LIMIT_GB))
+    limit = limit_gb()
     return render_template("recordings.html", items=cards, total=size_text(total), limit=f"{limit:g} GB",
                            enabled=bool(app_settings.get("recording_enabled")),
-                           favorites_only=favorites_only, has_recordings=bool(items))
+                           favorites_only=favorites_only, has_recordings=bool(items),
+                           **_protected_space((item["path"] for item in items), limit))
+
+
+def _protected_space(videos, limit):
+    favorite, protected = recorder.protected_usage(videos)
+    return {"favorite_used": size_text(favorite), "protected_used": size_text(protected),
+            "protected_at_limit": protected > 0 and protected >= limit * 2 ** 30}
 
 
 def _favorites_filter():
@@ -405,9 +416,11 @@ def favorite():
     full = _inside(request.form.get("g"))
     back = url_for("recordings.page", favorites=_favorites_filter())
     try:
-        if full is not None and full.parent.is_dir():
+        if full is not None and full.parent.parent.is_dir():
             with recorder.library_lock(full):
                 if recorder.group_path(full, highlights.read_meta(full)) == full and group_files(full):
+                    if state == "1":
+                        full.parent.mkdir(exist_ok=True)
                     recorder.set_favorite(full, state == "1")
                     return redirect(back)
     except OSError as e:
@@ -541,8 +554,10 @@ def _delete_video(video):
 
 def _clear_empty_favorite(full):
     try:
-        if not group_files(full):
-            recorder.set_favorite(full, False)
+        inferred, _ = recorder.filename_group(full)
+        for group in dict.fromkeys((full, inferred)):
+            if recorder.is_favorite(group) and not group.is_file() and not highlights.has_group_clip(group):
+                recorder.set_favorite(group, False)
     except OSError as e:
         log.warning("录像：没能移除已删除录像的收藏标记：%s", e)
 
@@ -576,7 +591,7 @@ def delete_many():
     done = failed = freed = 0
     for gid in dict.fromkeys(request.form.getlist("g")):
         full = _inside(gid)
-        if full is None or not full.parent.is_dir():
+        if full is None or not full.parent.parent.is_dir():
             continue
         whole = True
         try:
@@ -820,6 +835,7 @@ def settings_view():
     base = folder()
     videos = _videos(base)
     used = sum(v.stat().st_size for v in videos)
+    protected_space = _protected_space(videos, limit)
     note = session.pop(NOTE_KEY, None)
     picked = highlights.choices(settings, rules)
     keep = highlights.keep_rules(settings)
@@ -838,7 +854,7 @@ def settings_view():
             "events": [{"kind": k, "name": highlights.KEEP_LABELS[k], "css": EVENTS.get(k, ("", ""))[1],
                         "on": k in keep["events"]} for k in highlights.KEEP_EVENTS],
         },
-        "shown": bool(ffmpeg) or enabled,  # 没带 ffmpeg（GitHub 上的源码没编过）：没开着就整栏不显示（开着时照样显示，能关掉）
+        "shown": bool(ffmpeg) or enabled or protected_space["protected_at_limit"],
         "enabled": enabled, "blocked": blocked,
         # 录制策略（2026-11-29）：选 OBS 时画质、声音、麦克风那几项不显示（OBS 里设置），下面写 OBS 连没连上
         "strategy": strategy, "strategies": [{"value": k, "name": STRATEGY_NAMES.get(k, k)} for k in obs_control.STRATEGIES],
@@ -869,6 +885,7 @@ def settings_view():
                                   else f"{opts['size']}|{opts['fps']}|{opts['quality']}|{opts['codec']}"),
         "limit": f"{limit:g}", "limit_range": LIMIT_RANGE,
         "count": len(videos), "used": size_text(used), "free": _free_text(base),
+        **protected_space,
         "folder": str(base), "custom_folder": bool(app_settings.get("recording_dir")),
         "note": note if isinstance(note, dict) else None,
     }

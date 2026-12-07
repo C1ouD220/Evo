@@ -42,5 +42,10 @@ name = "UPLOAD_LIMITER"
 namespace_id = "3001"
 simple = { limit = 30, period = 60 }
 
+# 暂停 Evo 自动上传（2026-12-07 用户要的，见 pool.js 开头）："1" = 暂停，"0" = 照常。改了要重新部署（npx wrangler deploy）。
+# 写在这里、不在 Cloudflare 网页上改：网页上改的，下次部署会被这里的值盖掉
+[vars]
+EVO_UPLOAD_PAUSED = "1"
+
 [observability]
 enabled = false  # 不记请求日志（里面会有登录钥匙、IP 地址）

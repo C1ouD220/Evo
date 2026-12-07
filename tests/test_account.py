@@ -6,6 +6,8 @@
 - 登录钥匙失效（服务器回 401）：本机退出登录
 - 改昵称（本机先挡掉空的、太长的；30 天只能改一次，注册时的不算、改成一样的不算，没到时间说哪天能再改）、换邮箱、在别处改了昵称打开账户页时跟着变、退出、注销
 - 云备份：压缩包里是数据库和展示名；没变就不传；离上次不到 3 小时、Apex 开着都不传；带上设备编号、局数、表结构版本
+- 设备编号：登录时一起存进 account_login.bin，settings.json 里的丢了、重装以后也照样能备份；对不上时不退出登录
+  （401 device_mismatch），只提示在账户页退出登录再用邮箱验证码登录一次（2026-12-06）
 - 恢复：恢复前另存这台电脑的数据库、恢复后对局和展示名都回来；坏的备份不动这台电脑的数据库；Apex 开着不能恢复
 - 账户页：没登录是填邮箱登录；登录（建议的昵称）、换头像（传奇头像 + 颜色、自己的图片）、"打开 Evo 时先看"、立即备份、改昵称（点保存、先确认；改过以后输入框锁住、写哪天能再改）、退出；
   侧边栏的账户块跟着变；设置页不再有"账号"一栏
@@ -51,6 +53,7 @@ class Server:
         cls.logins = []         # 登录请求的内容
         cls.nick_at = {}        # 账户编号 → 上次改昵称的时刻（毫秒；注册时那个不算）
         cls.now_ms = None       # 冒充的"现在"（毫秒）；None 是真的现在
+        cls.device_mismatch = False  # True：传备份时当我们是"另一台电脑"（回 401 device_mismatch）
 
 
 NICK_WAIT_MS = 30 * 86400 * 1000  # 昵称 30 天只能改一次（2026-12-05 用户定的，和 worker.js 一样）
@@ -143,6 +146,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             Server.tokens = {k: v for k, v in Server.tokens.items() if v != me["id"]}
             return self._send(200, {"ok": True, "backups": n})
         if method == "PUT" and url.path == "/v1/backup":
+            if Server.device_mismatch:  # 2026-12-06：设备编号对不上，和"钥匙失效"分开回
+                return self._send(401, {"ok": False, "error": "device_mismatch"})
             head = {k: self.headers.get(k) for k in ("X-Evo-Device", "X-Evo-Label", "X-Evo-Matches", "X-Evo-Last",
                                                     "X-Evo-Version", "X-Evo-Schema", "Content-Type")}
             Server.backups[(me["id"], head["X-Evo-Device"], "2026-12-01")] = (raw, head)
@@ -212,6 +217,18 @@ def account_checks():
     stored = account.STORE.read_bytes()
     out["登录钥匙用 Windows 加密存着（文件里看不到钥匙和邮箱）"] = (account.STORE.exists() and b"me@qq.com" not in stored
                                                      and account.token().encode() not in stored)
+    # 2026-12-06：设备编号登录时一起存进 account_login.bin（settings.json 丢了、重装以后也还对得上，不用重新收验证码）
+    out["登录：设备编号一起存进 account_login.bin（加密文件里看不到明文编号）"] = (
+        (account._load() or {}).get("device") == sent["device"]
+        and sent["device"].encode() not in account.STORE.read_bytes())
+    # 2026-12-06 复核指出的分支：老版本存的钥匙里没有 device，以前走到 settings 那条就直接 return、从没回写，
+    # 于是"settings.json 丢了也能备份"只对重新登录过的人生效。现在返回 settings 那份时也补写。
+    account._save({k: v for k, v in (account._load() or {}).items() if k != "device"})  # 退回老钥匙
+    got = account.device_id()                        # 这一次应该补进 bin
+    app_settings.set_value("account_device", None)   # settings.json 丢了
+    out["老钥匙（bin 里没有编号）：取一次就补写进去，settings.json 丢了也还是同一个编号"] = (
+        got == sent["device"] and (account._load() or {}).get("device") == got
+        and account.device_id() == got)
 
     out["改昵称：空的本机就挡掉"] = _raises(lambda: account.set_nickname("  "), "昵称不能是空的")
     out["改昵称：太长本机就挡掉"] = _raises(lambda: account.set_nickname("一" * 17), "昵称最多 16 个字")
@@ -291,6 +308,37 @@ def backup_checks():
                                                  and head["X-Evo-Schema"] == str(storage.SCHEMA_VERSION)
                                                  and urllib.parse.unquote(head["X-Evo-Label"]) == account.device_label())
     out["传上去的和本机打的包一样"] = sent == data
+    # 2026-12-06：设备编号对不上 != 登录失效。以前服务器把这一种也回 signed_out，客户端收到 401 就把本机的
+    # 登录信息删了——玩家被登出、还得重新收验证码，真正的原因也被掩盖成"还没登录"
+    Server.device_mismatch = True
+    with mock.patch.object(game_detect, "game_running", return_value=False):
+        try:
+            cloud_backup.backup_now(force=True)
+        except account.AccountError as e:
+            said = str(e)
+        else:
+            said = ""
+    Server.device_mismatch = False
+    with mock.patch.object(game_detect, "game_running", return_value=False):
+        try:
+            retried = cloud_backup.backup_now(force=True)
+        except account.AccountError:
+            retried = None
+    out["设备编号对不上：写明原因、不退出登录；编号恢复了照常能传（2026-12-06）"] = (
+        "备份编号" in said and account.state() is not None and (retried or {}).get("ok") is True)
+    out["设备编号对不上：提示在账户页点「退出登录」，再用邮箱验证码登录一次"] = (
+        "在账户页点\"退出登录\"，再用邮箱验证码登录一次" in said)
+    # 2026-12-06 维护者要的：settings.json 里的设备编号丢了（换过数据文件夹、重装过）也照样能备份——
+    # 登录时一起存进 account_login.bin 的那份还在，不用重新收验证码
+    device = account.device_id()
+    app_settings.set_value(account.DEVICE_KEY, None)
+    with mock.patch.object(game_detect, "game_running", return_value=False):
+        loose = cloud_backup.backup_now(force=True)
+    out["settings.json 里的设备编号丢了：用 account_login.bin 里的那份，备份照样成功（2026-12-06）"] = (
+        (loose or {}).get("ok") is True and app_settings.get(account.DEVICE_KEY) is None
+        and account.device_id() == device
+        and Server.backups.get((me["id"], device, "2026-12-01")) is not None)
+    app_settings.set_value(account.DEVICE_KEY, device)
     last = cloud_backup.last()
     out["记下上次传的"] = last["hash"] == info["hash"] and last["matches"] == 4 and last["day"] == "2026-12-01"
     calls = len(Server.calls)
