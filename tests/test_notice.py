@@ -7,6 +7,8 @@
   最多 5 条
 - 托盘：读到重要公告用托盘通知提醒一次，Apex 开着时不弹、关了游戏再弹；普通公告不弹；在卡片里看过的不弹；
   打开窗口时上次读过了 5 分钟就再读；新开窗口（不是调到前面）时让第一页弹公告卡片
+- 后台 team.evotracker.cn 的「公告」页（server/team/notices.js，2026-12-07）检查公告的规矩和 Evo 一样：同一批例子两边各过一遍
+  （要 Node.js，没有就跳过）；最多几条、几个字、哪些网站的链接两边一样
 - 公告卡片（2026-12-07 取代顶部的提示条）：每一页都放着；公告（重要的写"重要公告"、只当纯文字显示、发布时间、没看过的标"新"）、
   更新日志（CHANGELOG.md 的所有版本）；什么时候弹、先开哪一栏、"保持关闭"到换版本、重要公告照样弹、新玩家第一次不弹；
   看过的记下来；没带口令被拒绝；开关关着时写"请打开自动检查更新以接收公告"；第一次打开的提问和设置页写着公告
@@ -18,9 +20,12 @@ import http.server
 import json
 import os
 import re
+import shutil
+import subprocess
 import threading
 import time
 from datetime import date
+from pathlib import Path
 
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
 
@@ -30,7 +35,9 @@ import notice_center
 import notice_check
 import panel_app
 import storage
+import update_check
 
+ROOT = Path(__file__).resolve().parent.parent
 os.environ["no_proxy"] = "127.0.0.1,localhost"  # 电脑上设了代理时，本机的测试服务器也直接连
 VERSION = storage.APP_VERSION
 
@@ -96,6 +103,53 @@ def format_checks(out):
         ok("<=0.5.0", "0.5.0") and not ok("<=0.5.0", "0.5.1") and ok(">=0.5.1,<0.6.0", "0.5.9")
         and not ok(">=0.5.1,<0.6.0", "0.6.0") and ok("0.5.1", "0.5.1") and not ok(">0.5.1", "0.5.1")
         and ok(None) is True and ok("0.5", "0.5.0") is None and ok("<=0.5.0,", "0.5.0") is None)
+
+
+def team_checks(out):
+    """后台「公告」页（server/team/notices.js）不让发 Evo 会去掉、改掉的公告：同一批公告让网页的 clean 和 notice_check.clean
+    各过一遍，读到的要一样（test.mjs --check-notices）。只比 tools/notice.py 和后台会写出来的写法：Python 还认的几种怪写法
+    （周数日期 2026-W50-1、全角数字的版本号、链接里的反斜杠）网页不认，那样的公告后台列表里会少一项，不影响玩家。"""
+    js = (ROOT / "server" / "team" / "notices.js").read_text(encoding="utf-8")
+    hosts = re.search(r"TRUSTED_HOSTS = \[([^\]]*)\]", js).group(1)
+    out["后台公告页：最多几条、正文几个字、哪些网站的链接，和 Evo 一样"] = (
+        set(re.findall(r'"([^"]+)"', hosts)) == update_check.TRUSTED_HOSTS
+        and f"MAX_NOTICES = {notice_check.MAX_NOTICES};" in js and f"TEXT_MAX = {notice_check.TEXT_MAX};" in js)
+    if not shutil.which("node"):
+        print("  ⏭ 跳过：电脑上没有 Node.js，后台公告页和 Evo 检查公告的对照没跑")
+        return
+    cases = [
+        {"id": "a", "text": "x"}, {"id": "20261207-1530-2", "level": "important", "text": "重要"},
+        {"id": "b", "level": None, "text": "x"}, {"id": "c", "level": "urgent", "text": "x"}, {"id": 123, "text": "x"},
+        {"id": "有中文", "text": "x"}, {"id": "x" * 40, "text": "x"}, {"id": "x" * 41, "text": "x"}, {"text": "没有 id"},
+        {"id": "d", "text": "  "}, {"id": "e", "text": None}, {"id": "f"}, {"id": "g", "text": " 一行\n两行\t\t三\u3000四  "},
+        {"id": "h", "text": "字" * 300}, {"id": "i", "text": "😀" * 250}, {"id": "j", "text": "<b>粗</b> & 测试"},
+        {"id": "k1", "text": "x", "link": "https://evotracker.cn/news"}, {"id": "k2", "text": "x", "link": "http://evotracker.cn/"},
+        {"id": "k3", "text": "x", "link": "https://evil.example.com/"}, {"id": "k4", "text": "x", "link": "https://evotracker.cn.evil.com/"},
+        {"id": "k5", "text": "x", "link": "javascript:alert(1)"}, {"id": "k6", "text": "x", "link": "HTTPS://DL.EVOTRACKER.CN/x"},
+        {"id": "k7", "text": "x", "link": "https://evotracker.cn:8443/a b"}, {"id": "k8", "text": "x", "link": ""},
+        {"id": "k9", "text": "x", "link": 5}, {"id": "k10", "text": "x", "link": "https://www.evotracker.cn/?a=1#b"},
+        {"id": "u1", "text": "x", "until": "2026-12-10"}, {"id": "u2", "text": "x", "until": "2026-02-30"},
+        {"id": "u3", "text": "x", "until": "20261210"}, {"id": "u4", "text": "x", "until": 20261210},
+        {"id": "u5", "text": "x", "until": "2026-1-5"}, {"id": "u6", "text": "x", "until": None}, {"id": "u7", "text": "x", "until": ""},
+        {"id": "v1", "text": "x", "versions": "<=0.8.3"}, {"id": "v2", "text": "x", "versions": ">=0.8.0,<0.9.0"},
+        {"id": "v3", "text": "x", "versions": "0.8.4b1"}, {"id": "v4", "text": "x", "versions": " <= 0.8.3 "},
+        {"id": "v5", "text": "x", "versions": "0.8"}, {"id": "v6", "text": "x", "versions": "<=0.5.0,"},
+        {"id": "v7", "text": "x", "versions": "==0.8.3"}, {"id": "v8", "text": "x", "versions": 1}, {"id": "v9", "text": "x", "versions": "~0.8.0"},
+        {"id": "w", "level": "info", "text": "别的项不管", "extra": [1, 2]}, "不是字典", [], None,
+    ]
+    path = storage.DB_PATH.parent / "notice-cases.json"
+    path.write_text(json.dumps(cases, ensure_ascii=False), encoding="utf-8")
+    try:
+        result = subprocess.run(["node", str(ROOT / "server" / "team" / "test.mjs"), "--check-notices", str(path)],
+                                capture_output=True, timeout=60)
+        web = json.loads(result.stdout.decode("utf-8"))
+    finally:
+        path.unlink(missing_ok=True)
+    evo = [notice_check.clean(c) for c in cases]
+    for case, w, e in zip(cases, web, evo):
+        if w != e:
+            print(f"    不一样：{case!r}\n      网页：{w!r}\n      Evo ：{e!r}")
+    out[f"后台公告页检查公告的规矩和 Evo 一样（{len(cases)} 个例子各过一遍，网页认的 Evo 都认、读到的一样）"] = web == evo
 
 
 def fetch_checks(out, base):
@@ -449,6 +503,7 @@ def main():
     out = {}
     try:
         format_checks(out)
+        team_checks(out)
         fetch_checks(out, base)
         show_checks(out, base)
         panel_checks(out)
