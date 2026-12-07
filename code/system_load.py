@@ -10,6 +10,9 @@
 
 记录程序每 5 分钟问一次（live_collect.Usage）、开录时问一次（obs_engine）。哪一项读不到就不写那一项；
 出了想不到的错只返回空，不影响记录和录像。
+
+对局中内存或显存连着两次（10 分钟里）都快满了，在消息中心记一条，告诉玩家怎么办（FullAlert，2026-12-07 用户要的：
+"每次内存或者显存都接近爆炸，在消息通知提醒用户"）。只记在本机的消息中心，不弹窗（打游戏时不打扰），一天每种最多一条。
 """
 
 import ctypes
@@ -25,6 +28,9 @@ OBS_NAME = "obs64.exe"
 ENGINE_NAMES = (("3D", "3D"), ("VideoEncode", "视频编码"), ("Compute", "计算"))  # 写进日志的几种引擎（Cuda 算进"计算"）
 SHOW_BYTES = 64 * 2**20  # 显卡用的显存 + 共享内存不到这么多、引擎也闲着：不写它（软件模拟的、虚拟显示器的）
 GB = 2**30
+LOW_MEMORY = 1 * GB  # 可用内存不到 1 GB：算"内存快用完了"（Windows 要把东西挪进页面文件，游戏会卡）
+FULL_VRAM = 0.95  # 专用显存用了 95% 以上：算"显存快用完了"（再多就挤进共享内存，游戏会卡）
+ALERT_AFTER = 2  # 对局中连着几次（每 5 分钟一次）都快满才提醒：偶尔一下不算
 
 PDH_FMT_DOUBLE, PDH_FMT_NOCAP100 = 0x00000200, 0x00008000
 PDH_MORE_DATA = 0x800007D2
@@ -241,6 +247,63 @@ def gpus_text(gpus, names):
     return "；".join(parts)
 
 
+def pressure(mem, gpus, names):
+    """这一刻哪样快满了：{"memory": 可用字节} 和/或 {"vram": (显卡名字, 用了的字节, 一共的字节)}，都没满是 {}。
+    显存只看自己有 1 GB 以上专用显存的显卡（核显的专用显存只有一两百 MB，本来就用共享内存）；几块都满时写用得最多的那块。"""
+    full = {}
+    if mem and mem["avail"] < LOW_MEMORY:
+        full["memory"] = mem["avail"]
+    for luid, one in sorted((gpus or {}).items(), key=lambda kv: kv[1]["dedicated"]):
+        name, total = names.get(luid, ("", 0))
+        if total >= GB and one["dedicated"] >= total * FULL_VRAM:
+            full["vram"] = (name, one["dedicated"], total)
+    return full
+
+
+def alert_text(kind, value, recording):
+    """消息中心那一条的（标题, 正文）。recording：这时内置 OBS 在录（建议里多一句录像的）。"""
+    tail = "；还卡的话把录像画质调低，或者先关掉录像。" if recording else "。"
+    if kind == "memory":
+        return ("对局中内存快用完了",
+                f"打游戏时电脑只剩 {value / GB:.1f} GB 可用内存，游戏可能会卡。关掉不用的程序（浏览器、视频、直播软件）" + tail)
+    name, used, total = value
+    return ("对局中显存快用完了",
+            f"打游戏时{f' {name} ' if name else '显卡'}的显存用了 {_gb(used)} / {_gb(total)} GB，游戏可能会卡。把游戏的画质设置调低一档" + tail)
+
+
+class FullAlert:
+    """对局中内存或显存连着 ALERT_AFTER 次都快满时，在消息中心记一条（每种一天最多一条：key 带日期）。
+    只算对局中的那几次（大厅、准备时不算）；不满的一次、离开对局都重新数。add 默认是 messages.add（测试时换掉）。"""
+
+    def __init__(self, add=None, today=None):
+        self.add = add
+        self.today = today or (lambda: time.strftime("%Y-%m-%d"))
+        self.streak = {"memory": 0, "vram": 0}
+
+    def check(self, full, in_match, recording):
+        """每 5 分钟一次（live_collect.Usage）：返回这次记进消息中心的 ["memory" / "vram"]。"""
+        if not in_match:
+            self.streak = dict.fromkeys(self.streak, 0)
+            return []
+        sent = []
+        for kind in self.streak:
+            if kind not in full:
+                self.streak[kind] = 0
+                continue
+            self.streak[kind] += 1
+            if self.streak[kind] != ALERT_AFTER:
+                continue  # 一直满着也只在数到 ALERT_AFTER 那次记一条
+            title, body = alert_text(kind, full[kind], recording)
+            add = self.add
+            if add is None:
+                import messages  # 用的时候再导入（obs_engine 开录时也导入本文件）
+                add = messages.add
+            link = "/settings#h-video" if recording else None
+            if add("pc", title, body, link=link, key=f"pc:{kind}:{self.today()}"):
+                sent.append(kind)
+        return sent
+
+
 def snapshot_text(gpu=None):
     """开录时那一句："可用内存 …；NVIDIA …：显存 …"（这一刻的，没有占用的平均）。读不到的项不写。"""
     gpu = gpu or GpuCounters(engines=False)
@@ -264,6 +327,8 @@ class Watch:
         self.at = None
         self._names = None
         self.broken = False
+        self.full = {}  # 这一次哪样快满了（pressure），FullAlert 用
+        self.recording = False  # 这一次内置 OBS 在不在
 
     def start(self):
         """先读一次（显卡占用、CPU 要两次之间才有平均）。"""
@@ -306,7 +371,10 @@ class Watch:
             if read and self._names is None:
                 self._names = self.names()
             pids = read["pids"] if read else {}
-            parts = [memory_text(self.mem()), gpus_text(read["gpus"], self._names or {}) if read else "",
+            mem = self.mem()
+            self.full = pressure(mem, read["gpus"] if read else {}, self._names or {})
+            self.recording = bool(obs)
+            parts = [memory_text(mem), gpus_text(read["gpus"], self._names or {}) if read else "",
                      self._proc_text("Apex", game, pids, seconds), self._proc_text("内置 OBS", obs, pids, seconds)]
             self.cpu = {p.pid: p.cpu for p in game + obs}
             self.at = now
@@ -314,5 +382,6 @@ class Watch:
             return ("电脑：" + "；".join(parts)) if parts else ""
         except Exception:  # noqa: BLE001  量电脑负担出错不能影响记录：以后不再写这一行
             self.broken = True
+            self.full = {}
             self.gpu.close()
             return ""

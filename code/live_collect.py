@@ -997,9 +997,10 @@ class SeasonWatcher:
 class Usage:
     """CPU、内存占用：每 USAGE_EVERY_SECONDS 秒在日志里写一行，记录结束时写整段的平均。"""
 
-    def __init__(self, log, watch=None):
+    def __init__(self, log, watch=None, alert=None):
         self.log = log
         self.watch = watch  # system_load.Watch：占用那一行下面再写一行"电脑："（内存、显存、显卡、Apex 和内置 OBS 的占用）
+        self.alert = alert  # system_load.FullAlert：对局中内存、显存连着两次快满时在消息中心记一条（要和 watch 一起给）
         if watch is not None:
             watch.start()
         self.start = self.mark = (perf_counter(), process_time())
@@ -1028,6 +1029,10 @@ class Usage:
             pc = self.watch.text() if self.watch is not None else ""
             if pc:
                 self.log(f"           {pc}")
+                sent = self.alert.check(self.watch.full, in_match, self.watch.recording) if self.alert is not None else []
+                if sent:
+                    names = {"memory": "内存", "vram": "显存"}
+                    self.log(f"           已在消息中心提醒玩家：对局中{'、'.join(names[k] for k in sent)}快用完了")
 
     def total(self):
         wall, cpu = perf_counter() - self.start[0], process_time() - self.start[1]
@@ -1068,7 +1073,7 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
     grab_errors = GrabErrors(log)  # 截屏出错：同一种 1 分钟只写一次
     no_game = NoGameWatch(log)
     slow = SlowFrames(log)  # 处理一张特别慢时写日志：慢在哪几步
-    usage = Usage(log, watch=system_load.Watch())
+    usage = Usage(log, watch=system_load.Watch(), alert=system_load.FullAlert())
     meter = evo_usage.MatchMeter(usage_root, log, evo_usage.usage_path(db_path))  # 用真的时钟：CPU 占用要按真的时间算
     run_dir = CAPTURES_DIR / "live" / datetime.now().strftime("%Y%m%d_%H%M%S")
     run_dir.mkdir(parents=True, exist_ok=True)

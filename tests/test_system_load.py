@@ -8,6 +8,9 @@
 - 每 5 分钟那一行（Watch）：第一次没有 CPU；内置 OBS 只认本进程启动的（玩家自己开的 OBS 不算）；Apex 按名字认；
   CPU 是两次之间的、显卡占用按进程号加起来；出错返回空、以后不再写
 - 记录程序每 5 分钟的「占用」下面多一行"电脑："（给了 Watch 才写）
+- 快满了（pressure）：可用内存不到 1 GB、专用显存用了 95% 以上算；核显（专用显存不到 1 GB）不算；几块都满写用得最多的
+- 提醒（FullAlert）：对局中连着两次都快满才在消息中心记一条；不满的一次、离开对局都重新数；一直满着也只记一次；
+  key 带日期（一天每种一条）；内置 OBS 在录时多一句录像的建议、能点去录像设置；真的记进消息中心、消息页上显示「电脑」
 
 运行：python tests/test_system_load.py
 """
@@ -160,9 +163,91 @@ def watch_checks():
     return out
 
 
+def alert_checks():
+    out = {}
+    names = {NV: ("NVIDIA GeForce RTX 3050", 4 * GB), IG: ("Intel(R) UHD Graphics", 128 * 2**20), 0x99: ("AMD Radeon RX 6600", 8 * GB)}
+    ok_mem = {"avail": 2.1 * GB, "total": 15.7 * GB, "commit": 14 * GB, "limit": 24 * GB}
+    low_mem = {**ok_mem, "avail": 0.7 * GB}
+    full_vram = {NV: {"dedicated": int(3.9 * GB), "shared": 0, "engines": {}},
+                 IG: {"dedicated": 128 * 2**20, "shared": 2 * GB, "engines": {}}}
+    out["快满了：内存还剩 2.1 GB、显存 3.0 / 4 GB 不算"] = system_load.pressure(
+        ok_mem, {NV: {"dedicated": 3 * GB, "shared": 0, "engines": {}}}, names) == {}
+    out["快满了：可用内存 0.7 GB 算；显存 3.9 / 4 GB 算；核显专用显存用满了不算"] = system_load.pressure(
+        low_mem, full_vram, names) == {"memory": 0.7 * GB, "vram": ("NVIDIA GeForce RTX 3050", int(3.9 * GB), 4 * GB)}
+    two = {**full_vram, 0x99: {"dedicated": int(7.8 * GB), "shared": 0, "engines": {}}}
+    out["快满了：两块都满写用得最多的那块"] = system_load.pressure(None, two, names)["vram"][0] == "AMD Radeon RX 6600"
+    out["快满了：读不到内存、显卡时不算"] = system_load.pressure(None, None, {}) == {}
+    out["显卡没名字时写「显卡」"] = system_load.alert_text("vram", ("", 3 * GB, 4 * GB), False)[1].startswith("打游戏时显卡的显存用了 3.0 / 4.0 GB")
+
+    added = []
+    alert = system_load.FullAlert(add=lambda *a, **k: added.append((a, k)) or True, today=lambda: "2026-12-07")
+    vram = {"vram": ("NVIDIA GeForce RTX 3050", int(3.9 * GB), 4 * GB)}
+    steps = [alert.check(vram, True, True), alert.check({}, True, True), alert.check(vram, True, True),
+             alert.check(vram, False, True), alert.check(vram, True, True)]
+    out[f"提醒：满一次、不满、再满一次、离开对局都不记（{steps}）"] = steps == [[], [], [], [], []] and not added
+    steps = [alert.check(vram, True, True), alert.check({**vram, "memory": 0.7 * GB}, True, True),
+             alert.check({**vram, "memory": 0.6 * GB}, True, True)]
+    out[f"提醒：对局中连着两次就记（显存接着上面最后一次满的数）；一直满着不再记；内存从第一次满开始数（{steps}）"] = (
+        steps == [["vram"], [], ["memory"]])
+    (kind, title, body), extra = added[0]
+    out[f"显存那一条：标题、显卡名字、用了多少、录像的建议、能点去录像设置、key 带日期（{title}：{body}）"] = (
+        kind == "pc" and title == "对局中显存快用完了"
+        and body == "打游戏时 NVIDIA GeForce RTX 3050 的显存用了 3.9 / 4.0 GB，游戏可能会卡。把游戏的画质设置调低一档；"
+                    "还卡的话把录像画质调低，或者先关掉录像。"
+        and extra == {"link": "/settings#h-video", "key": "pc:vram:2026-12-07"})
+    (kind, title, body), extra = added[1]
+    out[f"内存那一条（{title}：{body}）"] = (title == "对局中内存快用完了" and body.startswith("打游戏时电脑只剩 0.6 GB 可用内存")
+                                         and extra["key"] == "pc:memory:2026-12-07")
+    title, body = system_load.alert_text("memory", 0.7 * GB, False)
+    out[f"没在录：不提录像，句号结尾（{body}）"] = body == (
+        "打游戏时电脑只剩 0.7 GB 可用内存，游戏可能会卡。关掉不用的程序（浏览器、视频、直播软件）。")
+    quiet = []
+    off = system_load.FullAlert(add=lambda *a, **k: quiet.append(k) or True, today=lambda: "2026-12-08")
+    off.check(vram, True, False)
+    off.check(vram, True, False)
+    out[f"没在录：链接是空的，第二天又能记（{quiet}）"] = quiet == [{"link": None, "key": "pc:vram:2026-12-08"}]
+    dup = system_load.FullAlert(add=lambda *a, **k: False)
+    dup.check(vram, True, True)
+    out["今天记过了（消息中心说已经有了）：不算这次记了"] = dup.check(vram, True, True) == []
+
+    import messages
+    path = messages.PATH
+    real = system_load.FullAlert(today=lambda: "2026-12-07")
+    real.check(vram, True, True)
+    real.check(vram, True, True)
+    again = system_load.FullAlert(today=lambda: "2026-12-07")
+    again.check(vram, True, True)
+    rows = [m for m in messages.recent(path=path) if m["kind"] == "pc"]
+    out[f"真的记进消息中心：一条「电脑」，同一天别的对局再满也不再记（{[(m['kind_label'], m['title']) for m in rows]}）"] = (
+        again.check(vram, True, True) == [] and len(rows) == 1 and rows[0]["kind_label"] == "电脑"
+        and rows[0]["link"] == "/settings#h-video")
+    import panel_app
+    page = panel_app.app.test_client().get("/messages?kind=pc").get_data(as_text=True)
+    out["消息页：有「电脑」这一栏，这一条带「去录像设置」"] = ("对局中显存快用完了" in page and ">电脑 <" in page
+                                                  and "去录像设置" in page and 'href="/settings#h-video"' in page)
+
+    watch = system_load.Watch(root=2, snap=lambda: {2: Proc(2, 0, "evo.exe", 20, 0, 200), 3: Proc(3, 2, "obs64.exe", 30, 1.0, 420)},
+                              gpu=FakeGpu([{"gpus": full_vram, "pids": {}}]), names=lambda: names, mem=lambda: low_mem)
+    watch.text()
+    out[f"每 5 分钟那一行顺便记下哪样快满了、内置 OBS 在不在（{watch.full}，{watch.recording}）"] = (
+        set(watch.full) == {"memory", "vram"} and watch.recording)
+
+    lines, sent = [], []
+    shown = SimpleNamespace(start=lambda: None, text=lambda: "电脑：可用内存 0.7 GB", full={"memory": 0.7 * GB},
+                            recording=False)
+    usage = live_collect.Usage(lines.append, watch=shown,
+                               alert=system_load.FullAlert(add=lambda *a, **k: sent.append(a) or True))
+    for _ in range(2):
+        usage.mark = (live_collect.perf_counter() - 400, live_collect.process_time())
+        usage.tick(10, True)
+    out[f"记录程序：连着两次快满，消息中心记一条，日志里写一句（{lines[-1]}）"] = (
+        len(sent) == 1 and lines[-1] == "           已在消息中心提醒玩家：对局中内存快用完了")
+    return out
+
+
 def main():
-    print("电脑负担（可用内存、显存、显卡占用、Apex 和内置 OBS 的占用，写进日志）")
-    return report({**memory_checks(), **counter_checks(), **watch_checks()})
+    print("电脑负担（可用内存、显存、显卡占用、Apex 和内置 OBS 的占用，写进日志；快满时在消息中心提醒）")
+    return report({**memory_checks(), **counter_checks(), **watch_checks(), **alert_checks()})
 
 
 if __name__ == "__main__":
