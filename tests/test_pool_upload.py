@@ -9,6 +9,7 @@
 - 没勾"以前的也传"：只传开启以后结束的局
 - Apex 一开马上停；服务器回 429、503（香港不转传图，2026-12-05）这一轮停下；回 415（不收这一份）跳过、接着传下一份
 - 记录程序放进队列的：传完连信息文件一起删
+- 服务器暂停 Evo 自动上传（2026-12-07，查重、上传都回 503 paused）：这一轮停下，队列里的截图留着，恢复以后照传
 - 侧边栏卡片：没登录"登录后开启"、没开"开启 →"和说明框（以前存下的默认勾上）、开着"已贡献 N 份"；开启要先登录；
   浮层问到的名次、还有几份没传；榜上显示昵称不行时说为什么
 
@@ -46,6 +47,7 @@ class Server:
         cls.calls = []        # (方法, 路径)
         cls.items = {}        # sha256 → (编号, 头, 字节)
         cls.status = None     # 设了就对上传回这个状态码（测 429、415）
+        cls.paused = False    # 照 server/pool 的 EVO_UPLOAD_PAUSED：查重、上传都回 503 paused
         cls.me = {"ok": True, "account": {"nickname": "测试", "show_name": False, "name_block": ""}, "items": 3,
                   "web_items": 2, "rank": 7}
         cls.show_name_error = None
@@ -73,6 +75,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         body = self.rfile.read(size) if size else b""
         if self.headers.get("Authorization") != f"Bearer {TOKEN}":
             return self._send(401, {"ok": False, "error": "signed_out"})
+        if Server.paused and url.path in ("/v1/items/check", "/v1/items"):
+            return self._send(503, {"ok": False, "error": "paused"})
         if method == "GET" and url.path == "/v1/items/check":
             sha = urllib.parse.parse_qs(url.query).get("sha256", [""])[0]
             hit = Server.items.get(sha)
@@ -260,6 +264,21 @@ def rule_checks():
     os.utime(stray, (long_ago, long_ago))
     pool_upload.run_once(game_running=never, gap=0)
     out["队列里的：等了一天还对不上（比如靶场），不带答案照传"] = not stray.exists() and "answers" not in uploads()[-1][0]
+
+    # 服务器暂停 Evo 自动上传（2026-12-07，server/pool 的 EVO_UPLOAD_PAUSED）：查重就回 503 paused，
+    # 这一轮停下、截图留在本机（不能当成"这一份不收"删掉），改回来以后照传
+    held = pool_upload.QUEUE_DIR / "20261202_201700_000.jpg"
+    Image.new("RGB", (64, 36), "olive").save(held)
+    held.with_suffix(".json").write_text(json.dumps({"screen": "in_match", "reason": "random", "match": "1" * 16}), encoding="utf-8")
+    Server.paused = True
+    before = len(uploads())
+    paused = pool_upload.run_once(game_running=never, gap=0)
+    out[f"服务器暂停自动上传（查重回 503 paused）：这一轮停下，队列里的截图和信息文件都留着：{paused}"] = (
+        paused["sent"] == 0 and paused["error"] and paused["left"] >= 1 and held.exists() and held.with_suffix(".json").exists()
+        and len(uploads()) == before)
+    Server.paused = False
+    resumed = pool_upload.run_once(game_running=never, gap=0)
+    out["恢复以后：留着的那张照传、传完删掉"] = resumed["sent"] >= 1 and not held.exists() and not held.with_suffix(".json").exists()
 
     # 设置里是"自动识别"语言时，总结页截图的语言按记录程序记下的这一局认出的语言填
     conn = storage.connect()

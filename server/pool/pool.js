@@ -33,6 +33,11 @@
 // - POST /v1/web/code {email, turnstile?}、POST /v1/web/login {email, code}、POST /v1/web/logout：网站登录（转给账户服务器）
 // 网站用 Cookie 登录时，会改东西的请求（POST、DELETE）要带 X-Pool: 1 头（别的网站的网页发不出带这个头的请求，防跨站伪造）。
 // 不回 CORS 头：网站和接口在同一个域名下。
+// 暂停 Evo 自动上传（2026-12-07 用户要的）：wrangler.toml 的 EVO_UPLOAD_PAUSED 是 "1" 时，Evo 带钥匙来查重、上传
+// （GET /v1/items/check、POST /v1/items）一律回 503 {error: "paused"}：挡在认人之前（不为它问账户服务器），什么都不存。
+// Evo 0.8.1 起收到 503 只是这一轮停下、10 分钟后再试，截图留在玩家电脑上（对局中的截图攒到 3000 张就不再存新的），
+// 不弹提示，只在运行记录里写一行；改回 "0" 再部署，就接着传（每天的配额照样管着，补传不会一下子冲上来）。
+// 不能回 400、413、415：Evo 会当成"这一份不收"，把队列里的截图删掉。网站上传、我的、贡献榜、征集清单照常。
 //
 // 测试：node server/pool/test.mjs（不用 wrangler、不联网）
 
@@ -118,6 +123,13 @@ export function reply(body, status = 200, headers = {}) {
   });
 }
 const fail = (error, status = 400, extra = {}) => reply({ ok: false, error, ...extra }, status);
+
+// 暂停 Evo 自动上传时要挡回的请求：Evo（带 Bearer 钥匙）来查重、上传，且 EVO_UPLOAD_PAUSED 是 "1"（见开头）
+export function evoUploadPaused(env, request, pathname, method) {
+  if (String(env.EVO_UPLOAD_PAUSED ?? "").trim() !== "1") return false;
+  if (!/^Bearer /.test(request.headers.get("Authorization") || "")) return false;
+  return (pathname === "/v1/items" && method === "POST") || (pathname === "/v1/items/check" && method === "GET");
+}
 
 export function randomHex(bytes) {
   return [...crypto.getRandomValues(new Uint8Array(bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -869,6 +881,7 @@ export async function handle(request, env) {
     const known = pathname === "/v1/me" || pathname === "/v1/items" || pathname === "/v1/items/check"
       || pathname === "/v1/my/items" || mine;
     if (!known) return fail("not_found", 404);
+    if (evoUploadPaused(env, request, pathname, method)) return fail("paused", 503);
 
     const who = await whoIs(env, request);
     if (!who) return fail("signed_out", 401);
