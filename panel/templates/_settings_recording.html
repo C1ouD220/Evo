@@ -224,20 +224,23 @@
     <div class="setting">
       <div class="setting-text">
         <label class="setting-name" for="rec-size">分辨率</label>
+        {# 常驻（2026-12-07 用户要的，原文是用户写的）：原画面、120 帧会让显卡忙不过来，录出来几乎不动（反馈版 #204、#214）。
+           分辨率、帧数、画质三个下拉框都连到这句 #}
+        <div class="setting-desc" id="rec-specs-hint">Evo建议您在当且仅当您的电脑配置足够高的时候再选择更高的录制规格。</div>
       </div>
-      <select id="rec-size" name="size">
+      <select id="rec-size" name="size" aria-describedby="rec-specs-hint">
         {% for one in rec.sizes %}<option value="{{ one.value }}" {{ 'selected' if one.value == rec.current.size }}>{{ one.name }}</option>{% endfor %}
       </select>
     </div>
     <div class="setting">
       <div class="setting-text"><label class="setting-name" for="rec-fps">帧数</label></div>
-      <select id="rec-fps" name="fps">
+      <select id="rec-fps" name="fps" aria-describedby="rec-specs-hint">
         {% for one in rec.fps %}<option value="{{ one }}" {{ 'selected' if one == rec.current.fps }}>{{ one }} 帧</option>{% endfor %}
       </select>
     </div>
     <div class="setting">
       <div class="setting-text"><label class="setting-name" for="rec-quality-select">画质</label></div>
-      <select id="rec-quality-select" name="quality">
+      <select id="rec-quality-select" name="quality" aria-describedby="rec-specs-hint">
         {% for one in rec.qualities %}<option value="{{ one.value }}" {{ 'selected' if one.value == rec.current.quality }}>{{ one.name }}</option>{% endfor %}
       </select>
     </div>
