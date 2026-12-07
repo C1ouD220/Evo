@@ -689,7 +689,8 @@ def estimate(rules, native, size, fps, quality, codec, limit, kbps=None):
     per_match = rate / 8 * MATCH_MINUTES * 60
     keep = int(limit * 2 ** 30 // per_match)
     head = f"按 {rate // 1000} kbps 算" if quality == recorder.CUSTOM else f"按 {width} × {height} 算约 {rate / 1e6:.1f} Mbps"
-    return f"{head}，一局（{MATCH_MINUTES} 分钟）约 {size_text(per_match)}，{limit:g} GB 能存约 {keep} 局"
+    return (f"{head}，一局（{MATCH_MINUTES} 分钟）约 {size_text(per_match)}；"
+            f"硬盘上限 {limit:g} GB 约能存 {keep} 局")
 
 
 def quality_labels(rules, native, size, fps, codec):
@@ -1197,7 +1198,7 @@ def save_limit():
         return _done("limit", f"没保存：要填 {lo} 到 {hi} 之间的数", error=True)
     app_settings.set_value("recording_limit_gb", int(gb) if gb == int(gb) else gb)
     used = sum(v.stat().st_size for v in _videos(folder()))
-    # 画质下面那一行"30 GB 能存约 38 局"按上限算：改了就存时页面重新打开一次（reload）
+    # 画质下面那一行"硬盘上限 30 GB 约能存 38 局"按上限算：改了就存时页面重新打开一次（reload）
     if used > gb * 2 ** 30:  # 现在不删（和平时一样，录完一局才删）：先说清楚
         return _done("limit", f"保存了。现在的录像共 {size_text(used)}，超过了上限：录完下一局时会从最旧的删起", reload=True)
     return _done("limit", "保存了", reload=True)

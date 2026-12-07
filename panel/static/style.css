@@ -975,7 +975,45 @@ table.stats-table { width: 100%; border-collapse: collapse; }
 .switch[aria-checked="true"] .switch-track { background: var(--p3-bg); border-color: var(--p3-bg); }
 .switch[aria-checked="true"] .switch-knob { transform: translateX(18px); background: #FFFFFF; }
 .switch:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
-.switch[disabled] { opacity: 0.45; cursor: default; }  /* 用源码运行时"保留全部截图"锁定为开 */
+.switch[disabled]:not([aria-busy="true"]) { opacity: 0.45; cursor: default; }  /* 用源码运行时"保留全部截图"锁定为开 */
+.switch[aria-busy="true"] { opacity: 0.92; cursor: progress; }
+.switch[aria-busy="true"] .switch-track { border-color: var(--p3-bg); }
+.switch[aria-busy="true"][aria-checked="true"] .switch-track { opacity: 0.78; }
+.switch[aria-busy="true"] .switch-knob { background: transparent; }
+progress.switch-spinner[hidden] { display: none; }
+progress.switch-spinner:indeterminate:not([hidden]) {
+  --thickness: 2px;
+  --spinner-color: var(--p3-bg);
+  --track-color: color-mix(in srgb, var(--muted) 30%, transparent);
+  --spinner-duration: 0.85s;
+  --_used-spinner-duration: var(--spinner-duration);
+  display: block; width: 100%; height: 100%; margin: 0; padding: 0; border-radius: 50%; appearance: none;
+  background: conic-gradient(from 90deg, var(--spinner-color) 160deg, transparent 0) var(--track-color);
+  animation: logs-spin var(--_used-spinner-duration) linear infinite;
+}
+.switch[aria-checked="true"] progress.switch-spinner:indeterminate {
+  --spinner-color: #FFFFFF;
+  --track-color: color-mix(in srgb, #FFFFFF 28%, transparent);
+}
+progress.switch-spinner:indeterminate::-webkit-progress-bar,
+progress.switch-spinner:indeterminate::-webkit-progress-value { display: none; background: none; }
+progress.switch-spinner:indeterminate::-moz-progress-bar { display: none; background: none; }
+progress.switch-spinner:indeterminate::slider-fill { display: none; background: none; }
+@supports (background-clip: border-area) {
+  progress.switch-spinner:indeterminate:not([hidden]) {
+    background-clip: border-area; border: var(--thickness) solid transparent; background-origin: border-box;
+  }
+}
+@supports not (background-clip: border-area) {
+  progress.switch-spinner:indeterminate:not([hidden]) {
+    border: 0;
+    mask-image: radial-gradient(farthest-side, transparent calc(100% - var(--thickness)), #000 calc(100% - var(--thickness)));
+  }
+}
+@media (forced-colors: active) {
+  progress.switch-spinner:indeterminate:not([hidden]) { forced-color-adjust: none; --spinner-color: CanvasText; --track-color: Canvas; }
+  .switch[aria-checked="true"] progress.switch-spinner:indeterminate:not([hidden]) { --spinner-color: HighlightText; --track-color: Highlight; }
+}
 /* 提示音：音量滑块和开关打开时同一种蓝；自己的文件的文件名可能很长，可以在任意处换行 */
 .sound-volume { align-items: center; gap: 12px; }
 .sound-volume input[type="range"] { width: 180px; min-height: 38px; margin: 0; accent-color: var(--p3-bg); cursor: pointer; }
@@ -2163,6 +2201,7 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .rec-title a:hover { text-decoration: underline; }
 .rec-title a:focus-visible { outline: none; }  /* 整张卡片有一圈（:focus-within） */
 .rec-sub { margin: 0; color: var(--muted); font-size: 13px; }
+.rec-size { white-space: nowrap; }
 .rec-stats { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 13px; }
 .rec-events-count { margin-left: auto; color: var(--muted); }
 /* 批量删除（2026-11-29，recordings.html）：点"批量删除"进入多选（.rec-list.selecting）：每张卡片盖一层 label，点卡片就是勾选；
@@ -2271,10 +2310,10 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .rec-clip-thumb { position: relative; display: block; aspect-ratio: 16 / 9; background: var(--inset); overflow: hidden; }
 .rec-clip-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .rec-clip-thumb img.missing { visibility: hidden; }
-.rec-clip-body { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 8px; padding: 8px 10px 10px; }
+.rec-clip-body { display: grid; gap: 2px; padding: 8px 10px 10px; }
 .rec-clip-name { font-size: 14px; font-weight: 600; }
 .rec-clip-range { font-size: 12px; color: var(--muted); font-weight: 500; }
-.rec-clip-icons { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.rec-clip-icons { display: flex; flex-wrap: wrap; gap: 6px; }
 .rec-clip-icons .ev-icon { display: block; color: var(--ev-ink, var(--ev)); }
 [data-theme="light"] .rec-clip-icons > span { --ev-ink: color-mix(in srgb, var(--ev) 72%, #000); }  /* 要写在带 .ev-* 的那一层 */
 @media (prefers-reduced-motion: reduce) { .rec-clip { transition: none; } }
