@@ -1022,12 +1022,39 @@
     });
   });
 
-  // 开关（开机自动启动、提示音、保留全部截图、自动检查）：点下去先把圆点滑过去，再提交保存（页面会重新打开）
+  // 开关（开机自动启动、提示音、保留全部截图、自动检查）：点下去先把圆点滑过去，再提交保存（页面会重新打开）；
+  // 带 data-switch-busy 的开关（如「录下每一局」）不抢先翻蓝/换字，提交期间圆点直接变转圈并防连点
   document.querySelectorAll(".switch").forEach(function (sw) {
+    if (sw.hasAttribute("data-switch-busy")) return;
     sw.addEventListener("click", function () {
       var on = sw.getAttribute("aria-checked") !== "true";
       sw.setAttribute("aria-checked", on ? "true" : "false");
       sw.querySelector(".switch-state").textContent = on ? "已开启" : "已关闭";
+    });
+  });
+  document.querySelectorAll("form[data-switch-busy]").forEach(function (form) {
+    form.addEventListener("submit", function (e) {
+      var btn = form.querySelector(".switch[type=submit]");
+      if (e.defaultPrevented || !btn) return;
+      if (btn.getAttribute("aria-busy") === "true") { e.preventDefault(); return; }
+      btn.dataset.wasDisabled = btn.disabled ? "1" : "";
+      btn.disabled = true;
+      btn.setAttribute("aria-busy", "true");
+      var spin = btn.querySelector(".switch-spinner");
+      if (spin) spin.hidden = false;
+      var live = form.querySelector("[data-switch-live]");
+      if (live) live.textContent = form.dataset.switchBusy || "";
+    });
+  });
+  window.addEventListener("pageshow", function (e) {
+    if (!e.persisted) return;
+    document.querySelectorAll('form[data-switch-busy] .switch[aria-busy="true"]').forEach(function (btn) {
+      btn.removeAttribute("aria-busy");
+      btn.disabled = btn.dataset.wasDisabled === "1";
+      var spin = btn.querySelector(".switch-spinner");
+      if (spin) spin.hidden = true;
+      var live = btn.form && btn.form.querySelector("[data-switch-live]");
+      if (live) live.textContent = "";
     });
   });
   // "截图""删除已识别完的截图"两行的数字：页面先打开，再来取，按 id 换掉"正在统计…"（_shots.html）。

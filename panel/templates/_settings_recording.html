@@ -28,15 +28,18 @@
       {% endif %}
       {{ note(rec, "toggle") }}
     </div>
-    <form method="post" action="{{ url_for('recordings.toggle') }}">
+    {% set rec_busy = '正在关闭…' if rec.enabled else ('正在检测…' if rec.strategy == 'evo' else '正在开启…') %}
+    <form method="post" action="{{ url_for('recordings.toggle') }}" data-switch-busy="{{ rec_busy }}">
       <input type="hidden" name="token" value="{{ token }}">
       <input type="hidden" name="on" value="{{ '0' if rec.enabled else '1' }}">
       <button type="submit" class="switch" role="switch" aria-checked="{{ 'true' if rec.enabled else 'false' }}"
               aria-labelledby="rec-name" {% if rec.blocked %}aria-describedby="rec-blocked"{% endif %}
+              data-switch-busy="{{ rec_busy }}"
               {{ 'disabled' if rec.blocked and not rec.enabled }}>
-        <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
+        <span class="switch-track" aria-hidden="true"><span class="switch-knob"><progress class="switch-spinner" aria-hidden="true" hidden></progress></span></span>
         <span class="switch-state" aria-hidden="true">{{ '已开启' if rec.enabled else '已关闭' }}</span>
       </button>
+      <span class="sr-only" role="status" aria-live="polite" data-switch-live></span>
     </form>
   </div>
 

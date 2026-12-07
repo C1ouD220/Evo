@@ -920,7 +920,21 @@ def settings_checks(client, token, base):
         out["没有口令不让改"] = r.status_code != 302 and app_settings.get("recording_enabled") is not True
 
         ffmpeg["path"] = "ffmpeg.exe"
+        evo_off_page = client.get("/settings").get_data(as_text=True)
+        evo_off_box = section(evo_off_page)
+        evo_toggle_form = (re.findall(r'<form[^>]*action="/settings/recording"[^>]*>.*?</form>', evo_off_box, re.S) or [""])[0]
         box, said = note(client, "/settings/recording", {"on": "1"}, token)
+        on_toggle_form = (re.findall(r'<form[^>]*action="/settings/recording"[^>]*>.*?</form>', box, re.S) or [""])[0]
+        css_raw = (Path(panel_app.app.static_folder) / "style.css").read_text(encoding="utf-8")
+        out[f"录下每一局开关忙碌态：evo 关→开标正在检测…、开→关标正在关闭…，圆点内嵌隐藏 <progress> 不走 data-busy，脚本跳过抢先翻状态且监听 pageshow"] = (
+            'data-switch-busy="正在检测…"' in evo_toggle_form and 'data-busy=' not in evo_toggle_form
+            and '<span class="switch-knob"><progress class="switch-spinner" aria-hidden="true" hidden></progress></span>' in evo_toggle_form
+            and 'data-switch-live' in evo_toggle_form
+            and 'data-switch-busy="正在关闭…"' in on_toggle_form
+            and 'if (sw.hasAttribute("data-switch-busy")) return;' in evo_off_page
+            and 'addEventListener("pageshow"' in evo_off_page
+            and '.switch[disabled]:not([aria-busy="true"])' in css_raw
+            and 'prefers-reduced-motion: reduce' in css_raw and 'forced-colors: active' in css_raw)
         check = app_settings.get(panel_recordings.CHECK_KEY) or {}
         out[f"有 ffmpeg 时显示这一栏，标着\"实验\"；打开：问内置 OBS 检测了编码器（重新探了 {tried}）、记住了；"
             f"写着用 NVIDIA 显卡；显示画质、上限、位置（{said}）"] = (
@@ -1182,6 +1196,14 @@ def settings_checks(client, token, base):
         box, said = note(client, "/settings/recording", {"on": "0"}, token)
         out[f"关掉：只剩开关，下面写'已关闭'（2026-11-29 用户改的说法，{said}）"] = (
             app_settings.get("recording_enabled") is False and said == "status:已关闭" and "rec-size" not in box)
+        app_settings.set_value(panel_recordings.obs_control.STRATEGY_KEY, "obs")
+        try:
+            obs_off_box = section(client.get("/settings").get_data(as_text=True))
+            obs_toggle_form = (re.findall(r'<form[^>]*action="/settings/recording"[^>]*>.*?</form>', obs_off_box, re.S) or [""])[0]
+            out["录下每一局开关忙碌态（OBS 策略）：关→开标正在开启…（不显示正在检测…）"] = (
+                'data-switch-busy="正在开启…"' in obs_toggle_form and '已关闭</span>' in obs_toggle_form)
+        finally:
+            app_settings.set_value(panel_recordings.obs_control.STRATEGY_KEY, None)
     finally:
         panel_recordings.EXE_DIR = real_exe_dir
         recorder.find_ffmpeg, obs_engine.probe, panel_recordings._obs_dir = real_find, real_probe, real_dir
