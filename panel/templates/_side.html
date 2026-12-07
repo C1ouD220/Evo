@@ -50,25 +50,25 @@
   </div>
   {% endif %}
   {# 账户块（2026-12-01 账户系统，照用户点过头的样子图；代替原来要两个以上游戏账号才有的"切换账号"下拉框）：一直都在。
-     头像 + 昵称（没登录写"未登录"）；有两个以上游戏账号时下面一行小字写正在看的游戏账号（用户定的：只写名字，不加"在看"）。
-     点了弹出菜单 #acct-menu：昵称和邮箱（没登录是"用邮箱登录"）、看哪个游戏账号（两个以上才有，总览、战绩跟着变）、"账户设置"。
+     登录了：头像 + 昵称；有两个以上游戏账号时下面一行小字写正在看的游戏账号（用户定的：只写名字，不加"在看"）。
+     没登录：不写"未登录"，写游戏账号（一个写它的名字，两个以上写正在看的那个，一个都没有写"账户"）。
+     点了弹出菜单 #acct-menu：登录了是昵称和邮箱；看哪个游戏账号（两个以上才有，总览、战绩跟着变）；"账户设置"。
      收起时只剩头像，菜单往右边弹。下面的脚本管开关和位置。
-     没登录时菜单里有一行"不想看到这个窗口？关闭登录提示"（2026-12-01 用户要的）：关了以后（login_prompt 为假）账户块不写"未登录"、
-     改写正在看的游戏账号，菜单里不再有登录那一块；设置页"常规"里能再打开 #}
+     2026-12-08 用户定的：去掉左上角的登录（原来没登录时菜单里有"还没登录"、"用邮箱登录"和"关闭登录提示"），登录只在账户页，
+     账户页没登录时写清登录不是强制的（见 account.html、docs/面板.md"账户页和侧边栏的账户块"） #}
   {% from "_avatar.html" import avatar, empty_avatar %}
   {% set multi = account_view.accounts|length >= 2 %}
   {% set current_name = account_view.current.display_name if account_view.current else '全部游戏账号' %}
-  {% set quiet = not me and not login_prompt %}
   {% set solo = account_view.accounts[0].display_name if account_view.accounts|length == 1 else '账户' %}
-  {% set chip_name = me.nickname if me else (current_name if quiet and multi else (solo if quiet else '未登录')) %}
-  {% set chip_sub = multi and not quiet %}
+  {% set chip_name = me.nickname if me else (current_name if multi else solo) %}
+  {% set chip_sub = multi and me %}
   <div class="acct-anchor">
     <button type="button" class="acct-chip" id="acct-chip" aria-haspopup="menu" aria-expanded="false" aria-controls="acct-menu"
             aria-label="账户：{{ chip_name }}{{ '，正在看 ' ~ current_name if chip_sub }}"
             data-tip="{{ chip_name }}{{ '：' ~ current_name if chip_sub }}">
       {% if me %}{{ avatar(me) }}{% else %}{{ empty_avatar() }}{% endif %}
       <span class="acct-chip-text">
-        <span class="acct-chip-name{{ ' is-out' if not me and not quiet }}">{{ chip_name }}</span>
+        <span class="acct-chip-name">{{ chip_name }}</span>
         {% if chip_sub %}<span class="acct-chip-sub num">{{ current_name }}</span>{% endif %}
       </span>
       <svg class="acct-chip-caret" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
@@ -80,21 +80,9 @@
       {{ avatar(me, "md") }}
       <div class="acct-menu-who"><div class="acct-menu-name">{{ me.nickname }}</div><div class="acct-menu-mail">{{ me.masked }}</div></div>
     </div>
-    {% elif login_prompt %}
-    <div class="acct-menu-head">
-      {{ empty_avatar("md") }}
-      <div class="acct-menu-who"><div class="acct-menu-name">还没登录</div><div class="acct-menu-mail">登录后战绩自动备份到云端</div></div>
-    </div>
-    <div class="acct-menu-cta"><a class="btn btn-primary" href="{{ url_for('account.page') }}" role="menuitem">用邮箱登录</a></div>
-    <form method="post" action="{{ url_for('account.login_prompt_setting') }}" class="acct-menu-quiet">
-      <input type="hidden" name="token" value="{{ token }}">
-      <input type="hidden" name="next" value="{{ request.full_path }}">
-      <input type="hidden" name="on" value="0">
-      不想看到这个窗口？<button type="submit" role="menuitem">关闭登录提示</button>（你可以随时在设置里开启）
-    </form>
     {% endif %}
     {% if multi %}
-    {% if me or login_prompt %}<div class="acct-menu-sep" role="separator"></div>{% endif %}
+    {% if me %}<div class="acct-menu-sep" role="separator"></div>{% endif %}
     <div class="acct-menu-label" id="acct-menu-games">看哪个游戏账号</div>
     <form method="post" action="{{ url_for('select_account') }}" role="group" aria-labelledby="acct-menu-games">
       <input type="hidden" name="token" value="{{ token }}">
@@ -113,7 +101,7 @@
       </button>
     </form>
     {% endif %}
-    {% if me or login_prompt or multi %}<div class="acct-menu-sep" role="separator"></div>{% endif %}
+    {% if me or multi %}<div class="acct-menu-sep" role="separator"></div>{% endif %}
     <a class="acct-menu-item acct-menu-link" href="{{ url_for('account.page') }}" role="menuitem">
       <svg class="lead" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"></path></svg>
       <span class="acct-item-name">账户设置</span>

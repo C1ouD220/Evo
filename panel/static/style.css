@@ -2682,7 +2682,6 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .acct-chip[aria-expanded="true"] { border-color: var(--muted); background: var(--side-on-bg); }
 .acct-chip-text { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 1.35; }
 .acct-chip-name { font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.acct-chip-name.is-out { color: var(--muted); font-weight: 400; }
 .acct-chip-sub { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acct-chip-caret { flex: none; color: var(--muted); transition: transform 0.15s; }
 .acct-chip[aria-expanded="true"] .acct-chip-caret { transform: rotate(180deg); }
@@ -2741,14 +2740,6 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .acct-menu-who { min-width: 0; }
 .acct-menu-name { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acct-menu-mail { margin-top: 2px; color: var(--muted); font-size: 13px; }
-.acct-menu-cta { padding: 0 10px 10px; }
-.acct-menu-cta .btn { width: 100%; justify-content: center; }
-/* 没登录时菜单里那一行小字"不想看到这个窗口？关闭登录提示（你可以随时在设置里开启）"（2026-12-01 用户要的） */
-.acct-menu-quiet { margin: 0; padding: 0 10px 10px; color: var(--muted); font-size: 12px; line-height: 1.7; }
-.acct-menu-quiet button { padding: 0; border: 0; background: none; color: var(--info-text); font: inherit; text-decoration: underline;
-  text-underline-offset: 2px; cursor: pointer; }
-.acct-menu-quiet button:hover { text-decoration-thickness: 2px; }
-.acct-menu-quiet button:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; border-radius: 2px; }
 .acct-menu-sep { height: 1px; margin: 4px 6px; background: var(--row-border); }
 .acct-menu-label { padding: 8px 10px 4px; color: var(--muted); font-size: 12px; }
 .acct-menu-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 0 10px; border: 0; border-radius: 6px;
@@ -2774,6 +2765,9 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .acct-hero + .setting { border-top: 1px solid var(--row-border); }
 .acct-hero-mail { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; }
 .acct-hero-mail .btn-text { padding: 4px 8px; font-size: 13px; color: var(--info-text); }
+/* 没登录时头像下面那段开发者的话（2026-12-08 用户写的，登录不是强制的）：和「帮 Evo 变得更准」里开发者的话（.pool-desc）同一套字号、颜色；
+   占满卡片宽度（一行三十来个字），不挤在头像右边 */
+.acct-intro { margin: 0 0 18px; color: var(--muted); font-size: 13px; line-height: 1.75; }
 .acct-nick input[type="text"] { width: 200px; max-width: 30vw; }
 .tag-soft { margin-left: 6px; font-size: 12px; font-weight: 400; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); vertical-align: 1px; }
 .acct-login { display: flex; flex-direction: column; gap: 8px; padding-top: 16px; border-top: 1px solid var(--row-border); }
