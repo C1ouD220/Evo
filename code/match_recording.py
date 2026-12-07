@@ -21,7 +21,7 @@
   大厅里每截一张读 read_seconds 秒（至少一块），一局读完接着读下一局。停止记录时（游戏关了）不让 Windows 降频、
   最多读 close_seconds 秒，还没读完的几局存到数据文件夹的 recording_pending 里，下次记录时回到大厅接着读、接着剪高光
   （2026-12-01 反馈版 #35、#43：一局打完不回大厅、直接排下一局的玩家，以前每张大厅截图只读 2 块，读不完的越攒越多；
-  关游戏时要一口气读完，托盘等 60 秒就强制结束记录程序，最后几局的高光没剪、整局留着）
+  关游戏时要一口气读完，托盘等 100 秒就强制结束记录程序，最后几局的高光没剪、整局留着）
 - 停：这一局结束（结算画面、回到大厅、停止记录）以后再录 tail_seconds 秒，拼 MP4 在后台线程里做，不耽误读结算画面
 - 录制模式"只录高光"（highlights.py，2026-11-21）：照样录整局；击杀、助攻读完（没有要读的就是 MP4 拼好）以后在后台
   切出高光、删掉整局（一个勾了的事件都没有也删，2026-12-01 用户改的；切不成：整局留着）。和画质一样，每局开录时读设置
@@ -64,7 +64,7 @@ from paths import DATA_DIR
 SETTING = "recording_enabled"
 DEFAULT_LIMIT_GB = 30
 PENDING_DIR = "recording_pending"  # 数据文件夹里：停止记录时还没读完击杀的几局（下次记录时接着读，见 _save_pending）
-CLOSE_SECONDS = 30  # 停止记录时最多读多久（config 的 kills.close_seconds；托盘等记录程序 60 秒就强制结束它）
+CLOSE_SECONDS = 30  # 停止记录时最多读多久（config 的 kills.close_seconds；托盘等记录程序 100 秒就强制结束它）
 POLL_SECONDS = 1.0  # 多久看一次 ffmpeg 还在不在录
 # 内置 OBS 在后台先探编码器：第一次认出大厅时探，开始记录这么久还没认出大厅也探。以前一开始记录（看到 Apex 启动）就探：
 # 那几秒显卡正忙，N 卡插件的检测程序（只等 2.5 秒）会超时（2026-12-02 反馈版 #71，见 obs_engine.UNSURE_NVENC）
@@ -107,8 +107,11 @@ def count_events(values, max_jump=5):
 kill_events = count_events  # 以前的名字
 
 
-def add_events(video, events):
-    """往录像旁边的 .json 里加事件（时刻是从开始录算起的秒数，换成 MP4 里的位置），按时间排好。成功返回 True。"""
+def add_events(video, events, log=None):
+    """往录像旁边的 .json 里加事件（时刻是从开始录算起的秒数，换成 MP4 里的位置），按时间排好。成功返回 True。
+
+    写不进去（.json 被谁占着、盘满、权限）返回 False、日志里说一行（log 不给就只返回 False）：以前 write_sidecar
+    抛的 PermissionError 没人接，记录程序整个停下、60 秒后才重启（2026-12-06 维护者反映的）。"""
     sidecar = Path(video).with_suffix(".json")
     try:
         meta = json.loads(sidecar.read_text(encoding="utf-8"))
@@ -121,7 +124,12 @@ def add_events(video, events):
         if not added:
             return False
     meta["events"] = sorted(meta.get("events", []) + added, key=lambda e: e["t"])
-    recorder.write_sidecar(video, meta)  # 设成隐藏（#12）；已经隐藏的照样写得进
+    try:
+        recorder.write_sidecar(video, meta)  # 设成隐藏（#12）；已经隐藏的照样写得进
+    except OSError as e:  # 重试几次还是换不过去（见 recorder._replace）：这一局少标几件事，不带走记录程序
+        if log is not None:
+            log(f"录像：往 .json 里加事件写不进去（{e!r}），这一局少标几件事，接着记录")
+        return False
     return True
 
 
@@ -506,9 +514,17 @@ class MatchRecorder:
             events += [{"t": t, "kind": kind, key: k, "count": n} for t, k, n in found]
             if found:
                 said.append(f"{len(found)} 次{label}")
-        if events and add_events(job["path"], events):
-            self.log(f"录像：标上了 {'、'.join(said)}（读了 {len(job['values'])} 块右上角）")
-        if job["keep_only"] is not None:  # 只录高光：击杀、助攻都标上了，现在剪（几秒，放后台）
+        marked = True
+        if events:
+            marked = add_events(job["path"], events, log=self.log)
+            if marked:
+                self.log(f"录像：标上了 {'、'.join(said)}（读了 {len(job['values'])} 块右上角）")
+        if not marked:
+            # 事件没写进 .json：这时候**不能**剪高光、也不能按条件删整局——这两步都读硬盘上的 .json，
+            # 里面没有击杀/助攻，这一局会被当成"没满足条件"整局删掉（复核 2026-12-06）。整局留着，
+            # 下次清理还有机会（.json 在，事件就没有）。
+            self.log("录像：事件没写进 .json，这一局先不剪高光、也不按条件删（整局留着）")
+        elif job["keep_only"] is not None:  # 只录高光：击杀、助攻都标上了，现在剪（几秒，放后台）
             self._background(lambda: self._keep_only(job), "录像剪高光")
         elif job.get("keep_rules") is not None:  # 整局按条件保留：击杀、助攻读完以后看留不留
             # value 是 read_kp 一块的结果 {kills, assists}：读不出时该项是 None，整块出错时是 {}。

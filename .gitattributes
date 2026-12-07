@@ -1,3 +1,4 @@
 # 传到 Linux 服务器上的配置一直用 LF：这台电脑 core.autocrlf=true，检出时会换成 CRLF，
 # systemd 会把行尾的 \r 当成文件名的一部分（relay.conf 读不到口令）。见 server/relay/README.md
 server/relay/** text eol=lf
+server/relay-cn/** text eol=lf

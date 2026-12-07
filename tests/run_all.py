@@ -10,18 +10,17 @@
 - 改了 config/ 里的 xxx.json：算作改了读它的程序（同 --model）；参照图这些认不出是谁读的，当作模型全改了
 - 改了别的文件（tools/ 的脚本、panel/ 的页面……）：跑测试文件里写着这个文件名的组
 - 改了某个 test_*.py、tests/ 里的正确答案（CSV、JSON）：跑这一组、读这份答案的组（是整局重放也跑）
-- 改了 .py 或加、删了文件：加上代码地图那一组（几秒）
 - 整局重放只跑最短的一组（SMOKE_REPLAY，约 20 秒），而且只在它用到了改到的程序时跑（页面、电竞、更新这些它用不到，不跑）
 - 没有组管到的改动、改了服务器（server/，要跑 node 的测试）：最后单独列出来
 - 没有还没提交的改动、读不到 git：跑所有不是整局重放的组，加上最短的一组整局重放（约 1 分钟）
-只改文档（.md、docs/、claude/、release/、.github/）不用跑。
+只改文档（.md、docs/、release/、.github/）不用跑。
 
 几组同时跑（2026-11-21 用户要的：以前一组接一组，全部要 15 分钟）：每组单独一个进程（各自的临时数据文件夹，互不干扰），
 默认同时跑 CPU 线程数的一半（-j N 改；-j 1 就是一组接一组）。上次用时久的先跑（记在 build/test_times.json，不进 git），
 总时间最短；每组跑完就把它的输出整段打出来，最后的结果表照 TESTS 的顺序。一组 20 分钟没跑完当作卡住了，算没通过。
 
---model（2026-11-21 用户要的："只是改了录像，为什么还要测直播"）：代码地图（tools/code_map.py 的 SECTIONS）里"模型""引擎""录像"
-几节的程序算模型。看 git 里还没提交的改动（含新文件），跑两种组：
+--model（2026-11-21 用户要的："只是改了录像，为什么还要测直播"）：核心模型（CORE_MODEL_MODULES）和录像（RECORDING_MODULES）
+两组模块算模型。看 git 里还没提交的改动（含新文件），跑两种组：
 ① 测试文件里直接 import 了改到的程序的组；② 用 fake_game 喂截图、整局重放的组（FAKE_GAME_MODEL 里那几个；它们把整个模型
 从头跑一遍）。
 - 改了 config/ 里的 xxx.json（或 config/lang/<语言>/xxx.json）：算作改了读它的程序（code/ 里写着 "xxx.json" 的那几个）；
@@ -79,7 +78,7 @@ TESTS = {"总结页停留": "test_summary_page", "轻量（按需加载模型）
          "总览页\"关注我\"（B 站、小黑盒、Evo 官网）、右上角派圈助手、设置页支持我和鸣谢卡片": "test_follow",
          "鸣谢卡片的贡献者名单和头像（按合并的 PR 数排前五、头像统一成 PNG、变了才改文件、面板读文件）": "test_contributors",
          "总览页的地图轮换（下载、中文名、倒计时、过了点、连不上、设置页的开关）": "test_map_rotation",
-         "开发者公告（和检查新版本共用开关、读公告、显示规则、托盘提醒、提示条）": "test_notice",
+         "开发者公告（和检查新版本共用开关、读公告、显示规则、托盘提醒、公告卡片）": "test_notice",
          "赛事数据（赛事文件的格式和下载、查开播状态、抖音签名、发赛事数据的脚本）": "test_esports",
          "协作网页生成的赛事文件和 tools/esports.py 的一模一样（要 Node.js，没有就跳过）": "test_team_publish",
          "赛事页（导航、三块、没读到、几位选手在播）": "test_esports_page",
@@ -103,7 +102,6 @@ TESTS = {"总结页停留": "test_summary_page", "轻量（按需加载模型）
          "游戏里的数据页（认出、读两栏、核对，录入历史赛季数据用）": "test_season_stats",
          "录入历史赛季数据（新表、录入模式、记录程序读数据页）": "test_season_import",
          "\"赛季\"页面（录入按钮、待核对、保存、历史赛季表、设置页那一行）": "test_seasons_page",
-         "代码地图（docs/代码地图.md 是最新的、每个文件都分了组）": "test_code_map",
          "局域网扫码传战绩（CSV 一致、一次性口令、取消和超时）": "test_phone_transfer",
          "联网出错的原因、国内备用线路的入口（GitHub 上没有备用线路时照旧；测试地址不走）": "test_net_route",
          "香港备用线路（直连不通换香港、记 30 分钟、4xx 不换、安装包不走、远程开关、第一次直连只等 5 秒、队徽地址）": "test_hk_route",
@@ -117,7 +115,7 @@ TESTS = {"总结页停留": "test_summary_page", "轻量（按需加载模型）
          "启动项的玩家方案（白名单对得上、列表、我的、分享、赞踩删、连不上、页面）": "test_community",
          "用玩家自己的 OBS 录（连 OBS 的控制接口、读 OBS 的设置、录完原样转 MP4、记录程序帮着打开 OBS、设置页的录制策略）": "test_obs",
          "内置 OBS 录像（设置翻译成 OBS 的、挑编码器、控制插件的管道、不联网；有精简版 OBS 时真录一段）": "test_obs_engine",
-         "更新公告图（分组和网页、出图、条数多时分两栏、太多时报错、publish.py 出不了图不停下；没有 Edge 跳过出图）": "test_release_card",
+         "更新公告图（分组和网页、横版和抖音竖版出图、条数多时分两栏、太多时报错、publish.py 出不了图不停下；没有 Edge 跳过出图）": "test_release_card",
          "安装版（认得安装版、应用和功能里的登记、原地变成安装版、桌面快捷方式的提问；装了 Inno Setup 7 时真的编安装程序）": "test_installed",
          "发版时改官网下载区（安装程序、免安装版、两个 SHA-256；本机有官网时查真的官网）": "test_publish_site"}
 
@@ -131,14 +129,22 @@ TESTS["素材池的同步脚本（给训练的人批量下载：钥匙、只下�
 TESTS["更新日志（提交分类、草稿生成、幂等同步 CHANGELOG.md 与发版校验）"] = "test_changelog"
 TESTS["赞助位（清单格式、下载和核对图片、挑哪一条、关掉、页面、接口、计数、上传工具）"] = "test_promo"
 # 2026-12-01、12-02 加的 4 组忘了登记，0.8.2 发版跑全部时没跑（12-05 发现；现在没登记的也会跑，见开头的说明）
-TESTS["电竞页的训练赛积分（下载、60 秒内不重下、子页）"] = "test_scrims"
+TESTS["电竞页的训练赛积分和每周总结（下载、60 秒内不重下、子页、选手、赛事通知、排序）"] = "test_scrims"
 TESTS["总览页的猎杀线（谁能看到、先问一句、下载、卡片）"] = "test_predator_line"
 TESTS["设置页的收支公示（什么时候下载、卡片、tools/finance.py）"] = "test_finance"
 TESTS["找以前的战绩（新的数据文件夹没有战绩时找这台电脑上以前的、顶部问一次要不要接着用）"] = "test_old_data"
 
 
-MODEL_SECTIONS = ("模型", "引擎", "录像")  # 代码地图里这几节的程序算"模型"
-RECORDING_SECTION = "录像"  # 只改了这一节的程序：整局重放只跑 SMOKE_REPLAY 一组
+CORE_MODEL_MODULES = frozenset({
+    "live_collect", "game_detect", "game_window", "wgc_capture", "capture", "layout", "game_aspect",
+    "game_lang", "screens", "summary_page", "teammates", "xp_page", "eliminated", "match_start",
+    "lobby", "player_name", "in_match", "hud", "legends", "weapons", "pool_capture", "post_match",
+    "calibration", "ranks", "seasons", "screenshots", "modes", "season_stats", "season_rules",
+    "season_import", "ocr",
+})
+RECORDING_MODULES = frozenset({
+    "recorder", "match_recording", "highlights", "obs_control", "obs_engine", "panel_recordings",
+})
 SMOKE_REPLAY = "test_simplified_pubs"  # 最短的一组整局重放（约 17 秒）：看记录程序带着改过的录像代码照样跑得通
 FAKE_GAME_MODEL = {"run_collect", "FakeCamera", "FakeClock", "shot", "load", "SHOTS", "screen_ready", "MissingShots",
                    "BLACK"}  # fake_game 里喂截图、整局重放用的（ROOT、CODE、_TEMP、report 这些只是路径和打分，不算）
@@ -147,21 +153,6 @@ FAKE_GAME_MODEL = {"run_collect", "FakeCamera", "FakeClock", "shot", "load", "SH
 TIMES = ROOT / "build" / "test_times.json"  # 上次每组用了几秒：久的先跑
 TIMEOUT = 20 * 60  # 一组超过这么久当作卡住了
 SKIP_CODE = 3  # 子进程的退出码：0 通过、1 没通过（出错也是 1）、3 跳过
-
-
-def section_modules(wanted):
-    """代码地图（tools/code_map.py 的 SECTIONS，只读文件、不导入）里这几节的程序 → 模块名。"""
-    tree = ast.parse((ROOT / "tools" / "code_map.py").read_text(encoding="utf-8"))
-    sections = next(ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign)
-                    and any(getattr(t, "id", None) == "SECTIONS" for t in node.targets))
-    names = set()
-    for group, _, items in sections:
-        if group in wanted:
-            for item in items:
-                path = item[0] if isinstance(item, tuple) else item
-                if path.startswith("code/") and path.endswith(".py"):
-                    names.add(Path(path).stem)
-    return names
 
 
 def config_readers(path):
@@ -231,7 +222,7 @@ def model_tests(tests):
     """--model：要跑的组和一行说明。"""
     model = model_modules()
     changed, note = changed_modules(model)
-    replays = bool(changed & (model - section_modules((RECORDING_SECTION,))))
+    replays = bool(changed & CORE_MODEL_MODULES)
     smoke = bool(changed) and not replays
     picked = {}
     for name, module in tests.items():
@@ -243,10 +234,10 @@ def model_tests(tests):
 
 
 def model_modules():
-    return section_modules(MODEL_SECTIONS)
+    return set(CORE_MODEL_MODULES | RECORDING_MODULES)
 
 
-QUIET = ("docs/", "claude/", "release/", ".github/")  # --quick：只改了这些（和 .md）不用跑 Python 测试
+QUIET = ("docs/", "release/", ".github/")  # --quick：只改了这些（和 .md）不用跑 Python 测试
 
 
 def all_tests():
@@ -307,13 +298,11 @@ def quick_tests(tests, changes=None):
         return picked, (f"{why}：跑所有不是整局重放的组，加上最短的一组整局重放，共 {len(picked)} 组"
                         f"（共 {len(tests)} 组；跑全部去掉 --quick）")
     changed, forced, words, answers, servers, notes = set(), set(), {}, {}, set(), []
-    code_map = False
     for status, path in changes:
         parts = Path(path).parts
         if not parts or path.endswith(".md") or path.startswith(QUIET):
             continue
         name, top = parts[-1], parts[0]
-        code_map = code_map or name.endswith(".py") or any(c in status for c in "?ADR")
         if top == "server":
             servers.add("/".join(parts[:2]))
         elif top == "code" and name.endswith(".py"):
@@ -337,7 +326,7 @@ def quick_tests(tests, changes=None):
     picked = {}
     for name, module in tests.items():
         replay = uses[module][1]
-        if module in forced or (code_map and module == "test_code_map") or any(a in texts[module] for a in answers):
+        if module in forced or any(a in texts[module] for a in answers):
             picked[name] = module
         elif replay:
             if smoke and module == SMOKE_REPLAY:
@@ -376,7 +365,7 @@ def run_group(module):
     try:
         done = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--one", module], cwd=ROOT,
                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT,
-                              env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+                              env={**os.environ, "PYTHONIOENCODING": "utf-8", "OPENBLAS_NUM_THREADS": "1"})
         code, text = done.returncode, done.stdout + done.stderr
     except subprocess.TimeoutExpired as e:
         text = e.stdout.decode("utf-8", "replace") if isinstance(e.stdout, bytes) else (e.stdout or "")

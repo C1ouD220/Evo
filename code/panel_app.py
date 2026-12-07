@@ -46,6 +46,7 @@ import map_rotation
 import messages
 import mirrorchyan
 import modes
+import notice_center
 import notice_check
 import old_data
 import panel_account
@@ -501,8 +502,8 @@ def template_globals():
         "update_offer": offer,
         "update_job": updater.state(offer),
         "update_result": updater.take_result(),  # 刚一键更新过：顶部说一次"已更新到 x.y.z"或"没装上"
-        # 开发者公告（notice_check.py）："自动检查新版本"开着才有；点了"知道了"的不再显示
-        "notices": notice_check.visible(),
+        # 公告卡片（notice_center.py，2026-12-07 取代顶部的公告提示条）：base.html 里调一次；托盘新开窗口以后的第一页才可能弹
+        "notice_center": notice_center_view,
         # 搬数据文件夹（data_move.py）：正在搬时顶部显示进度；刚搬好时顶部说一次搬到了哪里
         "move_job": data_move.state(),
         "move_result": data_move.take_result(),
@@ -2487,11 +2488,33 @@ def check_now():
     notice_check.check()
 
 
-@app.post("/notice/dismiss")
-def dismiss_notice():
-    """公告上的"知道了"：这条不再显示（notice_check.dismiss）。"""
-    notice_check.dismiss(request.form.get("id", ""))
-    return back_to_page()
+def notice_center_view(name_question_open):
+    """公告卡片要的东西（notice_center.view）。新开窗口时正好在问"是不是同一个人"（name-dialog）：这次先不取走
+    "新开窗口"，等回答完换到下一页再弹，两个弹窗不叠在一起。"""
+    return notice_center.view(new_window=not name_question_open and notice_center.take_open_request())
+
+
+@app.get("/notice-center/log")
+def notice_center_log():
+    """公告卡片里"更新日志"那一栏：打开这一栏时页面的脚本来取（不联网，读 CHANGELOG.md）。"""
+    return render_template("_notice_log.html", log=notice_center.changelog(), version=storage.APP_VERSION)
+
+
+@app.post("/notice-center/seen")
+def notice_center_seen():
+    """公告卡片里看了哪一栏（页面的脚本悄悄发）：公告 → 这几条不再标"新"、不再用托盘提醒；更新日志 → 这一版看过了。"""
+    if request.form.get("what") == "log":
+        notice_center.mark_log_seen()
+    else:
+        notice_check.mark_seen(request.form.get("ids", "").split(",")[:notice_check.MAX_NOTICES])
+    return "", 204
+
+
+@app.post("/notice-center/closed")
+def notice_center_closed():
+    """公告卡片底下的"在新版本更新之前保持关闭"（关卡片时勾着没有）。"""
+    notice_center.set_closed(request.form.get("keep") == "1")
+    return "", 204
 
 
 @app.post("/update/check")
@@ -2853,6 +2876,7 @@ def main():
         return 1
 
     app.config["DB"] = args.db
+    notice_center.request_open()  # 单独打开面板也算新开窗口：第一页弹公告卡片（同从托盘打开）
     url = f"http://127.0.0.1:{port}/"
     print(f"面板地址: {url}   数据库: {args.db.resolve()}")
     print("在终端按 Ctrl+C 关闭面板。\n")

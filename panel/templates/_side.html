@@ -173,10 +173,10 @@
   <nav class="nav" aria-label="主导航">
     {% for endpoint, label in nav %}
     {# 选中那一项的底色是单独的一块（nav-pill，左边的红色竖条也在它上面）：从别的页面切过来时，它从上一页的那一项滑过来（下面的脚本量出距离，见 style.css 的"动效"）。
-       电竞页的子页（训练赛积分，2026-12-01）、工具页里的各个工具（启动项，2026-12-02）、数据页的「赛季」标签（2026-12-03 从侧边栏并进去的）
+       电竞页的子页（训练赛积分 2026-12-01、每周总结 2026-12-05）、工具页里的各个工具（启动项，2026-12-02）、数据页的「赛季」标签（2026-12-03 从侧边栏并进去的）
        也算在"电竞""工具""数据"上：选中、但读屏念的是"当前一组"，不是"当前页" #}
     {% set exact = request.endpoint == endpoint %}
-    {% set here = exact or (endpoint == 'esports.page' and request.endpoint == 'esports.scrims')
+    {% set here = exact or (endpoint == 'esports.page' and request.endpoint in ('esports.scrims', 'esports.weekly'))
                         or (endpoint == 'tools.page' and request.blueprint == 'tools')
                         or (endpoint == 'stats' and request.blueprint == 'seasons') %}
     <a href="{{ url_for(endpoint) }}" class="{{ 'active' if here }}{{ ' nav-end' if endpoint == 'feedback.page' }}" data-tip="{{ label }}"{{ (' aria-current="page"' if exact else ' aria-current="true"' if here else '')|safe }}>

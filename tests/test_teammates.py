@@ -4,6 +4,9 @@
   三人击杀加起来等于小队总击杀（小队总击杀读到时）；同一个 ID 读出的名字都一样（不管空格；被弹出框挡住的前半截也算）。
   每张按当时的游戏画面比例读（live_aspects.py：记录程序记在文件夹里的，以前的文件夹查表）
   记录程序整条流程（存一局时读队友）在 test_replay.py 里逐项对答案
+- 补全过的局（截图找不到就跳过）：先读补全时那一帧，没读准的项再拿先前那一帧补（read_teammates 的 fallback，2026-12-06）。
+  用一位玩家 12-05 那局的总结页（captures/界面适配/2026-12-05，16:10 拉伸铺满 16:9）：把左边卡片击杀那一栏涂黑当成
+  "没读准的那一帧"，模拟他那局左边队友的击杀/助攻/击倒留空；原图为主时一项也不用补、不多读
 - 队友表（不用截图）：版本 3 的旧数据库升级后有队友表、原来的局不变；存、覆盖、删一局、清空都会带上队友
 - 战绩页（不用截图，Flask 测试客户端）：点开一局只展开两名队友（名字、击杀/助攻/击倒、伤害、生存、急救、重生，悬停显示 ID），
   截图和修改表单要再点"详情与修改"；换一局时详情收起；待确认的局直接全部展开；
@@ -71,6 +74,65 @@ def screenshot_checks():
         # 屏幕上本来就只剩前几个字（同 hud.py 对局中名字逐字出来时的规矩：一个是另一个的开头算同一个人）
         f"同一个 ID 读出的名字都一样，或者是被挡住的前半截（{len(names_by_id)} 个 ID）":
             all(all(max(v, key=len).startswith(n) for n in v) for v in names_by_id.values()),
+    }
+
+
+STRETCHED = SHOTS / "界面适配" / "2026-12-05" / "16比10拉伸到16比9简中排位总结页.jpg"  # 一位玩家 12-05 那局
+
+
+def fallback_checks():
+    """补全过的局读队友：新的一帧没读准的项拿先前那一帧补。没有截图返回 None。
+    答案只写数字（2/3/3），名字、ID 拿原图读的结果比：别的玩家的名字和 ID 不写进仓库。"""
+    if not STRETCHED.is_file():
+        return None
+    import layout
+    from ocr import SMALL_CROP_PARAMS, create_engine, load_config, load_image
+    from summary_page import CONFIG_NAME
+    from teammates import read_teammates, shift
+
+    cfg, engine = load_config(CONFIG_NAME), create_engine(SMALL_CROP_PARAMS)
+    calls = []
+
+    def counting(piece):  # 数一数识别了几次
+        calls.append(1)
+        return engine(piece)
+
+    def read(img, fallback=None):
+        calls.clear()
+        mates = {m["slot"]: m for m in read_teammates(counting, img, cfg, fallback=fallback)}
+        return mates, len(calls)
+
+    layout.set_game_aspect(16 / 10)  # 他的游戏是 2304×1440 全屏，铺在 2560×1440 的屏幕上（日志里的自动检测）
+    try:
+        whole = load_image(STRETCHED)
+        covered = whole.copy()  # 左边卡片击杀/助攻/击倒那一栏涂黑：这一帧上这一项读不出来
+        x0, y0, x1, y1 = layout.Mapping(whole.shape, cfg["base_resolution"], cfg["anchor"]).box(
+            shift(cfg["fields"]["kda"]["roi"], cfg["teammates"]["offsets"]["left"]))
+        covered[y0:y1, x0:x1] = 0
+        plain, plain_calls = read(whole)
+        alone, _ = read(covered)
+        patched, _ = read(covered, fallback=whole)
+        kept, kept_calls = read(whole, fallback=covered)
+    finally:
+        layout.set_game_aspect(None)
+
+    def same(a, b):
+        return all(a[k] == b[k] for k in ("name", "player_id", *storage.MATE_COLUMNS) if k != "legend")
+
+    left = plain.get("left", {})
+    return {
+        f"原图（16:10）：左边队友 2/3/3，名字、ID 都读到（{[left.get(k) for k in ('kills', 'assists', 'knockdowns')]}）":
+            (left.get("kills"), left.get("assists"), left.get("knockdowns")) == (2, 3, 3)
+            and bool(left.get("name")) and bool(left.get("player_id")) and len(plain) == 2,
+        "涂掉左边击杀那一栏、没有先前那一帧：这一栏留空（和他那局一样），别的项照常":
+            alone["left"]["kills"] is None and "击杀/助攻/击倒" in alone["left"]["problems"]
+            and alone["left"]["damage"] == left.get("damage") and same(alone["right"], plain["right"]),
+        "涂掉的那一帧为主、原图为先前那一帧：2/3/3 补上了，日志写着是补的，两人其余各项和直接读原图一样":
+            all(same(patched[slot], plain[slot]) for slot in plain)
+            and patched["left"]["patched"] == ["击杀/助攻/击倒"] and not patched["right"]["patched"],
+        f"原图为主：一项也不用补，识别次数和只读原图一样（{kept_calls} / {plain_calls} 次），不多读":
+            all(same(kept[slot], plain[slot]) for slot in plain)
+            and not any(m["patched"] for m in kept.values()) and kept_calls == plain_calls,
     }
 
 
@@ -209,6 +271,11 @@ def main():
         print("  ⏭ 截图那几项跳过：找不到总结页截图（截图只在开发者电脑上，不在仓库里）")
     else:
         ok &= report(shots)
+    patched = fallback_checks()
+    if patched is None:
+        print(f"  ⏭ 补全过的局那几项跳过：找不到 {STRETCHED.relative_to(SHOTS)}（截图只在开发者电脑上）")
+    else:
+        ok &= report(patched)
     return ok
 
 

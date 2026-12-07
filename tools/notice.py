@@ -1,6 +1,6 @@
-"""发开发者公告：Evo 窗口顶部显示，重要的再用托盘通知提醒一次（格式和 Evo 怎么读见 code/notice_check.py）。
+"""发开发者公告：在 Evo 窗口的公告卡片里显示（notice_center.py），重要的再用托盘通知提醒一次（格式和 Evo 怎么读见 code/notice_check.py）。
 
-    python tools/notice.py "公告正文"                          发一条普通公告（只在 Evo 窗口里显示）
+    python tools/notice.py "公告正文"                          发一条普通公告（只在 Evo 的公告卡片里显示）
     python tools/notice.py "公告正文" --important              重要公告：也用托盘通知提醒一次（Apex 开着时等关了游戏再弹）
         可以加：--link https://evotracker.cn/……（只能是自己的网站）、--until 2026-11-05（过了这天不显示）、
                 --versions "<=0.5.0"（只给这些版本看，逗号隔开的都要满足，如 ">=0.5.1,<0.6.0"）
@@ -10,9 +10,10 @@
                                                                 香港（*.cnevo.cn），off 关上、照常先直连；公告不变。发公告、
                                                                 撤公告时开关照原样留着（见 code/notice_check.py、net_route.py）
 
-一次只发一条：新的换掉旧的。原文先在聊天里给用户确认；加 --yes 不再问"确认上传吗"。
-传到 R2（https://dl.evotracker.cn/notice.json）和 COS（国内线路）各一份，都下载回来核对。COS 传不上或读不到时
-（比如 2026-10-31 起存储桶被封）照样发：Evo 读不到 COS 上的会改读 dl.evotracker.cn 的。
+平时在后台 team.evotracker.cn 的「公告」页发（2026-12-07 起，只有管理员；可以同时挂几条、一条条撤，见 server/team/notices.js）。
+这个脚本还用来看线上（--show）、拨远程开关（--hk-first）。用它发公告一次只发一条：会换掉线上所有的公告（后台发的也换掉）。
+原文先在聊天里给用户确认；加 --yes 不再问"确认上传吗"。
+传到 R2（https://dl.evotracker.cn/notice.json）并下载回来核对。
 Evo 开着"自动检查新版本"时每 30 分钟读一次，打开窗口时也会读，所以发出去以后最慢约半小时大家都能看到；撤下也一样。
 只有带公告功能的 Evo 能看到（0.5.0 及以前没有）。
 """
@@ -20,15 +21,13 @@ Evo 开着"自动检查新版本"时每 30 分钟读一次，打开窗口时也�
 import argparse
 import json
 import sys
-import urllib.error
 from datetime import datetime
 
 import code_path  # noqa: F401  先把 code/ 加进搜索路径，下面才能 import 程序代码（见 code_path.py）
-import cos
 import notice_check
 import update_check
-from publish import BUCKET, COS, DL, cos_bytes, remote_bytes, wrangler
-from release import COS_PAUSED, DIST, Stop, sha256
+from publish import BUCKET, DL, remote_bytes, wrangler
+from release import DIST, Stop
 
 NAME = "notice.json"
 LOCAL = DIST / NAME
@@ -82,17 +81,6 @@ def upload(local):
     if remote_bytes(R2_URL) != local:
         raise Stop(f"{R2_URL} 和本机的 {LOCAL} 不一样")
     print("    ✅ 下载回来核对过，一样")
-    if COS_PAUSED:  # 2026-11-01 用户决定：COS 被封，找到替代方案之前都不传（恢复时把当时线上的公告补传上去）
-        print("COS 停用中（release.COS_PAUSED），不传 COS：Evo 读不到 COS 上的会改读 dl.evotracker.cn 的")
-        return
-    print(f"上传到 COS：{COS}/{NAME}")
-    try:
-        cos.upload(LOCAL, NAME, CONTENT_TYPE, sha256(LOCAL), cache_control="no-cache")
-        same = cos_bytes(f"{COS}/{NAME}") == local
-    except (cos.CosError, urllib.error.URLError, OSError) as e:
-        print(f"    ⚠ COS 没传上或读不到（{e}）：Evo 会改读 dl.evotracker.cn 的，照样能看到")
-        return
-    print("    ✅ 下载回来核对过，一样" if same else "    ⚠ COS 上的和本机的不一样：Evo 读 COS 时会读到旧的，查一下")
 
 
 def main():

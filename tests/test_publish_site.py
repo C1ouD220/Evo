@@ -1,7 +1,7 @@
 """发版时改官网下载区（tools/publish.py 的 update_site、SITE_FIELDS，2026-12-01 起"常规下载"是安装程序）：
 
 - 用一份假的下载区：版本号、安装程序和免安装版（压缩包）的链接、大小、两个 SHA-256 都换成新的；再跑一次说"不用改"
-- 国内下载链接（data-mirror）：COS 停用中要是 #cn-mirror，不动
+- 国内下载链接（data-mirror）：保持指向 Mirror酱 说明窗口（#cn-mirror），不动
 - 写法变了（少一处标记）就停下，不悄悄只改一半
 - 本机有 site/index.html 时（官网只在开发电脑上，GitHub 上没有）：真的官网按现在的写法能被找全（只在副本上改）
 
@@ -43,7 +43,7 @@ def run(page_text, setup_size=91 * 2**20, zip_size=118 * 2**20):
     setup.write_bytes(b"\0" * setup_size)
     printed = []
     with mock.patch.object(publish, "INDEX", index), mock.patch.object(publish, "SETUP", setup), \
-            mock.patch.object(publish, "COS_PAUSED", True), mock.patch("builtins.print", lambda *a, **k: printed.append(" ".join(map(str, a)))):
+            mock.patch("builtins.print", lambda *a, **k: printed.append(" ".join(map(str, a)))):
         try:
             changed = publish.update_site(NEW_ZIP, zip_size, NEW_SETUP, dry_run=False)
         except publish.Stop as e:
@@ -62,7 +62,7 @@ def fake_page_checks():
         "大小：安装程序两处、免安装版一处": html.count('data-size="setup">约 91 MB') == 2 and 'data-size="zip">约 118 MB' in html,
         "两个 SHA-256 各换各的": f'data-sha="setup">{NEW_SETUP}<' in html and f'data-sha="zip">{NEW_ZIP}<' in html
                                  and OLD_SETUP not in html and OLD_ZIP not in html,
-        "COS 停用中：国内下载照旧打开 Mirror酱 的说明窗口": 'data-mirror href="#cn-mirror"' in html,
+        "国内下载链接保持指向 Mirror酱 说明窗口（#cn-mirror），不动": 'data-mirror href="#cn-mirror"' in html,
         "再跑一次：已经是这个版本，不用改": again is False and html2 == html and "不用改" in said,
     }
     broken = PAGE.replace('<code data-sha="zip">', "<code>")
