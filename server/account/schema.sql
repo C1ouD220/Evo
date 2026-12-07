@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   account_id TEXT NOT NULL,
   device TEXT NOT NULL,              -- Evo 的设备编号（32 位十六进制，Evo 第一次登录时随机生成）
   label TEXT NOT NULL,               -- 电脑的名字（Windows 里的计算机名），恢复备份时分清是哪台电脑
+  scope TEXT NOT NULL DEFAULT 'desktop',
   created_at INTEGER NOT NULL,
   seen_at INTEGER NOT NULL
 );
@@ -55,3 +56,14 @@ CREATE TABLE IF NOT EXISTS nick_changes (
   account_id TEXT PRIMARY KEY,
   at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS match_sync (
+  revision INTEGER PRIMARY KEY AUTOINCREMENT,
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  device TEXT NOT NULL,
+  match_id INTEGER NOT NULL,
+  generation INTEGER NOT NULL,
+  record TEXT,
+  UNIQUE (account_id, device, match_id)
+);
+CREATE INDEX IF NOT EXISTS match_sync_read ON match_sync (account_id, revision);

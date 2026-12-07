@@ -92,6 +92,8 @@ def versions_ok(rule, version=APP_VERSION):
         if not m or current is None:
             return None
         target = update_check.version_tuple(m.group(2))
+        if target is None:  # 上面的 \d 也认全角、数学字体的数字（"０.８.０"），version_tuple 不认：当成写错了，不拿 None 比大小
+            return None
         op = m.group(1) or "="
         ok = ok and {"<": current < target, "<=": current <= target, ">": current > target,
                      ">=": current >= target, "=": current == target, "==": current == target}[op]

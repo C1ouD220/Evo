@@ -910,6 +910,9 @@ def main():
             import cloud_backup  # 登录了 Evo 账户才联网：Apex 没开时隔几个小时把数据库备份到云端（cloud_backup.py）
 
             cloud_backup.start(log, stop_update_checker, background=args.background)
+            import match_sync
+
+            match_sync.start(log, stop_update_checker)
             import pool_upload  # 侧边栏「帮 Evo 变得更准」开着、登录了 Evo 账户才联网：Apex 没开时把截图和答案传到素材池
 
             pool_upload.start(log, stop_update_checker, background=args.background)

@@ -22,10 +22,12 @@
 import base64
 import hashlib
 import json
+import os
 import re
 import shutil
 import socket
 import struct
+import subprocess
 import tempfile
 import threading
 import time
@@ -508,6 +510,74 @@ def recording_checks(tmp, ffmpeg):
     out[f"兜底：看是不是全黑时出了想不到的错，录像照常存（.json、缩略图都有，不标黑屏），日志说一句（{said}）"] = (
         mp4 is not None and meta.get("video") == mp4.name and "black" not in meta and mp4.with_suffix(".jpg").exists()
         and not source.exists() and len(said) == 1 and "不影响录像" in said[0])
+
+    # 停录后被插件（如 OBS Hadowplay）改名并移进游戏名子目录：原位置没有，从子目录找回并转封装，只删当次原片不动回放文件
+    raw_moved = obs_dir / "2026-12-05 14-46-38.mkv"
+    moved_dir = obs_dir / "Apex Legends"
+    moved_dir.mkdir(exist_ok=True)
+    moved_file = None
+    replay_file = moved_dir / "Apex Legends_Replay 2026-12-05 01-02-24.mkv"
+    replay_file.write_bytes(b"keep-replay")
+    obs = FakeObs(output=raw_moved)
+    obs.start()
+    logs = []
+    try:
+        settings["recording_obs"]["port"] = obs.port
+        rec = obs_control.ObsRecording(ffmpeg, recorder.Options(), evo_dir, log=logs.append, settings=settings)
+        rec.start(1234)
+        moved_file = make_obs_file(ffmpeg, moved_dir / "Apex Legends_2026-12-05 14-46-38.mkv")
+        time.sleep(1.1)
+        mp4 = rec.finish({"mode": "排位", "legend": "恶灵"})
+    finally:
+        obs.close()
+    moved_meta = json.loads(mp4.with_suffix(".json").read_text(encoding="utf-8")) if mp4 else {}
+    out[f"插件把录像移到游戏名子目录并改名：找回并转成 MP4（{mp4 and mp4.name}），同步删除找回源、不删回放文件"] = (
+        mp4 is not None and mp4.exists() and moved_file is not None and not moved_file.exists() and replay_file.exists()
+        and moved_meta.get("obs", {}).get("file") == moved_file.name
+        and any("相邻位置找回" in line for line in logs))
+
+    stale_raw = obs_dir / "2026-12-05 14-47-38.mkv"
+    stale_dir = obs_dir / "Apex Legends stale"
+    stale_dir.mkdir(exist_ok=True)
+    stale_candidate = make_obs_file(ffmpeg, stale_dir / "Apex Legends_2026-12-05 14-47-38.mkv")
+    obs = FakeObs(output=stale_raw)
+    obs.start()
+    logs = []
+    try:
+        settings["recording_obs"]["port"] = obs.port
+        rec = obs_control.ObsRecording(ffmpeg, recorder.Options(), evo_dir, log=logs.append, settings=settings)
+        rec.start(1234)
+        now = time.time()
+        os.utime(stale_candidate, (now, now))
+        time.sleep(1.1)
+        imported_old = rec.finish({"mode": "排位", "legend": "恶灵"})
+    finally:
+        obs.close()
+    out["finish：开录前存在、开录后更新 mtime 的录像仍拒绝导入"] = (
+        imported_old is None and stale_candidate.is_file() and not any("相邻位置找回" in line for line in logs))
+
+    copied_raw = obs_dir / "2026-12-05 14-48-38.mkv"
+    copied_dir = obs_dir / "Apex Legends copied"
+    copied_dir.mkdir(exist_ok=True)
+    copied_old = copied_dir / "Apex Legends_2026-12-05 14-48-38.mkv"
+    obs = FakeObs(output=copied_raw)
+    obs.start()
+    logs = []
+    try:
+        settings["recording_obs"]["port"] = obs.port
+        rec = obs_control.ObsRecording(ffmpeg, recorder.Options(), evo_dir, log=logs.append, settings=settings)
+        rec.start(1234)
+        old_source = make_obs_file(ffmpeg, obs_dir / "old_copy_source.mkv")
+        old_ts = time.time() - 3600
+        os.utime(old_source, (old_ts, old_ts))
+        shutil.copy2(old_source, copied_old)  # 开录后复制：新的创建时间，保留旧的修改时间
+        old_source.unlink(missing_ok=True)
+        time.sleep(1.1)
+        imported_copy = rec.finish({"mode": "排位", "legend": "恶灵"})
+    finally:
+        obs.close()
+    out["finish：开录后复制、保留旧修改时间的录像不导入"] = (
+        imported_copy is None and copied_old.is_file() and not any("相邻位置找回" in line for line in logs))
     return out
 
 
@@ -610,6 +680,203 @@ def edge_checks(tmp):
     except recorder.RecordingUnavailable as e:
         said = str(e)
     out[f"没有 ffmpeg（录完要转 MP4）：录不了（{said}）"] = "ffmpeg" in said
+
+    # 插件移动/重命名找回逻辑（不依赖 ffmpeg）：子目录重命名、延迟移动、同目录重命名、旧文件防误判、靶场清理
+    plugin_root = tmp / "plugin_obs"
+    game_dir = plugin_root / "Apex Legends"
+    game_dir.mkdir(parents=True)
+    raw_path = plugin_root / "2026-12-05 14-46-38.mp4"
+    moved_path = game_dir / "Apex Legends_2026-12-05 14-46-38.mp4"
+    replay_path = game_dir / "Apex Legends_Replay 2026-12-05 01-02-24.mp4"
+    replay_path.write_bytes(b"replay")
+    rec = obs_control.ObsRecording("ffmpeg.exe", recorder.Options(), tmp / "plugin_out", log=lambda s: None, settings={})
+    rec._recording_requested_ts = time.time()
+    rec.FIND_WAIT_SECONDS, rec.FIND_POLL_SECONDS = 1.0, 0.05
+
+    def delayed_move():
+        time.sleep(0.15)
+        moved_path.write_bytes(b"moved")
+
+    t_move = threading.Thread(target=delayed_move, daemon=True)
+    t_move.start()
+    resolved = rec._resolve_output(raw_path)
+    t_move.join()
+    out["插件延迟 0.15s 将文件重命名移到子目录：等待后找回（不误拿 Replay 文件）"] = (
+        resolved == moved_path and replay_path.exists())
+
+    # abort 三种场景：原路径存在时只删原路径；原路径缺失且有唯一候选时删候选；原路径缺失且有多个候选时两份都保留
+    exact_source = plugin_root / "abort.mp4"
+    exact_source.write_bytes(b"exact")
+    guessed_source = game_dir / "Apex Legends_abort.mp4"
+    guessed_source.write_bytes(b"candidate")
+    ranged_moved = FakeObs(output=exact_source)
+    ranged_moved.start()
+    try:
+        rec_abort = obs_control.ObsRecording("ffmpeg.exe", recorder.Options(), tmp / "range_moved", log=lambda s: None,
+                                             settings={"recording_obs": {"port": ranged_moved.port, "password": PASSWORD}})
+        rec_abort.start()
+        rec_abort.abort()
+    finally:
+        ranged_moved.close()
+    out["靶场 abort：原路径存在时只删原路径，不动整理目录里的候选"] = (
+        not exact_source.exists() and guessed_source.exists())
+
+    abort_missing_raw = plugin_root / "abort_missing.mp4"
+    abort_missing_moved = game_dir / "Apex Legends_abort_missing.mp4"
+    ranged_missing = FakeObs(output=abort_missing_raw)
+    ranged_missing.start()
+    try:
+        rec_abort_missing = obs_control.ObsRecording(
+            "ffmpeg.exe", recorder.Options(), tmp / "range_moved_missing", log=lambda s: None,
+            settings={"recording_obs": {"port": ranged_missing.port, "password": PASSWORD}})
+        rec_abort_missing.FIND_WAIT_SECONDS, rec_abort_missing.FIND_POLL_SECONDS = 0.2, 0.05
+        rec_abort_missing.start()
+        time.sleep(0.05)
+        abort_missing_moved.write_bytes(b"moved-abort")
+        rec_abort_missing.abort()
+    finally:
+        ranged_missing.close()
+    out["靶场 abort：原路径缺失且有唯一合规候选时，同步删掉该候选"] = not abort_missing_moved.exists()
+
+    abort_multi_raw = plugin_root / "abort_multi.mp4"
+    abort_multi_a = plugin_root / "abort_multi - Apex Legends.mp4"
+    abort_multi_b = game_dir / "Apex Legends - abort_multi.mp4"
+    ranged_multi = FakeObs(output=abort_multi_raw)
+    ranged_multi.start()
+    try:
+        rec_abort_multi = obs_control.ObsRecording(
+            "ffmpeg.exe", recorder.Options(), tmp / "range_moved_multi", log=lambda s: None,
+            settings={"recording_obs": {"port": ranged_multi.port, "password": PASSWORD}})
+        rec_abort_multi.FIND_WAIT_SECONDS, rec_abort_multi.FIND_POLL_SECONDS = 0.2, 0.05
+        rec_abort_multi.start()
+        time.sleep(0.05)
+        abort_multi_a.write_bytes(b"multi-a")
+        abort_multi_b.write_bytes(b"multi-b")
+        rec_abort_multi.abort()
+    finally:
+        ranged_multi.close()
+    out["靶场 abort：原路径缺失且有多个合规候选时，两份都保留不误删"] = (
+        abort_multi_a.exists() and abort_multi_b.exists())
+
+    # 同目录重命名（只开文件名整理、不开子目录时）也能找回
+    inplace = plugin_root / "Apex Legends_2026-12-05 15-00-00.mp4"
+    inplace.write_bytes(b"inplace")
+    raw_inplace = plugin_root / "2026-12-05 15-00-00.mp4"
+    out["只重命名不建子目录：同目录找回"] = rec._resolve_output(raw_inplace) == inplace
+
+    # 自定义分隔符（前缀/后缀）与 Target After（原名在前）能找回
+    target_after_raw = plugin_root / "2026-12-05 15-10-00.mp4"
+    target_after_file = game_dir / "2026-12-05 15-10-00 - Apex Legends.mp4"
+    target_after_file.write_bytes(b"target-after")
+    custom_sep_raw = plugin_root / "2026-12-05 15-11-00.mp4"
+    custom_sep_file = game_dir / "Apex Legends-2026-12-05 15-11-00.mp4"
+    custom_sep_file.write_bytes(b"custom-sep")
+    out["自定义分隔符与原名在前（Target After）：正常找回"] = (
+        rec._resolve_output(target_after_raw) == target_after_file
+        and rec._resolve_output(custom_sep_raw) == custom_sep_file)
+
+    # 紧挨字母/数字或原名在中间的文件名拒绝找回
+    boundary_raw = plugin_root / "2026-12-05 15-20-00.mp4"
+    for bad_name in ("foo2026-12-05 15-20-00.mp4", "2026-12-05 15-20-001.mp4", "Apex_2026-12-05 15-20-00_extra.mp4"):
+        (game_dir / bad_name).write_bytes(b"bad-boundary")
+    rec.FIND_WAIT_SECONDS = 0.1
+    out["紧挨字母数字或原名在中间：拒绝找回"] = rec._resolve_output(boundary_raw) is None
+
+    # 很久以前的旧文件（早于本次开录）不会被误当成这一局的录像
+    stale_raw = plugin_root / "match.mp4"
+    stale_moved = game_dir / "Apex Legends_match.mp4"
+    stale_moved.write_bytes(b"old")
+    old_ts = time.time() - 3600
+    os.utime(stale_moved, (old_ts, old_ts))
+    time.sleep(0.05)  # 文件先存在，再记开录时刻：创建时间（st_birthtime）早于开录
+    rec._recording_requested_ts = time.time()
+    rec.FIND_WAIT_SECONDS = 0.1
+    out["早于开录时间的陈旧文件：不会误认"] = rec._resolve_output(stale_raw) is None
+
+    # 同一秒同时保存的回放缓存（Replay <同时间戳>）即使修改时间更新，也不会被误拿；仅 Replay 存在时返回 None
+    same_sec_raw = plugin_root / "2026-12-06 00-09-30.mp4"
+    same_sec_moved = game_dir / "Apex Legends_2026-12-06 00-09-30.mp4"
+    same_sec_replay = game_dir / "Apex Legends_Replay 2026-12-06 00-09-30.mp4"
+    now_ts = time.time()
+    same_sec_moved.write_bytes(b"match")
+    same_sec_replay.write_bytes(b"replay")
+    os.utime(same_sec_moved, (now_ts, now_ts))
+    os.utime(same_sec_replay, (now_ts + 5, now_ts + 5))
+    only_replay_raw = plugin_root / "2026-12-06 00-10-30.mp4"
+    (game_dir / "Apex Legends_Replay 2026-12-06 00-10-30.mp4").write_bytes(b"only-replay")
+    out["同秒保存的回放缓存（Replay）：即使更新更长也不会误拿，仅 Replay 存在返回 None"] = (
+        rec._resolve_output(same_sec_raw) == same_sec_moved and same_sec_replay.exists()
+        and rec._resolve_output(only_replay_raw) is None)
+
+    # 多个非 Replay 候选都符合匹配规则时，拒绝猜测，返回 None（不按修改时间选）
+    tie_raw = plugin_root / "2026-12-06 00-20-00.mp4"
+    tie_older = plugin_root / "2026-12-06 00-20-00 - Apex Legends.mp4"
+    tie_newer = game_dir / "Apex Legends_2026-12-06 00-20-00.mp4"
+    tie_older.write_bytes(b"older")
+    tie_newer.write_bytes(b"newer")
+    os.utime(tie_older, (now_ts, now_ts))
+    os.utime(tie_newer, (now_ts + 5, now_ts + 5))
+    out["多个合规候选：拒绝猜测，不按修改时间选择"] = rec._resolve_output(tie_raw) is None
+
+    # 不可读子目录（如盘符根目录 System Volume Information）跳过，仍能从可读子目录找回
+    acl_root = tmp / "acl_obs"
+    locked_dir = acl_root / "System Volume Information"
+    readable_dir = acl_root / "Apex Legends"
+    locked_dir.mkdir(parents=True)
+    readable_dir.mkdir(parents=True)
+    acl_raw = acl_root / "2026-12-06 00-30-00.mp4"
+    acl_target = readable_dir / "Apex Legends_2026-12-06 00-30-00.mp4"
+    acl_target.write_bytes(b"readable")
+    acl_user = os.environ.get("USERNAME") or ""
+    denied_by_acl = False
+    acl_applied = False
+    if os.name == "nt" and acl_user:
+        r_acl = subprocess.run(["icacls", str(locked_dir), "/deny", f"{acl_user}:(RD)"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        acl_applied = r_acl.returncode == 0
+        if acl_applied:
+            try:
+                with os.scandir(locked_dir):
+                    pass
+            except PermissionError:
+                denied_by_acl = True
+    try:
+        if denied_by_acl:
+            acl_found = rec._resolve_output(acl_raw)
+        else:
+            real_scandir = os.scandir
+
+            def scandir_deny_locked(path):
+                if Path(path) == locked_dir:
+                    raise PermissionError(13, "Access is denied", str(path))
+                return real_scandir(path)
+
+            obs_control.os.scandir = scandir_deny_locked
+            try:
+                acl_found = rec._resolve_output(acl_raw)
+            finally:
+                obs_control.os.scandir = real_scandir
+    finally:
+        if acl_applied:
+            subprocess.run(["icacls", str(locked_dir), "/remove:d", acl_user],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    out[f"不可读子目录跳过（{'ACL' if denied_by_acl else 'PermissionError'}）：仍从可读子目录找回"] = (
+        acl_found == acl_target)
+
+    # NTFS junction 目录跳过（不进入外部目录）
+    if os.name == "nt":
+        junc_outside = tmp / "junction_outside"
+        junc_outside.mkdir(exist_ok=True)
+        junc_raw = acl_root / "2026-12-06 00-40-00.mp4"
+        (junc_outside / "Apex Legends_2026-12-06 00-40-00.mp4").write_bytes(b"junction-file")
+        junc_dir = acl_root / "JunctionDir"
+        r_junc = subprocess.run(["cmd", "/c", "mklink", "/J", str(junc_dir), str(junc_outside)],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if r_junc.returncode == 0:
+            try:
+                out["NTFS junction 子目录：跳过不进入"] = rec._resolve_output(junc_raw) is None
+            finally:
+                junc_dir.rmdir()
     return out
 
 

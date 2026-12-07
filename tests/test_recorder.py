@@ -3,6 +3,7 @@
 录一局本身在 test_obs_engine（内置 OBS）、test_obs（玩家自己的 OBS）。0.7.6 以前 Evo 自己用 ffmpeg 录（录 3 秒、断了重开、
 声音对齐、B 帧、检测编码器、AV1 分段）的那几组，2026-11-30 换成内置 OBS 时和代码一起删了。
 - 算码率、设置（画质、声音、自定义码率）、起文件名、超过上限删最旧的（快速剪辑的不删；_ 开头的临时文件夹不算录像）：不用 ffmpeg
+- 跑 ffmpeg：限视频线程、降优先级、开省电限速（优先复用 handle）、限并发；超时、错误文本照旧
 - 接进记录程序（match_recording.py）：开关默认关；一局开始开录、事件（倒地、被扶起、成盒、被复活、冠军、击倒对手、击杀）、
   右上角变了的时刻、结束再录 3 秒、同一局不重开、靶场不留、录不了只说一次
 - 剪高光（highlights.py）：默认勾哪些、前后几秒，算片段（重叠的合成一段、开头挪到关键帧），按事件起名；
@@ -186,6 +187,103 @@ def pure_checks(tmp):
         and [p.name for p in removed] == ["a_击杀1.mp4"]
         and not (hl / "a_击杀1.json").exists() and recorder.kept(hl / "b_剪辑1.mp4")
         and (hl / "b_剪辑1.mp4").exists() and (month / "b.mp4").exists())
+    return out
+
+
+def ffmpeg_checks():
+    """run_ffmpeg 限线程、降优先级、开省电限速（传 _handle 防 PID 复用）、限并发；source 默认 desktop 且校验非法值。"""
+    out, made, throttled = {}, [], []
+    out["Options.source 默认 window（只抓游戏窗口，2026-11-20 用户定的），仅接受 window/desktop，非法值回落 window"] = (
+        recorder.Options().source == "window"
+        and recorder.options_from({}).source == "window"
+        and recorder.options_from({"recording_source": "desktop"}).source == "desktop"
+        and recorder.options_from({"recording_source": "bogus"}).source == "window")
+
+    class FakeProcess:
+        def __init__(self, command, **kwargs):
+            self.command, self.kwargs = command, kwargs
+            self.pid, self._handle, self.returncode = 4321, 9876, 1
+            made.append(self)
+
+        def poll(self):
+            return self.returncode
+
+        def communicate(self, timeout=None):
+            self.timeout = timeout
+            return b"", b"ffmpeg error \xff"
+
+        def kill(self):
+            self.killed = True
+
+    def fake_throttle(pid, handle=None):
+        throttled.append((pid, handle))
+        return False  # 限速失败也要照常跑完 ffmpeg
+
+    with mock.patch.object(recorder.subprocess, "Popen", FakeProcess), \
+            mock.patch.object(recorder.process_info, "throttle", fake_throttle):
+        code, err = recorder.run_ffmpeg("ffmpeg.exe", ["-i", "in.mp4", "-c", "copy", "out.mp4"],
+                                        timeout=7, cwd="工作目录")
+    proc = made[0] if made else None
+    want_flags = recorder.CREATE_NO_WINDOW | process_info.BELOW_NORMAL_PRIORITY_CLASS
+    out["run_ffmpeg：限滤镜线程（不加 -threads）、低于正常优先级、传 _handle 限速、不弹窗，返回码和错误文本照旧"] = (
+        proc is not None
+        and proc.command == ["ffmpeg.exe", "-hide_banner", "-filter_threads", "1",
+                             "-i", "in.mp4", "-c", "copy", "out.mp4"]
+        and "-threads" not in proc.command
+        and proc.kwargs["creationflags"] == want_flags
+        and proc.kwargs["stdout"] == subprocess.PIPE and proc.kwargs["stderr"] == subprocess.PIPE
+        and proc.kwargs["cwd"] == "工作目录" and proc.timeout == 7
+        and throttled == [(4321, 9876)] and code == 1 and err == "ffmpeg error \ufffd")
+
+    class TimeoutProcess(FakeProcess):
+        def communicate(self, timeout=None):
+            self.timeout = timeout
+            if not getattr(self, "killed", False):
+                raise subprocess.TimeoutExpired(self.command, timeout)
+            return b"", b""
+
+    made.clear()
+    with mock.patch.object(recorder.subprocess, "Popen", TimeoutProcess), \
+            mock.patch.object(recorder.process_info, "throttle", fake_throttle):
+        code, err = recorder.run_ffmpeg("ffmpeg.exe", ["-i", "in.mp4"], timeout=0.01)
+    proc = made[0] if made else None
+    out["run_ffmpeg 超时：结束 ffmpeg，照旧返回 (None, '超时')"] = (
+        proc is not None and getattr(proc, "killed", False) and code is None and err == "超时")
+
+    active, peak, lock = [0], [0], threading.Lock()
+
+    class SlowProcess(FakeProcess):
+        def communicate(self, timeout=None):
+            with lock:
+                active[0] += 1
+                peak[0] = max(peak[0], active[0])
+            time.sleep(0.06)
+            with lock:
+                active[0] -= 1
+            return b"", b""
+
+    with mock.patch.object(recorder.subprocess, "Popen", SlowProcess), \
+            mock.patch.object(recorder.process_info, "throttle", fake_throttle):
+        threads = [threading.Thread(target=recorder.run_ffmpeg, args=("ffmpeg.exe", ["-i", f"{i}.mp4"])) for i in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(5)
+    out[f"run_ffmpeg 并发上限：4 线程同时调时峰值不超过 2（实测 {peak[0]}）"] = peak[0] == 2
+
+    bad = [process_info.throttle(v) for v in (0, -1, True, None, "abc")]
+    bad += [process_info.throttle(123, handle=v) for v in (0, -5, True, "bad")]
+    real_child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(2)"],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                  creationflags=recorder.CREATE_NO_WINDOW)
+    try:
+        by_handle = process_info.throttle(real_child.pid, handle=real_child._handle)
+        by_pid = process_info.throttle(real_child.pid)
+    finally:
+        real_child.terminate()
+        real_child.wait(5)
+    out[f"throttle：无效 pid/handle 返回 False 不抛；真实子进程可限速（handle={by_handle}, pid={by_pid}）"] = (
+        all(x is False for x in bad) and isinstance(by_handle, bool) and isinstance(by_pid, bool) and by_handle is True)
     return out
 
 
@@ -1581,6 +1679,7 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         tmp = Path(folder)
         checks = pure_checks(tmp)
+        checks.update(ffmpeg_checks())
         checks.update(highlight_checks())
         checks.update(folder_checks(tmp))
         checks.update(save_folder_checks(tmp))
