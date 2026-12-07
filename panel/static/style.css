@@ -2163,6 +2163,7 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .rec-title a:hover { text-decoration: underline; }
 .rec-title a:focus-visible { outline: none; }  /* 整张卡片有一圈（:focus-within） */
 .rec-sub { margin: 0; color: var(--muted); font-size: 13px; }
+.rec-size { white-space: nowrap; }
 .rec-stats { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 13px; }
 .rec-events-count { margin-left: auto; color: var(--muted); }
 /* 批量删除（2026-11-29，recordings.html）：点"批量删除"进入多选（.rec-list.selecting）：每张卡片盖一层 label，点卡片就是勾选；
