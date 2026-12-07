@@ -313,8 +313,14 @@
     const shown = {{ today | tojson }};
     let busy = false;
 
+    // 玩家正在用页面上的东西时先不刷新，等关了、下一次检查再刷（整页刷新会把它们关掉，填了一半的日期也会丢）：
+    // 弹窗、展开的"自选日期"（details）、打开的菜单和小面板（aria-expanded，如侧边栏的账号菜单、Evo 占用）、光标在输入框里。
+    // 侧边栏的"收起侧边栏"按钮（#side-toggle）展开着时一直是 aria-expanded="true"，不是弹出来的东西，不算
     function canRefresh() {
-      return document.visibilityState === "visible" && !document.querySelector("dialog[open]");
+      if (document.visibilityState !== "visible") return false;
+      if (document.querySelector("dialog[open], details[open], [aria-expanded='true']:not(#side-toggle)")) return false;
+      const focused = document.activeElement;
+      return !(focused && focused.matches("input, select, textarea"));
     }
 
     async function checkToday() {

@@ -118,6 +118,12 @@ def today_refresh_checks():
         check("今日 RP 刷新：早上 5 点清空前一天的统计", 0, "—")
         overview = client.get("/").get_data(as_text=True)
         checks["总览页从同一个接口检查今日 RP"] = "/overview/today" in overview
+        guard = overview.partition("function canRefresh()")[2].partition("function checkToday")[0]
+        checks["自动刷新等玩家用完再刷：弹窗、展开的自选日期、打开的菜单、光标在输入框里时都先不刷"] = all(
+            part in guard for part in ("dialog[open]", "details[open]", "[aria-expanded='true']",
+                                       "document.activeElement", "input, select, textarea"))
+        checks["侧边栏展开着（收起按钮一直是 aria-expanded=true）不挡自动刷新"] = (
+            ":not(#side-toggle)" in guard and 'id="side-toggle"' in overview)
 
         clock.now.return_value = datetime(2026, 12, 3, 6)
         lobby("2026-12-03 05:00:00", 100)
