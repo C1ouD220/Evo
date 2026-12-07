@@ -189,6 +189,8 @@ def load(video):
             meta = json.loads(sidecar.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             meta = {}
+        if not isinstance(meta, dict):  # 旁边是外面的/改坏的 .json（[1,2,3]、"abc"、true）：以前接着 .get 让录像页整页 500
+            meta = {}
     started = _started(video, meta)
     duration = meta.get("duration") or recorder.mp4_duration(video) or 0
     events = []

@@ -845,6 +845,26 @@ def highlight_checks():
     touching = highlights.plan([{"t": 20, "kind": "dead"}, {"t": 35, "kind": "dead"}], 100, default)
     out["刚好接上的两段（前一段到 25 秒、后一段从 25 秒）也合成一段"] = [(s["start"], s["end"]) for s in touching] == [(10, 40)]
     out["一个勾了的事件都没有：没有片段"] = highlights.plan([{"t": 5, "kind": "assist"}], 60, default) == []
+    nan = highlights.plan([{"t": float("nan"), "kind": "kill"}, {"t": 50, "kind": "kill"}], 600, default)
+    out[f"时刻是 NaN（JSON 里能写 NaN 字面量）：只算另一个，不把整局 0–600 秒都算成一段（{[(s['start'], s['end']) for s in nan]}）"] = (
+        [(s["start"], s["end"]) for s in nan] == [(20.0, 60.0)])
+    # 高光片段旁边的 .json 坏数据：from 是 "0.5" 这种字符串、index 是 "abc"，排序时不能抛 TypeError（播放页、保存高光会 500）
+    tmp = Path(tempfile.mkdtemp(prefix="evo-highlight-"))
+    try:
+        full = tmp / "2026-12-06_200000_排位.mp4"
+        full.write_bytes(b"0")
+        for name, highlight in (("击杀1", {"of": full.name, "kind": "kill", "from": "0.5", "index": 1}),
+                                ("击杀2", {"of": full.name, "kind": "kill", "from": 2.0, "index": 2}),
+                                ("剪辑1", {"of": full.name, "kind": "edit", "from": 1.0, "index": "abc"}),
+                                ("剪辑2", {"of": full.name, "kind": "edit", "from": 2.0, "index": 2})):
+            clip = full.with_name(f"{full.stem}_{name}.mp4")
+            clip.write_bytes(b"0")
+            clip.with_suffix(".json").write_text(json.dumps({"highlight": highlight}, ensure_ascii=False), encoding="utf-8")
+        got = [c.name for c in highlights.existing(full)]
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    out[f"高光片段的 .json 坏数据：from 是 '0.5'、index 是 'abc' 时照样按数字排（{got}）"] = (
+        got == [full.stem + f"_{n}.mp4" for n in ("击杀1", "击杀2", "剪辑1", "剪辑2")])
     named = highlights.names([{"hits": [{"kind": "knock"}, {"kind": "kill"}]}, {"hits": [{"kind": "knock"}]},
                               {"hits": [{"kind": "kill"}, {"kind": "champion"}]}, {"hits": [{"kind": "kill"}]}])
     out[f"片段按里面最要紧的事件起名，每种各自数（{[n for _, n in named]}）"] = (

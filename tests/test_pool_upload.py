@@ -265,6 +265,22 @@ def rule_checks():
     pool_upload.run_once(game_running=never, gap=0)
     out["队列里的：等了一天还对不上（比如靶场），不带答案照传"] = not stray.exists() and "answers" not in uploads()[-1][0]
 
+    # 队列 .json 里的 match 是坏的（dict / list，不是字符串）：当没对上，照样传，不中断这一轮（2026-12-06）
+    weird = []
+    for i, value in enumerate(({"bad": 1}, ["2" * 16])):
+        path = pool_upload.QUEUE_DIR / f"20261202_20170{i}_000.jpg"
+        Image.new("RGB", (64, 36), "pink").save(path)
+        path.with_suffix(".json").write_text(json.dumps({"screen": "in_match", "reason": "random", "match": value}),
+                                            encoding="utf-8")
+        os.utime(path, (long_ago, long_ago))
+        weird.append(path)
+    try:
+        done = pool_upload.run_once(game_running=never, gap=0)
+        wrong_match = None
+    except Exception as e:  # noqa: BLE001
+        done, wrong_match = {"sent": 0, "error": None}, e
+    out[f"队列 .json 的 match 是 dict / list 时：当没对上，照样传，不中断这一轮（{wrong_match or done['sent']}）"] = (
+        wrong_match is None and done["sent"] == 2 and not any(p.exists() for p in weird))
     # 服务器暂停 Evo 自动上传（2026-12-07，server/pool 的 EVO_UPLOAD_PAUSED）：查重就回 503 paused，
     # 这一轮停下、截图留在本机（不能当成"这一份不收"删掉），改回来以后照传
     held = pool_upload.QUEUE_DIR / "20261202_201700_000.jpg"
@@ -332,6 +348,20 @@ def panel_checks():
     status = client.get(f"/pool/status?t={token}").get_json()
     out[f"浮层：问到名次（网站上传的）、还有几份没传：{status}"] = (status["rank"] == 7 and status["web_items"] == 2
                                                     and isinstance(status["pending"], int) and not status["error"])
+    # 服务器回的 account 不是对象（改坏、接口变了）：当没有，不抛 AttributeError（调用方只接 PoolError，以前 /pool/status 500）
+    saved_me = Server.me
+    Server.me = {**Server.me, "account": ["不是对象"]}
+    app_settings.set_value(pool_upload.ME_KEY, None)
+    try:
+        answer = client.get(f"/pool/status?t={token}")
+        bad_account = answer.status_code
+    except Exception:  # noqa: BLE001
+        bad_account = None
+    finally:
+        Server.me = saved_me
+    cached = app_settings.get(pool_upload.ME_KEY) or {}
+    out[f"服务器回的 account 不是对象时：/pool/status 照样 200，名字那几项当空（{bad_account}）"] = (
+        bad_account == 200 and cached.get("show_name") is False and cached.get("name_block") == "")
     Server.calls.clear()
     client.get(f"/pool/status?t={token}")
     out["10 分钟内再打开浮层：不再问服务器"] = ("GET", "/v1/me") not in Server.calls

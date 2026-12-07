@@ -1470,6 +1470,22 @@ def checks(extra=None):
         for extra in (video, video.with_suffix(".json"), video.with_suffix(".jpg")):
             extra.unlink(missing_ok=True)
 
+    # 旁边的 .json 是外面的/改坏的数据（不是对象）：录像列表、播放页照样打得开（2026-12-06，以前整页 500）
+    broken = []
+    for i, content in enumerate(("[1, 2, 3]", '"abc"', "true")):
+        video = make_recording(base, NOW - timedelta(minutes=44 + i), f"坏json{i}", 60)
+        video.with_suffix(".json").write_text(content, encoding="utf-8")
+        broken.append(video)
+    listed = client.get("/recordings")
+    watched = [client.get("/recordings/watch", query_string={"v": f"{v.parent.name}/{v.stem}"}) for v in broken]
+    out[f"旁边的 .json 不是对象（[1,2,3]、\"abc\"、true）：录像列表和播放页照样打开（{listed.status_code}、"
+        f"{[r.status_code for r in watched]}）"] = (
+        listed.status_code == 200 and all(r.status_code == 200 for r in watched)
+        and all(v.name in r.get_data(as_text=True) for v, r in zip(broken, watched)))
+    for video in broken:
+        for extra in (video, video.with_suffix(".json"), video.with_suffix(".jpg")):
+            extra.unlink(missing_ok=True)
+
     r = client.get("/recordings/video", query_string={"v": rid}, headers={"Range": "bytes=0-9"})
     out[f"录像文件支持拖动：Range 请求回 206 和那一段（{r.status_code}，{len(r.data)} 字节）"] = (
         r.status_code == 206 and r.data == bytes(range(10)) and r.headers.get("Content-Type", "").startswith("video/mp4"))
