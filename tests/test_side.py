@@ -114,18 +114,20 @@ def main():
         'id="acct-chip"' in one and one.find('id="acct-chip"') < one.find('<nav class="nav"')
         and 'class="acct-chip-sub' not in one and 'id="acct-menu-games"' not in one
         and 'href="/account"' in one and 'id="account-select"' not in one)
-    out["没登录：账户块写\"未登录\"，菜单里有\"用邮箱登录\""] = ("未登录" in one and "用邮箱登录" in one)
+    out["没登录（2026-12-08 用户定的：左上角不放登录）：账户块写游戏账号名、不写\"未登录\"，菜单里没有登录那一块"] = (
+        'class="acct-chip-name">ImperialHzd<' in one and "未登录" not in one and "用邮箱登录" not in one
+        and 'class="acct-menu-head"' not in one and "关闭登录提示" not in one and 'aria-label="账户：ImperialHzd"' in one)
 
     conn = storage.connect(db)
     storage.insert_match(conn, {"player_name": "AltAccount", "ended_at": "2026-11-16 20:00:00", "mode": "ranked"})
     storage.answer_name(conn, "AltAccount")
     conn.close()
     two = side_of(client.get("/matches").get_data(as_text=True))
-    out["两个游戏账号：账户块下面一行写正在看的游戏账号，菜单里能切换（打勾的是正在看的）"] = (
-        re.search(r'class="acct-chip-sub num">AltAccount<', two) is not None
+    out["两个游戏账号、没登录：账户块写正在看的游戏账号（下面那行小字不再重复），菜单里能切换（打勾的是正在看的）"] = (
+        'class="acct-chip-name">AltAccount<' in two and 'class="acct-chip-sub' not in two
         and 'id="acct-menu-games"' in two and two.count('role="menuitemradio"') == 3
         and re.search(r'value="all" class="acct-menu-item" role="menuitemradio" aria-checked="false"', two) is not None
-        and 'aria-label="账户：未登录，正在看 AltAccount"' in two)
+        and 'aria-label="账户：AltAccount"' in two and "未登录" not in two and "用邮箱登录" not in two)
 
     css = (ROOT / "panel" / "static" / "style.css").read_text(encoding="utf-8")
     media = re.findall(r"@media \(max-width: (\d+)px\)", css)

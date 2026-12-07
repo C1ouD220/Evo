@@ -56,15 +56,10 @@
         {{ empty_avatar("lg") }}
         <div class="acct-hero-text">
           <div class="acct-hero-name">还没登录</div>
-          <div class="setting-desc">登录是<b>可选</b>的：只在你要用下面这些功能时才需要</div>
-          <ul class="acct-hero-why">
-            <li>云端备份战绩（换电脑、重装以后能拿回来）</li>
-            <li>在反馈页发帖、点赞、点踩</li>
-            <li>分享自己的启动项方案、给别人点赞</li>
-          </ul>
-          <div class="setting-desc acct-hero-note">不登录完全不影响：记录、战绩、数据页统计、录像、素材池、设置都能照常用。</div>
         </div>
       </div>
+      {# 2026-12-08 用户写的原话，一字不改（侧边栏去掉登录以后，登录只在这一页；只在没登录时显示）：账户不是使用 Evo 的前提 #}
+      <p class="acct-intro">为了有多端同步需求的玩家，Evo提供云端同步的功能，由于Evo社区项目的性质，我无法承诺提供一个稳定的账户登录体验。不过好消息是，你并不需要一个账户便可以使用Evo的全部核心功能，因此，登录功能并不是强制的，我也承诺永远不会像部分软件一样要求玩家一定要登录才能使用这个软件。</p>
       {# 登录分两步：填邮箱发验证码 → 填验证码登录。第一次登录就是注册 #}
       <form class="acct-login" id="login-email" novalidate>
         <label class="setting-name" for="acct-email">邮箱</label>

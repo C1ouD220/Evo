@@ -126,22 +126,6 @@
           </button>
         </form>
       </div>
-      {# 没登录时提示登录（2026-12-01 用户要的）：侧边栏账户菜单里"关闭登录提示"关掉的，在这里再打开（panel_account.login_prompt_setting） #}
-      <div class="setting">
-        <div class="setting-text">
-          <div class="setting-name" id="login-prompt-name">没登录时提示登录</div>
-        </div>
-        <form method="post" action="{{ url_for('account.login_prompt_setting') }}">
-          <input type="hidden" name="token" value="{{ token }}">
-          <input type="hidden" name="next" value="{{ url_for('settings') }}">
-          <input type="hidden" name="on" value="{{ '0' if login_prompt else '1' }}">
-          <button type="submit" class="switch" role="switch" aria-checked="{{ 'true' if login_prompt else 'false' }}"
-                  aria-labelledby="login-prompt-name">
-            <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
-            <span class="switch-state" aria-hidden="true">{{ '已开启' if login_prompt else '已关闭' }}</span>
-          </button>
-        </form>
-      </div>
     </section>
 
     {# 微信小程序一栏 2026-12-01 挪到了账户页左栏最下面（用户要的；account.html） #}
