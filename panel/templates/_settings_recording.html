@@ -234,7 +234,8 @@
     <div class="setting">
       <div class="setting-text">
         <label class="setting-name" for="rec-codec">编码格式</label>
-        <div class="setting-desc">AV1虽然在储存空间上会更省，但是其录制的MP4格式不被微信和QQ等主流平台识别，因此推荐使用H.264录制</div>
+        {# 这句只在选着 AV1 时显示（2026-12-07 用户定的；下面画质那段脚本跟着编码格式藏、显示）。原文是用户写的 #}
+        <div class="setting-desc" id="rec-codec-av1-note"{{ ' hidden' if rec.current.codec != 'av1' }}>AV1虽然在储存空间上会更省，但是其录制的MP4格式不被微信和QQ等主流平台识别，因此推荐使用H.264录制</div>
         {# 不能选的原因写在这里，不写进选项：选项一长下拉框就被撑宽，左边这几行挤成一窄条（2026-11-26） #}
         <div class="setting-desc" id="rec-codec-why">{% for one in rec.codecs if not one.ready %}{{ one.why }}{% if not loop.last %}<br>{% endif %}{% endfor %}</div>
       </div>
@@ -512,12 +513,14 @@
       var table = JSON.parse(form.dataset.estimates || "{}"), out = document.getElementById("rec-estimate");
       var labels = JSON.parse(form.dataset.qualityLabels || "{}"), kbpsRow = document.getElementById("rec-kbps-row");
       var deviceRow = document.getElementById("rec-device-row");  // 录哪个播放设备：只在"电脑上所有的声音"时显示
+      var av1Note = document.getElementById("rec-codec-av1-note");  // "AV1 发不了微信、QQ"那句：只在选着 AV1 时显示
       form.addEventListener("change", function () {
         var f = form.elements, custom = f.quality.value === "custom";
         var names = labels[[f.size.value, f.fps.value, f.codec.value].join("|")] || {};
         Array.prototype.forEach.call(f.quality.options, function (o) { if (names[o.value]) o.textContent = names[o.value]; });
         if (kbpsRow) kbpsRow.hidden = !custom;
         if (deviceRow && f.audio_source) deviceRow.hidden = f.audio_source.value !== "system";
+        if (av1Note && f.codec) av1Note.hidden = f.codec.value !== "av1";
         var text = table[custom ? "custom|" + f.kbps.value : [f.size.value, f.fps.value, f.quality.value, f.codec.value].join("|")];
         if (text) out.textContent = text;
       });
