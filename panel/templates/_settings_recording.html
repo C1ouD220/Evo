@@ -1,5 +1,5 @@
 {# 设置页的"录像"一栏（2026-11-20；panel_recordings.py 的 settings_view 和 /settings/recording…，规则见 docs/面板.md"设置页：录像"）。
-   开关默认关（原则 2）；打开以后才显示画质和保存位置。已经有录像时，关着也能调整硬盘上限。改了从下一局开始生效。
+   开关默认关（原则 2）；打开以后才显示画质、硬盘上限、保存位置。改了从下一局开始生效。
    改了就存（2026-11-28 用户要的：去掉"保存"按钮，settings.html 的 data-autosave），结果写在那一项下面、不刷新页面；
    开关、"重新检测"这类按钮照旧提交，结果写在那一项下面（rec.note，只显示一次），跳回这一栏（#h-video）。
    找不到 ffmpeg、录像也没开着时整栏不显示（rec.shown）：正式版不带 ffmpeg，只有测试版（0.7.0b，实验功能）有这一栏 #}
@@ -351,9 +351,7 @@
     </form>
   </div>
   {% endif %}
-  {% endif %}
 
-  {% if rec.enabled or rec.count %}
   <form method="post" action="{{ url_for('recordings.save_limit') }}" class="setting rec-group" id="rec-limit-form" data-autosave>
     <input type="hidden" name="token" value="{{ token }}">
     <div class="setting-text">
@@ -372,9 +370,7 @@
       <noscript><button type="submit" class="btn">保存</button></noscript>
     </div>
   </form>
-  {% endif %}
 
-  {% if rec.enabled %}
   {# 选的位置不能用时：下面"更改保存位置…"展开着，原因写在输入框下面（不写在这一行） #}
   {% set folder_failed = rec.note and rec.note.where == 'folder' and rec.note.error %}
   <div class="setting">

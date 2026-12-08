@@ -413,6 +413,8 @@ def favorite_checks(client, token, base):
         r = post(ordinary_group, "0", token=token, favorites="1")
         out["录像收藏：取消后留在收藏筛选，录像文件仍存在"] = (
             r.headers.get("Location") == "/recordings?favorites=1" and shown() == [group, clip_group] and ordinary.exists())
+        was_enabled = app_settings.get("recording_enabled")
+        app_settings.set_value("recording_enabled", True)  # 录像开着才有"硬盘上限"那一行和两条提醒
         with (mock.patch.object(panel_recordings, "limit_gb", return_value=9 / 1024),
               mock.patch.object(panel_recordings, "_ffmpeg", return_value=Path("ffmpeg.exe"))):
             listed = text(client.get("/recordings?favorites=1").get_data(as_text=True))
@@ -433,6 +435,16 @@ def favorite_checks(client, token, base):
             all("再录一局（约 2 MB" in page and "就超过上限" in page and "已达到上限" not in page
                 for page in (near_list, near_settings))
             and "收藏和快速剪辑共占" not in room_list and "收藏和快速剪辑共占" not in room_settings)
+        app_settings.set_value("recording_enabled", False)
+        with (mock.patch.object(panel_recordings, "limit_gb", return_value=9 / 1024),
+              mock.patch.object(panel_recordings, "_ffmpeg", return_value=Path("ffmpeg.exe"))):
+            off_list = text(client.get("/recordings").get_data(as_text=True))
+            off_settings = client.get("/settings").get_data(as_text=True)
+        app_settings.set_value("recording_enabled", was_enabled)
+        out["录像收藏：录像关着时设置页不显示硬盘上限，两页都不提醒（不录新的，也不会自动清理）"] = (
+            'id="rec-limit-form"' not in off_settings and 'id="h-video"' in off_settings
+            and "收藏和快速剪辑共占" not in off_list and "收藏和快速剪辑共占" not in text(off_settings)
+            and "共 12 MB" in off_list)
         with recorder.library_lock(full):
             busy = client.post("/recordings/delete", data={"v": group, "token": token}, follow_redirects=True)
         out["录像目录锁被占用时，手动删除提示目录可能正忙，录像仍在"] = (

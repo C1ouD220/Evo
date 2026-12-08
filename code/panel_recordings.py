@@ -881,7 +881,7 @@ def settings_view():
             "events": [{"kind": k, "name": highlights.KEEP_LABELS[k], "css": EVENTS.get(k, ("", ""))[1],
                         "on": k in keep["events"]} for k in highlights.KEEP_EVENTS],
         },
-        "shown": bool(ffmpeg) or enabled or protected_space["protected_at_limit"],
+        "shown": bool(ffmpeg) or enabled,  # 没带 ffmpeg（GitHub 上的源码没编过）：没开着就整栏不显示（开着时照样显示，能关掉）
         "enabled": enabled, "blocked": blocked,
         # 录制策略（2026-11-29）：选 OBS 时画质、声音、麦克风那几项不显示（OBS 里设置），下面写 OBS 连没连上
         "strategy": strategy, "strategies": [{"value": k, "name": STRATEGY_NAMES.get(k, k)} for k in obs_control.STRATEGIES],
