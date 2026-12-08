@@ -45,6 +45,7 @@
 // 测试：node server/community/test.mjs（不用 wrangler、不联网）
 
 import { clientIp } from "../relay/client_ip.js";
+import { readCappedText } from "../relay/body.js";  // 请求体带上限地流式读（2026-12-06）
 import { blocked, cleanText } from "../stats/feedback.js";
 import { OPTIONS } from "./options.js";
 
@@ -79,8 +80,10 @@ export function reply(body, status = 200, headers = {}) {
 const fail = (error, status = 400, extra = {}) => reply({ ok: false, error, ...extra }, status);
 
 async function readJson(request) {
-  const text = await request.text();
-  if (text.length > MAX_JSON) return null;
+  // 带上限地流式读（server/relay/body.js）：以前是 `await request.text()` 再比长度，
+  // 一个 100 MB 的 body 会先被整个读进内存才被拒（2026-12-06）
+  const text = await readCappedText(request, MAX_JSON);
+  if (text === null) return null;
   try {
     const body = JSON.parse(text);
     return body && typeof body === "object" && !Array.isArray(body) ? body : null;

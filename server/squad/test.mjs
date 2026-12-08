@@ -390,6 +390,26 @@ DB.run("DELETE FROM mails");
 const cqApp = DB.one("SELECT id FROM applications WHERE player = ? AND state = 'pending'", `a:${q.id}`).id;
 await post(`/v1/applications/${cqApp}/withdraw`, q);
 check((await post(`/v1/cars/${cq.json.car.id}/join`, q, { seat: seat("19019") })).json.applied, "发信出错：申请照样成功");
+
+// 2026-12-06：一辆车上同时挂着的申请有上限（以前只限"每个人挂几个"——换一把 43 位随机钥匙就是新玩家，
+// 1000 个钥匙各申请一次就能把车主的 /v1/me 灌成 187 KB，还会把"发车了"的通知挤到后面）
+{
+  const flooder = ACCOUNT.add("flood@example.com", "车主");
+  const made = await post("/v1/cars", flooder, { ...base, mode: "duos", join: "apply",
+    start: now + 40 * HOUR - (now % (15 * MIN)), seat: seat("70707") });
+  const carId = made.json.car.id;
+  let accepted = 0;
+  let refused = null;
+  for (let i = 0; i < s.MAX_PENDING_PER_CAR + 5; i += 1) {
+    const r = await post(`/v1/cars/${carId}/join`, anon(), { seat: seat(`8${String(i).padStart(4, "0")}`) });
+    if (r.json.ok) accepted += 1;
+    else if (refused === null) refused = r;
+  }
+  const listed = (await me(flooder)).cars.find((c) => c.id === carId);
+  check(accepted === s.MAX_PENDING_PER_CAR && refused?.status === 409 && refused?.json.error === "full"
+    && listed.applications.length === s.MAX_PENDING_PER_CAR,
+    `一辆车上挂着的申请有上限：收了 ${accepted} 条，第 ${accepted + 1} 条被拒（车主看得到 ${listed.applications.length} 条）`);
+}
 MAIL.broken = false;
 console.error = quiet;
 
