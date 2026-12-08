@@ -89,8 +89,12 @@ def cdk():
 
 
 def clean_cdk(text):
-    """设置页填的 CDK：去掉前后空格；不像 CDK（太长、有空白或控制字符）返回 None。"""
-    text = str(text or "").strip()
+    """设置页填的 CDK：去掉前后空格；不像 CDK（太长、有空白或控制字符）返回 None。
+    不是字符串（bytes、数字，比如别的代码传进来的默认值、JSON 里的值）也返回 None：
+    以前 str() 一下，b"abc" / 123 会被洗成 "b'abc'" / "123" 这种看着合法的 CDK。"""
+    if not isinstance(text, str):
+        return None
+    text = text.strip()
     return text if 0 < len(text) <= MAX_CDK and re.fullmatch(r"[\x21-\x7e]+", text) else None
 
 

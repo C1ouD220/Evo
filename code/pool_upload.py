@@ -253,7 +253,9 @@ def _match_info(match_id):
 def queue_meta(conn, meta, path, now=None):
     """队列里一张图传的时候带的信息：对得上是哪一局时，换成和证据截图一样的局编号（同一局串得起来），带上这一局的答案。
     还对不上、又没等够 WAIT_FOR_MATCH 时返回 None（先不传）。"""
-    match_id = (_mapping().get(meta.get("match")) or {}).get("id")
+    # 队列 .json 里的 match 可能是 dict / list（外面的、改坏的）：当不了字典的键，以前抛 unhashable type，整轮上传中断
+    key = meta.get("match")
+    match_id = (_mapping().get(key) or {}).get("id") if isinstance(key, str) else None
     row = conn.execute("SELECT * FROM matches WHERE match_id = ?", (match_id,)).fetchone() if match_id else None
     if row is None:
         age = (now or datetime.now()) - datetime.fromtimestamp(path.stat().st_mtime)
@@ -397,9 +399,11 @@ def refresh_me():
         rank = None
     if rank is not None and rank <= 0:
         rank = None
+    # 服务器回的 account 不是对象时（列表、字符串）：以前 .get 抛 AttributeError，调用方只接 PoolError，/pool/status 500
+    account = reply.get("account") if isinstance(reply.get("account"), dict) else {}
     app_settings.set_value(ME_KEY, {"items": reply.get("items"), "web_items": reply.get("web_items"), "rank": rank,
-                                    "show_name": bool((reply.get("account") or {}).get("show_name")),
-                                    "name_block": (reply.get("account") or {}).get("name_block") or "",
+                                    "show_name": bool(account.get("show_name")),
+                                    "name_block": account.get("name_block") or "",
                                     "at": datetime.now().isoformat(timespec="seconds")})
     return app_settings.get(ME_KEY)
 
@@ -409,7 +413,8 @@ def set_show_name(show):
     reply = _request("POST", "/v1/me", data=json.dumps({"show_name": bool(show)}).encode(),
                      headers={"Content-Type": "application/json"}, timeout=15)
     cached = app_settings.get(ME_KEY) or {}
-    app_settings.set_value(ME_KEY, {**cached, "show_name": bool((reply.get("account") or {}).get("show_name"))})
+    account = reply.get("account") if isinstance(reply.get("account"), dict) else {}  # 和 refresh_me 一样：不是对象时当没有
+    app_settings.set_value(ME_KEY, {**cached, "show_name": bool(account.get("show_name"))})
     return reply
 
 
