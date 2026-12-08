@@ -1,0 +1,19 @@
+{# 公告卡片里"更新日志"那一栏的内容（/notice-center/log 回这一段，_notice_center.html 的脚本换上）：
+   CHANGELOG.md 的所有版本，新的在上面；正在用的这一版标"当前版本"（notice_center.changelog） #}
+{% for v in log %}
+<section class="nc-ver" aria-labelledby="nc-v-{{ loop.index }}">
+  <div class="nc-ver-head">
+    <h3 class="nc-ver-num num" id="nc-v-{{ loop.index }}">{{ v.version }}</h3>
+    {% if v.date %}<span class="nc-ver-date num">{{ v.date }}</span>{% endif %}
+    {% if v.version == version %}<span class="nc-cur">当前版本</span>{% endif %}
+  </div>
+  {% for g in v.groups if g["items"] %}
+  <div class="nc-group">
+    <h4 class="nc-group-name nc-{{ g.kind }}">{{ g.name }}</h4>
+    <ul>{% for item in g["items"] %}<li>{{ item }}</li>{% endfor %}</ul>
+  </div>
+  {% endfor %}
+</section>
+{% else %}
+<div class="nc-empty"><p class="nc-empty-title">没找到更新日志</p></div>
+{% endfor %}

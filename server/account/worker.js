@@ -24,7 +24,7 @@
 // - PUT  /v1/backup：上传一份数据库备份（请求体是 gzip 压缩的 SQLite 数据库，最多 MAX_BACKUP）。头里写 X-Evo-Device（这台电脑的编号）、
 //   X-Evo-Label（电脑的名字）、X-Evo-Matches（几局）、X-Evo-Last（最后一局结束的时间）、X-Evo-Version、X-Evo-Schema（表结构版本）。
 //   每台电脑每天（UTC）一份，同一天再传就盖掉；每台电脑只留最近 KEEP_DAYS 份（上传了一份坏的，还能退回前几天的）。
-//   X-Evo-Device 要是这把登录钥匙登录时的那台电脑；一个账户所有电脑的备份加起来最多 MAX_BACKUP_TOTAL
+//   X-Evo-Device 要是这把登录钥匙登录时的那台电脑（对不上回 401 device_mismatch，客户端不会因此退出登录）；一个账户所有电脑的备份加起来最多 MAX_BACKUP_TOTAL
 // - GET  /v1/backups：这个账户所有电脑的备份，新的在前 {ok, backups: [{device, label, day, at, size, matches, last, version, schema}]}
 // - GET  /v1/backup?device=…&day=…：下载一份备份（原样的 gzip）
 // 组队邮件（2026-12-05，docs/组队大厅.md）：组队服务器（server/squad）经 service binding 调 entry.js 的 SquadHooks.mail(账户编号, 种类, 内容)，
@@ -38,6 +38,7 @@
 
 import { rateKey } from "../relay/client_ip.js";
 import { readCappedText } from "../relay/body.js";  // 请求体带上限地流式读（2026-12-06）
+import { MAX_SYNC_BODY, readMatches, writeMatches } from "./match_sync.js";
 
 export const CODE_MINUTES = 10;
 export const MAX_TRIES = 5;
@@ -478,6 +479,7 @@ async function login(env, request) {
   const email = cleanEmail(body?.email);
   if (!email) return fail("bad_email");
   const device = typeof body.device === "string" && DEVICE.test(body.device) ? body.device : null;
+  const scope = body.scope === "android" ? "android" : "desktop";
   if (!device) return fail("bad_request");
   const wrong = await checkCode(env, email, "login", typeof body.code === "string" ? body.code.trim() : "");
   if (wrong) return wrong;
@@ -495,15 +497,16 @@ async function login(env, request) {
   const token = newToken();
   const label = cleanText(body.label, 40) || "电脑";
   await env.DB.batch([
-    env.DB.prepare("INSERT INTO sessions (h, account_id, device, label, created_at, seen_at) VALUES (?, ?, ?, ?, ?, ?)")
-      .bind(await sha256(token), account.id, device, label, now, now),
+    env.DB.prepare("INSERT INTO sessions (h, account_id, device, label, created_at, seen_at, scope) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .bind(await sha256(token), account.id, device, label, now, now, scope),
     // 同一台电脑以前登录过的钥匙作废（重新登录就换一把新的）
-    env.DB.prepare("DELETE FROM sessions WHERE account_id = ? AND device = ? AND created_at < ?").bind(account.id, device, now),
+    env.DB.prepare("DELETE FROM sessions WHERE account_id = ? AND device = ? AND scope = ? AND created_at < ?")
+      .bind(account.id, device, scope, now),
     env.DB.prepare(`DELETE FROM sessions WHERE account_id = ? AND h NOT IN (SELECT h FROM sessions WHERE account_id = ?
       ORDER BY seen_at DESC LIMIT ${MAX_SESSIONS})`).bind(account.id, account.id),
     env.DB.prepare("UPDATE accounts SET seen_at = ? WHERE id = ?").bind(now, account.id),
   ]);
-  return reply({ ok: true, token, account: accountView(account) });
+  return reply({ ok: true, token, account: accountView(account), scope });
 }
 
 // 请求里的登录钥匙 → {account, session}；没带、不对、作废了都是 null
@@ -512,7 +515,7 @@ async function signedIn(env, request) {
   if (!match || !TOKEN.test(match[1])) return null;
   const h = await sha256(match[1]);
   const row = await env.DB.prepare(
-    "SELECT s.h, s.device, s.label, s.seen_at AS s_seen, a.* FROM sessions s JOIN accounts a ON a.id = s.account_id WHERE s.h = ?",
+    "SELECT s.h, s.device, s.label, s.scope, s.seen_at AS s_seen, a.* FROM sessions s JOIN accounts a ON a.id = s.account_id WHERE s.h = ?",
   ).bind(h).first();
   if (!row) return null;
   const now = Date.now();
@@ -522,7 +525,25 @@ async function signedIn(env, request) {
       env.DB.prepare("UPDATE accounts SET seen_at = ? WHERE id = ?").bind(now, row.id),
     ]);
   }
-  return { account: row, session: { h, device: row.device, label: row.label } };
+  return { account: row, session: { h, device: row.device, label: row.label, scope: row.scope } };
+}
+
+async function matchSync(env, request, url, me) {
+  let result;
+  if (request.method === "GET") {
+    result = await readMatches(env.DB, me.account.id, url.searchParams.get("after") ?? "0");
+  } else {
+    const bytes = await readCapped(request, MAX_SYNC_BODY);
+    if (!bytes) return fail("too_big", 413);
+    let payload;
+    try {
+      payload = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    } catch {
+      return fail("bad_request");
+    }
+    result = await writeMatches(env.DB, me, payload);
+  }
+  return result.ok ? reply(result) : fail(result.error, result.status ?? 400);
 }
 
 // ---------- 云备份 ----------
@@ -554,13 +575,15 @@ function headerInt(request, name, [low, high]) {
   return Number.isInteger(value) && value >= low && value <= high ? value : null;
 }
 
-// 2026-12-04：只能传登录时那台电脑（X-Evo-Device 要和这把登录钥匙的设备编号一样；Evo 两处用的是同一个编号，
-// 对不上多半是设备编号丢了，回 signed_out 让玩家重新登录就好）——原来随便写一个设备编号就能多占 7 份；
+// 2026-12-04：只能传登录时那台电脑（X-Evo-Device 要和这把登录钥匙的设备编号一样）——原来随便写一个设备编号就能多占 7 份；
+// 2026-12-06：对不上回 401 device_mismatch，不再回 signed_out。回 signed_out 时 Evo 收到 401 会把还好的登录钥匙删掉，
+// 玩家被登出、还得重新收验证码，真正的原因也被掩盖成"还没登录"；现在钥匙留着，Evo 只说"在账户页点「退出登录」，
+// 再用邮箱验证码登录一次"。Evo 登录时把设备编号一起存进 account_login.bin，云备份用它，settings.json 丢了也对得上。
 // 一个账户所有电脑的备份加起来最多 MAX_BACKUP_TOTAL（超了回 too_big，Evo 显示"备份太大，传不上去"）
 async function putBackup(env, request, me) {
   const device = request.headers.get("X-Evo-Device") || "";
   if (!DEVICE.test(device)) return fail("bad_request");
-  if (device !== me.session.device) return fail("signed_out", 401);
+  if (device !== me.session.device) return fail("device_mismatch", 401);
   const body = await readCapped(request, MAX_BACKUP);
   if (body === null) return fail("too_big", 413);
   if (body.length < 18 || body[0] !== 0x1f || body[1] !== 0x8b) return fail("bad_request");  // 不是 gzip
@@ -728,12 +751,17 @@ export default {
       "PUT /v1/backup": (me) => putBackup(env, request, me),
       "GET /v1/backups": (me) => listBackups(env, me),
       "GET /v1/backup": (me) => getBackup(env, url, me),
+      "GET /v1/matches": (me) => matchSync(env, request, url, me),
+      "PUT /v1/matches": (me) => matchSync(env, request, url, me),
     };
     const route = routes[`${method} ${pathname}`];
     if (!route) return fail("not_found", 404);
     if (await limited(env.API_LIMITER, request, env)) return fail("too_often", 429, { wait: 60 });
     const me = await signedIn(env, request);
     if (!me) return fail("signed_out", 401);
+    if (me.session.scope === "android" && !["GET /v1/matches", "POST /v1/logout"].includes(`${method} ${pathname}`)) {
+      return fail("forbidden", 403);
+    }
     return route(me);
   },
 

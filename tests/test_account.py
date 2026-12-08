@@ -6,6 +6,8 @@
 - 登录钥匙失效（服务器回 401）：本机退出登录
 - 改昵称（本机先挡掉空的、太长的；30 天只能改一次，注册时的不算、改成一样的不算，没到时间说哪天能再改）、换邮箱、在别处改了昵称打开账户页时跟着变、退出、注销
 - 云备份：压缩包里是数据库和展示名；没变就不传；离上次不到 3 小时、Apex 开着都不传；带上设备编号、局数、表结构版本
+- 设备编号：登录时一起存进 account_login.bin，settings.json 里的丢了、重装以后也照样能备份；对不上时不退出登录
+  （401 device_mismatch），只提示在账户页退出登录再用邮箱验证码登录一次（2026-12-06）
 - 恢复：恢复前另存这台电脑的数据库、恢复后对局和展示名都回来；坏的备份不动这台电脑的数据库；Apex 开着不能恢复
 - 账户页：没登录是填邮箱登录；登录（建议的昵称）、换头像（传奇头像 + 颜色、自己的图片）、"打开 Evo 时先看"、立即备份、改昵称（点保存、先确认；改过以后输入框锁住、写哪天能再改）、退出；
   侧边栏的账户块跟着变；设置页不再有"账号"一栏
@@ -32,9 +34,15 @@ import account
 import app_settings
 import cloud_backup
 import game_detect
+import match_sync
 import storage
+from paths import DB_PATH
 
 os.environ["no_proxy"] = "127.0.0.1,localhost"
+# 账户页没登录时那段话（2026-12-08 用户写的原话，一字不改；account.html 的 .acct-intro）
+INTRO = ("为了有多端同步需求的玩家，Evo提供云端同步的功能，由于Evo社区项目的性质，我无法承诺提供一个稳定的账户登录体验。"
+         "不过好消息是，你并不需要一个账户便可以使用Evo的全部核心功能，因此，登录功能并不是强制的，"
+         "我也承诺永远不会像部分软件一样要求玩家一定要登录才能使用这个软件。")
 
 
 class Server:
@@ -50,7 +58,10 @@ class Server:
         cls.backups = {}        # (账户, 电脑, 日期) → (字节, 头)
         cls.logins = []         # 登录请求的内容
         cls.nick_at = {}        # 账户编号 → 上次改昵称的时刻（毫秒；注册时那个不算）
+        cls.sync_uploads = []
+        cls.fail_sync = False
         cls.now_ms = None       # 冒充的"现在"（毫秒）；None 是真的现在
+        cls.device_mismatch = False  # True：传备份时当我们是"另一台电脑"（回 401 device_mismatch）
 
 
 NICK_WAIT_MS = 30 * 86400 * 1000  # 昵称 30 天只能改一次（2026-12-05 用户定的，和 worker.js 一样）
@@ -142,7 +153,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             Server.accounts.pop(me["id"])
             Server.tokens = {k: v for k, v in Server.tokens.items() if v != me["id"]}
             return self._send(200, {"ok": True, "backups": n})
+        if method == "PUT" and url.path == "/v1/matches":
+            Server.sync_uploads.append((me["id"], body))
+            if Server.fail_sync:
+                return self._send(503, {"ok": False, "error": "busy"})
+            return self._send(200, {"ok": True})
         if method == "PUT" and url.path == "/v1/backup":
+            if Server.device_mismatch:  # 2026-12-06：设备编号对不上，和"钥匙失效"分开回
+                return self._send(401, {"ok": False, "error": "device_mismatch"})
             head = {k: self.headers.get(k) for k in ("X-Evo-Device", "X-Evo-Label", "X-Evo-Matches", "X-Evo-Last",
                                                     "X-Evo-Version", "X-Evo-Schema", "Content-Type")}
             Server.backups[(me["id"], head["X-Evo-Device"], "2026-12-01")] = (raw, head)
@@ -212,6 +230,18 @@ def account_checks():
     stored = account.STORE.read_bytes()
     out["登录钥匙用 Windows 加密存着（文件里看不到钥匙和邮箱）"] = (account.STORE.exists() and b"me@qq.com" not in stored
                                                      and account.token().encode() not in stored)
+    # 2026-12-06：设备编号登录时一起存进 account_login.bin（settings.json 丢了、重装以后也还对得上，不用重新收验证码）
+    out["登录：设备编号一起存进 account_login.bin（加密文件里看不到明文编号）"] = (
+        (account._load() or {}).get("device") == sent["device"]
+        and sent["device"].encode() not in account.STORE.read_bytes())
+    # 2026-12-06 复核指出的分支：老版本存的钥匙里没有 device，以前走到 settings 那条就直接 return、从没回写，
+    # 于是"settings.json 丢了也能备份"只对重新登录过的人生效。现在返回 settings 那份时也补写。
+    account._save({k: v for k, v in (account._load() or {}).items() if k != "device"})  # 退回老钥匙
+    got = account.device_id()                        # 这一次应该补进 bin
+    app_settings.set_value("account_device", None)   # settings.json 丢了
+    out["老钥匙（bin 里没有编号）：取一次就补写进去，settings.json 丢了也还是同一个编号"] = (
+        got == sent["device"] and (account._load() or {}).get("device") == got
+        and account.device_id() == got)
 
     out["改昵称：空的本机就挡掉"] = _raises(lambda: account.set_nickname("  "), "昵称不能是空的")
     out["改昵称：太长本机就挡掉"] = _raises(lambda: account.set_nickname("一" * 17), "昵称最多 16 个字")
@@ -291,6 +321,37 @@ def backup_checks():
                                                  and head["X-Evo-Schema"] == str(storage.SCHEMA_VERSION)
                                                  and urllib.parse.unquote(head["X-Evo-Label"]) == account.device_label())
     out["传上去的和本机打的包一样"] = sent == data
+    # 2026-12-06：设备编号对不上 != 登录失效。以前服务器把这一种也回 signed_out，客户端收到 401 就把本机的
+    # 登录信息删了——玩家被登出、还得重新收验证码，真正的原因也被掩盖成"还没登录"
+    Server.device_mismatch = True
+    with mock.patch.object(game_detect, "game_running", return_value=False):
+        try:
+            cloud_backup.backup_now(force=True)
+        except account.AccountError as e:
+            said = str(e)
+        else:
+            said = ""
+    Server.device_mismatch = False
+    with mock.patch.object(game_detect, "game_running", return_value=False):
+        try:
+            retried = cloud_backup.backup_now(force=True)
+        except account.AccountError:
+            retried = None
+    out["设备编号对不上：写明原因、不退出登录；编号恢复了照常能传（2026-12-06）"] = (
+        "备份编号" in said and account.state() is not None and (retried or {}).get("ok") is True)
+    out["设备编号对不上：提示在账户页点「退出登录」，再用邮箱验证码登录一次"] = (
+        "在账户页点\"退出登录\"，再用邮箱验证码登录一次" in said)
+    # 2026-12-06 维护者要的：settings.json 里的设备编号丢了（换过数据文件夹、重装过）也照样能备份——
+    # 登录时一起存进 account_login.bin 的那份还在，不用重新收验证码
+    device = account.device_id()
+    app_settings.set_value(account.DEVICE_KEY, None)
+    with mock.patch.object(game_detect, "game_running", return_value=False):
+        loose = cloud_backup.backup_now(force=True)
+    out["settings.json 里的设备编号丢了：用 account_login.bin 里的那份，备份照样成功（2026-12-06）"] = (
+        (loose or {}).get("ok") is True and app_settings.get(account.DEVICE_KEY) is None
+        and account.device_id() == device
+        and Server.backups.get((me["id"], device, "2026-12-01")) is not None)
+    app_settings.set_value(account.DEVICE_KEY, device)
     last = cloud_backup.last()
     out["记下上次传的"] = last["hash"] == info["hash"] and last["matches"] == 4 and last["day"] == "2026-12-01"
     calls = len(Server.calls)
@@ -360,6 +421,10 @@ def panel_checks():
     page = client.get("/account").get_data(as_text=True)
     out["没登录：账户页是填邮箱登录，没有云备份，游戏账号照样能管"] = (
         'id="login-email"' in page and 'id="h-backup"' not in page and 'id="h-games"' in page and "还没登录" in page)
+    out["没登录：邮箱登录框上面是用户 12-08 写的那段话（一字不改），旧的那句和清单都没有"] = (
+        page.count(f'<p class="acct-intro">{INTRO}</p>') == 1
+        and page.find('class="acct-intro"') < page.find('id="login-email"')
+        and "登录后战绩自动备份到云端" not in page and "acct-hero-why" not in page and "不登录完全不影响" not in page)
     out["没带口令不能提交"] = client.post("/account/code", data={"email": "me@qq.com"}).status_code == 403
     sent = client.post("/account/code", data={"token": token, "email": "me@qq.com"}, headers=fetch).get_json()
     out["账户页发验证码"] = sent["ok"] and sent["wait"] == 60
@@ -372,14 +437,23 @@ def panel_checks():
     out["登录了：头像、昵称、打码的邮箱、云备份、退出、注销；页面顶部说已登录"] = (
         "已登录：" in page and 'id="h-backup"' in page and 'id="av-open"' in page and "m***@qq.com" in page
         and 'id="logout-form"' in page and 'id="delete-open"' in page and 'value="测试玩家甲"' in page)
+    unsigned = client.post("/account/match-sync", data={"enabled": "1"})
+    enabled = client.post("/account/match-sync", data={"token": token, "enabled": "1"}, headers=fetch)
+    matching = match_sync.enabled(account.state()["id"])
+    paused = client.post("/account/match-sync", data={"token": token, "enabled": "0"}, headers=fetch)
+    out["账户页的手机同步默认关闭，开启和暂停只针对登录账户"] = (
+        'id="match-sync-toggle" aria-pressed="false"' in page and unsigned.status_code == 403
+        and enabled.get_json()["ok"] and matching and paused.get_json()["ok"] and not match_sync.enabled(account.state()["id"]))
     dialog = re.search(r'id="delete-dialog".*?</dialog>', page, re.S)
     out["注销确认框：说清楚会删掉账户和备份、素材池里传的截图和数据、分享的启动项方案和赞踩（服务器注销时先删那两边）"] = (
         dialog is not None and all(text in dialog.group(0) for text in (
             "m***@qq.com）和所有电脑的备份", "你传到 Evo 素材池的截图和数据", "你分享的启动项方案，和你点过的赞、踩", "不能恢复")))
+    out["登录了：账户页没有那段\"登录不是强制的\"的话"] = "acct-intro" not in page and INTRO[:12] not in page
     home = client.get("/").get_data(as_text=True)
-    out["侧边栏账户块：头像（昵称第一个字）和昵称"] = (
+    out["侧边栏账户块：头像（昵称第一个字）和昵称；菜单里是昵称和打码的邮箱"] = (
         re.search(r'class="avatar" data-avcolor="red" aria-hidden="true">测</span>', home) is not None
-        and 'class="acct-chip-name">测试玩家甲<' in home)
+        and 'class="acct-chip-name">测试玩家甲<' in home
+        and '<div class="acct-menu-name">测试玩家甲</div><div class="acct-menu-mail">m***@qq.com</div>' in home)
 
     bad = client.post("/account/avatar", data={"token": token, "kind": "legend", "value": "nobody"}, headers=fetch)
     legend = panel_account.LEGENDS[0][0]
@@ -443,7 +517,10 @@ def panel_checks():
 
     client.post("/account/logout", data={"token": token}, headers=fetch)
     home = client.get("/").get_data(as_text=True)
-    out["退出：侧边栏回到\"未登录\""] = account.state() is None and "未登录" in home and "用邮箱登录" in home
+    side = re.search(r'<header class="side" id="side">.*?</header>', home, re.S).group(0)
+    out["退出：侧边栏写游戏账号、不写\"未登录\"，菜单里没有登录那一块（2026-12-08 左上角不放登录）"] = (
+        account.state() is None and "未登录" not in side and "用邮箱登录" not in side
+        and 'class="acct-menu-head"' not in side and 'class="acct-chip-name">测试玩家甲<' not in side)
     settings = client.get("/settings").get_data(as_text=True)
     out["设置页不再有\"账号\"一栏（挪到账户页了）"] = 'id="h-accounts"' not in settings and 'class="account-block"' not in settings
     panel_account.PHOTO_PATH.unlink(missing_ok=True)
@@ -580,49 +657,93 @@ def merge_checks():
 
 
 def login_prompt_checks():
-    """没登录时账户菜单里"关闭登录提示"（2026-12-01 用户要的），设置页"常规"里再打开。"""
-    import panel_account
+    """登录提示去掉了（左上角不放登录，2026-12-08 用户定的）：没登录时菜单里没有登录那一块，"登录提示"开关整个去掉；以前存过开关的也照常打开。"""
     import panel_app
 
     out = {}
     panel_app.app.config.update(DB=storage.DB_PATH, TESTING=True)
     token = panel_app.app.config["TOKEN"]
     client = panel_app.app.test_client()
-    side = client.get("/matches").get_data(as_text=True)
-    out["没登录：账户块写\"未登录\"，菜单里有登录提示和\"关闭登录提示\"那一行"] = (
-        account.state() is None and 'class="acct-chip-name is-out">未登录<' in side and "用邮箱登录" in side
-        and "不想看到这个窗口？" in side and ">关闭登录提示</button>（你可以随时在设置里开启）" in side)
-    off = client.post("/account/login-prompt", data={"token": token, "on": "0", "next": "/matches?mode=ranked"})
-    side = client.get("/matches").get_data(as_text=True)
-    out["点\"关闭登录提示\"：回到原来的页面；账户块不写\"未登录\"，菜单里没有登录提示"] = (
-        off.status_code == 302 and off.headers["Location"].endswith("/matches?mode=ranked")
-        and app_settings.get(panel_account.LOGIN_PROMPT_KEY) is False
-        and "未登录" not in side and "用邮箱登录" not in side and "关闭登录提示" not in side
-        and 'class="acct-chip-name">' in side and 'href="/account"' in side)
+
+    def side_of(path):
+        page = client.get(path)
+        found = re.search(r'<header class="side" id="side">.*?</header>', page.get_data(as_text=True), re.S)
+        return page.status_code, found.group(0) if found else ""
+
+    status, side = side_of("/matches")
+    menu = re.search(r'<div class="acct-menu" id="acct-menu".*?</div>\s*<script>', side, re.S).group(0)
+    out["没登录：账户块不写\"未登录\"；菜单里没有\"还没登录\"、\"用邮箱登录\"、\"关闭登录提示\"，只有\"账户设置\""] = (
+        status == 200 and account.state() is None and "未登录" not in side and "还没登录" not in menu
+        and "用邮箱登录" not in menu and "关闭登录提示" not in menu and "/account/login-prompt" not in side
+        and 'class="acct-menu-head"' not in menu and 'href="/account" role="menuitem"' in menu)
+    out["\"登录提示\"的开关去掉了：没有这个路由"] = (
+        client.post("/account/login-prompt", data={"token": token, "on": "0", "next": "/"}).status_code == 404)
     settings = client.get("/settings").get_data(as_text=True)
-    out["设置页\"常规\"里有\"没登录时提示登录\"，现在是关着的"] = (
-        'id="login-prompt-name">没登录时提示登录<' in settings
-        and 'aria-checked="false"\n                  aria-labelledby="login-prompt-name"' in settings)
-    account_page = client.get("/account").get_data(as_text=True)
-    out["关了提示，账户页照样能登录"] = 'id="login-email"' in account_page
-    bad = client.post("/account/login-prompt", data={"token": token, "on": "1", "next": "//evil.example/x"})
-    side = client.get("/").get_data(as_text=True)
-    out["在设置页打开：又提示登录；跳转只回本面板的页面"] = (
-        bad.headers["Location"].endswith("/") and "//evil" not in bad.headers["Location"]
-        and app_settings.get(panel_account.LOGIN_PROMPT_KEY) is True and "用邮箱登录" in side)
-    out["没带口令不能改"] = client.post("/account/login-prompt", data={"on": "0"}).status_code == 403
-    app_settings.set_value(panel_account.LOGIN_PROMPT_KEY, None)
+    out["设置页\"常规\"里没有\"没登录时提示登录\""] = "没登录时提示登录" not in settings and "login-prompt" not in settings
+    for old in (True, False):
+        app_settings.set_value("account_login_prompt", old)  # 以前的版本存的键：留着不读
+        pages = {path: side_of(path) for path in ("/", "/settings", "/account")}
+        out[f"settings.json 里还留着以前的 account_login_prompt = {old}：页面照常打开，侧边栏一样没有登录那一块"] = all(
+            code == 200 and "用邮箱登录" not in s and "未登录" not in s for code, s in pages.values())
+    app_settings.set_value("account_login_prompt", None)
+    return out
+
+
+def match_sync_checks():
+    out = {}
+    db_path = DB_PATH.with_name("phone-sync-test.db")
+    account.send_code("phone-sync@evo.example")
+    identity = account.login("phone-sync@evo.example", "123456")["id"]
+    conn = storage.connect(db_path)
+    sender = match_sync.Sender(db_path)
+    stop = threading.Event()
+    device = account.device_id()
+    try:
+        match_id = add_match(conn, "2026-12-06 10:00:00")
+        storage.update_match(conn, match_id, {"evidence_path": "private-path"})
+        out["手机战绩默认关闭：不上传历史"] = sender.run(identity, device, stop) == 0 and not Server.sync_uploads
+        app_settings.set_value(match_sync.SETTING, identity)
+        add_match(conn, "2026-12-06 10:20:00")
+        out["首次发送历史，新字段白名单排除截图路径"] = (
+            sender.run(identity, device, stop) == 2
+            and "evidence_path" not in Server.sync_uploads[-1][1]["changes"][0]["record"])
+        out["数据库没变时不发请求"] = sender.run(identity, device, stop) == 0 and len(Server.sync_uploads) == 1
+        storage.update_match(conn, match_id, {"kills": 8})
+        Server.fail_sync = True
+        try:
+            sender.run(identity, device, stop)
+        except account.AccountError:
+            pass
+        finally:
+            Server.fail_sync = False
+        storage.delete_match(conn, match_id)
+        sender.close()
+        sender.run(identity, device, stop)
+        attempted, retried, deleted = [item[1] for item in Server.sync_uploads[-3:]]
+        out["断线后重启重试同一批，随后发送删除"] = (
+            attempted == retried and retried["changes"][0]["record"]["kills"] == 8
+            and deleted["generation"] > retried["generation"] and deleted["changes"] == [{"id": match_id, "record": None}])
+        try:
+            account.call("PUT", "/v1/matches", {"changes": []}, account_id="wrong-account")
+        except account.AccountError as error:
+            out["切换账户后不把旧账户变更发给新账户"] = error.code == "signed_out" and len(Server.sync_uploads) == 4
+    finally:
+        sender.close()
+        conn.close()
+        account.logout()
+        app_settings.set_value(match_sync.SETTING, None)
     return out
 
 
 def main():
-    print("Evo 账户和云备份（登录、钥匙失效、改昵称、换邮箱、退出、注销、备份、没变不传、恢复、坏的备份、合并、账户页、侧边栏的账户块、关闭登录提示）")
+    print("Evo 账户和云备份（登录、钥匙失效、改昵称、换邮箱、退出、注销、备份、没变不传、恢复、坏的备份、合并、账户页、侧边栏的账户块、左上角不放登录）")
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = account.ACCOUNT_URL
     account.ACCOUNT_URL = f"http://127.0.0.1:{server.server_address[1]}"  # 绝不连到真正的账户服务器
     try:
-        checks = {**account_checks(), **backup_checks(), **panel_checks(), **merge_checks(), **login_prompt_checks()}
+        checks = {**account_checks(), **backup_checks(), **panel_checks(), **merge_checks(), **login_prompt_checks(),
+                  **match_sync_checks()}
     finally:
         account.ACCOUNT_URL = url
         server.shutdown()

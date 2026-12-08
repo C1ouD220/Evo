@@ -58,9 +58,9 @@
         </a>
         <div class="rec-body">
           <h3 class="rec-title" id="rt-{{ loop.index }}">
-            <a href="{{ url_for('recordings.watch', v=r.id) }}"><span class="legend-label">{{ legend_icon(r.legend_icon) }}{{ r.title }}</span><span class="sr-only">，{{ r.subtitle }}，{{ '只有高光，共' if r.only_clips else '时长' }} {{ r.clock }}{{ '，画面是黑的' if r.black }}</span></a>
+            <a href="{{ url_for('recordings.watch', v=r.id) }}"><span class="legend-label">{{ legend_icon(r.legend_icon) }}{{ r.title }}</span><span class="sr-only">，{{ r.subtitle }}，{{ '只有高光，共' if r.only_clips else '时长' }} {{ r.clock }}，{{ r.group_size_text }}{{ '，画面是黑的' if r.black }}</span></a>
           </h3>
-          <p class="rec-sub">{{ r.subtitle }}</p>
+          <p class="rec-sub">{% if r.subtitle %}{{ r.subtitle }} · {% endif %}<span class="num rec-size">{{ r.group_size_text }}</span></p>
           <div class="rec-stats">
             {% if r.match %}
             <span class="badge {{ r.badge }}" aria-label="第 {{ r.match.placement }} 名">{{ '#' ~ r.match.placement if r.match.placement else '—' }}</span>

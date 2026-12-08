@@ -1,5 +1,6 @@
-"""更新公告图（tools/release_card.py，发版时 publish.py 也出这张）：分组和网页、真出一张 1920×1080 的图、
-条数多时分两栏、太多太长时报错、publish.py 出不了图时只提醒不停下。出图要 Edge（Windows 自带），没有就跳过那几项。不用截图。
+"""更新公告图（tools/release_card.py，发版时 publish.py 也出）：分组和网页、真出一张 1920×1080 的横版和 1080×1920 的
+抖音竖版、条数多时分两栏、太多太长时报错、publish.py 出不了图时只提醒不停下。出图要 Edge（Windows 自带），没有就跳过那几项。
+不用截图。从 Git Bash 里跑时 Edge 不输出、出图那几项会没通过，在 PowerShell 里跑（2026-12-07 查到的）。
 """
 
 import sys
@@ -33,6 +34,10 @@ def check_page():
             'grp chg-new' in html and 'grp chg-fix' in html and '<span>其他</span>' in html,
         "网页：条目里的 < > 转义了，数字用面板的数字字体": "&lt;b&gt;不能&lt;/b&gt;" in html and '<span class="num">5:4</span>' in html,
         "网页：版本号、发布日期、网址都在": ">0.7.6<" in html and "2026.12.01" in html and "evotracker.cn" in html,
+        "网页：横版不带竖版的样式": '<body class="p">' not in html and "body.p .k" not in html,
+        "网页：竖版用 720×1280 的画布、只排一栏": all(s in release_card.page(
+            publish.changelog_groups(NOTES_076), "0.7.6", release_card.date(2026, 12, 1), portrait=True)
+            for s in ('<body class="p">', "width: 720px; height: 1280px", "[[1, 36, 18]]")),
     }
 
 
@@ -48,6 +53,17 @@ def check_images(tmp):
     size = Image.open(out).size if out.is_file() else None
     print(f"    0.7.6 的 7 条：{layout}，{size}")
     checks["0.7.6 的 7 条：出了 1920×1080 的 PNG，一栏排得下"] = size == (1920, 1080) and layout.startswith("1 栏")
+
+    out = tmp / "076-portrait.png"
+    layout = release_card.make(publish.changelog_groups(NOTES_076), "0.7.6", "2026-12-01", out, portrait=True)
+    size = Image.open(out).size if out.is_file() else None
+    print(f"    0.7.6 的 7 条（竖版）：{layout}，{size}")
+    checks["0.7.6 的 7 条（抖音竖版）：出了 1080×1920 的 PNG"] = size == (1080, 1920) and layout.startswith("1 栏")
+
+    out = tmp / "many-portrait.png"
+    layout = release_card.make(publish.changelog_groups(NOTES_MANY), "0.7.6", "2026-12-01", out, portrait=True)
+    print(f"    10 条（有一条很长，竖版）：{layout}")
+    checks["10 条、有一条很长（竖版）：一栏也排得下"] = out.is_file() and layout.startswith("1 栏")
 
     out = tmp / "many.png"
     layout = release_card.make(publish.changelog_groups(NOTES_MANY), "0.7.6", "2026-12-01", out)
@@ -70,13 +86,14 @@ def check_publish(tmp):
     latest = {"version": "0.7.6", "date": "2026-12-01", "notes": NOTES_076}
     saved_path, saved_make = release_card.default_path, release_card.make
     calls = []
-    release_card.default_path = lambda version: tmp / f"{version}截图" / release_card.FILE_NAME
+    release_card.default_path = lambda version, portrait=False: (
+        tmp / f"{version}截图" / (release_card.PORTRAIT if portrait else release_card.LANDSCAPE)["file"])
 
     def broken(*args, **kwargs):
         raise release_card.CardError("找不到 Edge（msedge.exe）：出图要用它")
 
-    def fake(groups, version, day, out, keep=False):
-        calls.append((groups, version, day, out))
+    def fake(groups, version, day, out, keep=False, portrait=False):
+        calls.append((groups, version, day, out, portrait))
         return "1 栏，字号 30"
 
     try:
@@ -94,9 +111,11 @@ def check_publish(tmp):
         release_card.default_path, release_card.make = saved_path, saved_make
     return {
         "publish.py：出不了图只提醒，发布照常往下走": survived,
-        "publish.py：用同样的分组、版本号和 latest.json 里的发布日期出图，存到 release/<版本号>截图/更新公告.png":
-            len(calls) == 1 and calls[0][0] == publish.changelog_groups(NOTES_076) and calls[0][1:3] == (publish.APP_VERSION, "2026-12-01")
-            and calls[0][3] == tmp / f"{publish.APP_VERSION}截图" / "更新公告.png",
+        "publish.py：用同样的分组、版本号和 latest.json 里的发布日期出横版、竖版两张，存到 release/<版本号>截图/":
+            len(calls) == 2 and all(c[0] == publish.changelog_groups(NOTES_076) and c[1:3] == (publish.APP_VERSION, "2026-12-01")
+                                    for c in calls)
+            and [(c[3], c[4]) for c in calls] == [(tmp / f"{publish.APP_VERSION}截图" / "更新公告.png", False),
+                                                  (tmp / f"{publish.APP_VERSION}截图" / "更新公告-竖版.png", True)],
     }
 
 

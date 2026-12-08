@@ -18,15 +18,19 @@
 //   test_presets.mjs   「方案」页：玩家在 Evo 工具页「启动项」分享的方案，审名字、藏、删、拉黑（12-02）
 //   test_tips.mjs      「网友启动项」页：启动项页「非官方」栏的投稿，审核、转正、藏、删、拉黑（12-04）
 //   test_pool.mjs      「素材」页：素材池的下载钥匙（只有管理员）、钥匙接口列素材和下载文件（12-04）
+//   test_notices.mjs   「公告」页：发、撤 Evo 的开发者公告（notice.json，只有管理员；12-07）
 //
 // 另外几个用法（tests/test_team_publish.py 用，和 tools/esports.py 对照）：
 //   --build 输入.json          输入 {"players", "events", "switches", "now", "teams"}，打印生成的 esports.json 和检查结果
 //   --check-players 输入.json  一组选手过一遍保存时的检查和整张表的检查（房间号的写法、重复）
 //   --check-main 输入.json     几格「主舞台」的写法 → 拆出来的主舞台或报错
 //   --platforms                打印平台名单（和 config/watch.json 比）
+//   --check-notices 输入.json  一组公告（notice.json 里的写法）→ 每条 Evo 读到的样子（不对是 null），tests/test_notice.py 和
+//                              code/notice_check.clean 对照
 
 import { readFileSync } from "node:fs";
 import { PLATFORMS, build, checkPlayers, cleanPlayerFields, parseMainText } from "./esports.js";
+import { clean as cleanNotice } from "./notices.js";
 import { summary } from "./testkit.mjs";
 
 const args = process.argv.slice(2);
@@ -59,6 +63,8 @@ if (args[0] === "--build") {
   }
   errors.push(...checkPlayers(kept).errors.filter((e) => e.includes("房间")));
   console.log(JSON.stringify({ errors, rooms: kept.map((p) => p.room) }));
+} else if (args[0] === "--check-notices") {
+  console.log(JSON.stringify(JSON.parse(readFileSync(args[1], "utf-8")).map((raw) => cleanNotice(raw))));
 } else if (args[0] === "--platforms") {
   console.log(JSON.stringify(Object.entries(PLATFORMS).map(([key, p]) => [key, p.name, p.room, p.pattern ?? null])));
 } else {
@@ -96,5 +102,7 @@ if (args[0] === "--build") {
   await import("./test_tips.mjs");
   console.log(String.fromCharCode(10) + "素材下载钥匙（12-04）");
   await import("./test_pool.mjs");
+  console.log(String.fromCharCode(10) + "公告（12-07）");
+  await import("./test_notices.mjs");
   process.exit(summary());
 }

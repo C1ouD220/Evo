@@ -153,7 +153,7 @@
                    {%- if r.shot_size %} width="{{ r.shot_size[0] }}" height="{{ r.shot_size[1] }}"{% endif %}>
             </a>
             {% else %}
-            <div class="evidence-empty">没有截图：这一局没进总结页（识别完、确认过就不留截图），或者截图在以前的版本里识别完删掉了</div>
+            <div class="evidence-empty">没有截图：这一局没进总结页（识别完、确认过就不留截图），或者截图在以前的版本里识别完删掉了，或者存截图时出错了（比如磁盘满了）</div>
             {% endif %}
             {% if r.review_note %}<div class="note">{{ r.review_note }}</div>{% endif %}
             <div class="note">玩家名 {{ r.player_name }} · 老板分 {{ r.participation }} · 小队总击杀 {{ r.squad_kills }} · 急救 {{ r.revives }} · 重生 {{ r.respawns }}{% if r.rp_source %} · RP 来自{{ r.rp_source }}{% endif %}{% if r.map_from_rotation %} · 地图按当时的轮换补上{% endif %}</div>

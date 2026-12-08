@@ -1,5 +1,6 @@
-"""开发者公告（2026-11-01 用户决定加）：下载 notice.json 这个公开的小文件，有公告就在 Evo 窗口顶部显示，
-重要的再用托盘通知提醒一次。和检查新版本共用"自动检查新版本"这个开关（用户决定不另外问）：关着时不联网，也不显示。
+"""开发者公告（2026-11-01 用户决定加）：下载 notice.json 这个公开的小文件，有公告就在 Evo 窗口的公告卡片里显示
+（notice_center.py；2026-12-07 以前是窗口顶部的提示条），重要的再用托盘通知提醒一次。
+和检查新版本共用"自动检查新版本"这个开关（用户决定不另外问）：关着时不联网，也不显示。
 
 联网和 update_check.py 一样：先读国内线路（COS）上的，读不到再读 https://dl.evotracker.cn/notice.json；
 请求里只带"Evo/<版本号>"，不发送任何战绩、截图或电脑信息。托盘程序每 30 分钟读一次（用户定的），
@@ -15,7 +16,8 @@ EVO_NOTICE_URL 换了地址时不走）。走备用线路读到的，RELAY_EVERY
 notice.json 由 tools/notice.py 上传到 R2 和 COS：
     {"notices": [{"id": "20261102-1530", "level": "important", "text": "……", "link": "https://evotracker.cn/……",
                   "until": "2026-11-05", "versions": "<=0.5.0"}]}
-- id：每条不一样（字母、数字、- 和 _）。点"知道了"以后记下来，这条不再显示
+- id：每条不一样（字母、数字、- 和 _）。tools/notice.py 和后台写的是发布时间（"20261102-1530"），卡片上显示成"11-02"。
+  在卡片里看过以后记下来，这条不再标"新"
 - level："important"（重要：也用托盘通知提醒一次，Apex 开着时等关了游戏再弹）或 "info"（只在窗口里显示）
 - text：只当纯文字显示，最多 TEXT_MAX 个字
 - link（可以没有）：只接受自己网站上的 https 地址（update_check.TRUSTED_HOSTS），不对就不显示链接
@@ -29,7 +31,8 @@ notice.json 由 tools/notice.py 上传到 R2 和 COS：
 用到的设置（app_settings，存在数据文件夹的 settings.json）：
 - notice：上次读的结果 {"list": 公告（同上的格式）, "checked": 读的时间（time.time()）, "ok": 读到没有}。
   读没读到都记时间（托盘据此决定打开窗口时要不要再读）；没读到时 list 留着上次的
-- notice_dismissed：点过"知道了"的公告 id
+- notice_seen：在公告卡片里看过的公告 id（2026-12-07 起）。看过的不再标"新"，也不再用托盘通知提醒
+- notice_dismissed：以前顶部提示条上点过"知道了"的公告 id（2026-12-07 以前），当作看过
 - notice_notified：用托盘通知提醒过的公告 id
 
 测试时可以用环境变量 EVO_NOTICE_URL 换成本机的测试地址（这时也不读 COS 上的）。
@@ -60,9 +63,10 @@ RELAY_EVERY = 3 * 3600  # 秒：走国内备用线路读到的，这么久以内
 MAX_BYTES = 64 * 1024
 MAX_NOTICES = 5  # 一次最多显示几条
 TEXT_MAX = 200
-KEEP_IDS = 50  # "知道了"、提醒过的 id 只留最近这么多条
+KEEP_IDS = 50  # 看过、提醒过的 id 只留最近这么多条
 LEVELS = ("info", "important")
-STATE_KEY, DISMISSED_KEY, NOTIFIED_KEY = "notice", "notice_dismissed", "notice_notified"
+STATE_KEY, SEEN_KEY, DISMISSED_KEY, NOTIFIED_KEY = "notice", "notice_seen", "notice_dismissed", "notice_notified"
+ID_PATTERN = r"[A-Za-z0-9_-]{1,40}"
 
 wake = threading.Event()  # 打开窗口时（evo_app.py）叫醒托盘里读公告的线程
 
@@ -88,6 +92,8 @@ def versions_ok(rule, version=APP_VERSION):
         if not m or current is None:
             return None
         target = update_check.version_tuple(m.group(2))
+        if target is None:  # 上面的 \d 也认全角、数学字体的数字（"０.８.０"），version_tuple 不认：当成写错了，不拿 None 比大小
+            return None
         op = m.group(1) or "="
         ok = ok and {"<": current < target, "<=": current <= target, ">": current > target,
                      ">=": current >= target, "=": current == target, "==": current == target}[op]
@@ -108,7 +114,7 @@ def clean(raw):
     if not isinstance(raw, dict):
         return None
     nid, level, text = raw.get("id"), raw.get("level", "info"), raw.get("text")
-    if not isinstance(nid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", nid):
+    if not isinstance(nid, str) or not re.fullmatch(ID_PATTERN, nid):
         return None
     if level not in LEVELS or not isinstance(text, str) or not text.strip():
         return None
@@ -231,14 +237,14 @@ def _ids(key):
 
 
 def visible(today=None):
-    """窗口顶部要显示的公告：开关开着、没点过"知道了"、没过期、给这个版本看的。"""
+    """公告卡片里要显示的公告：开关开着、没过期、给这个版本看的（看过的照样显示，只是不标"新"）。"""
     if not enabled():
         return []
     state = app_settings.get(STATE_KEY)
-    dismissed, today = set(_ids(DISMISSED_KEY)), today or date.today()
+    today = today or date.today()
     out = []
     for notice in clean_list(state.get("list") if isinstance(state, dict) else None):
-        if notice["id"] in dismissed or versions_ok(notice["versions"]) is not True:
+        if versions_ok(notice["versions"]) is not True:
             continue
         if notice["until"] is not None and date.fromisoformat(notice["until"]) < today:
             continue
@@ -246,26 +252,33 @@ def visible(today=None):
     return out
 
 
+def seen():
+    """在卡片里看过的公告 id；以前在顶部提示条上点过"知道了"的也算。"""
+    return set(_ids(SEEN_KEY)) | set(_ids(DISMISSED_KEY))
+
+
 def to_notify(today=None):
-    """要用托盘通知提醒的：显示着的重要公告里还没提醒过的。"""
-    notified = set(_ids(NOTIFIED_KEY))
-    return [n for n in visible(today) if n["level"] == "important" and n["id"] not in notified]
+    """要用托盘通知提醒的：显示着的重要公告里还没提醒过、也还没在卡片里看过的。"""
+    skip = set(_ids(NOTIFIED_KEY)) | seen()
+    return [n for n in visible(today) if n["level"] == "important" and n["id"] not in skip]
 
 
-def _remember(key, nid):
-    ids = [i for i in _ids(key) if i != nid] + [nid]
+def _remember(key, nids):
+    nids = [n for n in nids if isinstance(n, str) and re.fullmatch(ID_PATTERN, n)]
+    if not nids:
+        return
+    ids = [i for i in _ids(key) if i not in nids] + list(dict.fromkeys(nids))
     app_settings.set_value(key, ids[-KEEP_IDS:])
 
 
 def mark_notified(nid):
-    _remember(NOTIFIED_KEY, nid)
+    _remember(NOTIFIED_KEY, [nid])
 
 
-def dismiss(nid):
-    """点了"知道了"：这条不再显示，也不再用托盘通知提醒。"""
-    if isinstance(nid, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", nid):
-        _remember(DISMISSED_KEY, nid)
-        _remember(NOTIFIED_KEY, nid)
+def mark_seen(nids):
+    """在公告卡片里看过了这几条：不再标"新"，重要的也不再用托盘通知提醒。认不出的 id 不记。"""
+    _remember(SEEN_KEY, nids)
+    _remember(NOTIFIED_KEY, nids)
 
 
 if __name__ == "__main__":

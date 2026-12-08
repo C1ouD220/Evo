@@ -8,7 +8,7 @@
 
 - **Language & conventions**: Evo's UI, docs, and commit history are primarily in Simplified Chinese (`<模块>：<说明>`), while game OCR supports Simplified Chinese, Traditional Chinese, and English.
 - **Hard red line ("Hands off the game")**: Never inject into Apex Legends, read/write game memory, draw in-game overlays, simulate keyboard/mouse input, or install global hooks.
-- **Branch workflow**: Everyone, collaborators included, opens PRs targeting `main`; external contributors open them from a fork.
+- **Branch workflow**: External contributors open PRs from a fork targeting `beta` (do not submit directly to `main`). `main` is the protected stable branch merged only by the repository owner after verification on `beta`.
 - **Testing without `captures/`**: Game screenshots are gitignored (`captures/`); screenshot-dependent Python tests return exit code `3` (skip) locally, while unit tests and all Cloudflare Worker tests (`node server/*/test*.mjs`) run locally without screenshots.
 
 ---
@@ -56,10 +56,10 @@ Evo/
 ├── code/          # 客户端主程序（托盘、截屏、OCR 模型、Flask 面板、pywebview 窗口、云同步等）
 ├── config/        # 识别规则、多语言关键字与参照模板（config/templates/）
 ├── panel/         # 本地 Web 面板模板（panel/templates/）与静态资源（panel/static/）
-├── server/        # Cloudflare Workers 服务端（account / community / pool / stats / team）
-├── tools/         # 构建打包（evo.spec, build.py, evo.iss）、发布与 code_map.py 等开发脚本
+├── server/        # Cloudflare Workers 服务端（account / community / pool / squad / stats / team；relay/ 是香港备用线路的 Caddy 转发配置）
+├── tools/         # 构建打包（evo.spec, build.py, evo.iss）、发布等开发脚本
 ├── tests/         # Python 自动化测试（run_all.py 与 test_*.py）
-├── docs/          # 架构、识别经验、测试 SOP、审 PR SOP 与代码地图（docs/代码地图.md）
+├── docs/          # 架构、识别经验、测试 SOP 与审 PR SOP
 └── release/       # 发版说明与更新内容模板
 ```
 
@@ -86,15 +86,20 @@ Evo/
 ### 2. 运行服务端测试（零依赖，所有平台可跑）
 
 ```powershell
+# 每个 server/ 目录都有自己的测试，那个目录里的 test*.mjs 都要跑
 node server/account/test.mjs
 node server/community/test.mjs
 node server/pool/test.mjs
+node server/relay/test.mjs
+node server/squad/test.mjs
 node server/stats/test.mjs
 node server/stats/test_feedback.mjs
 node server/stats/test_logs.mjs
+node server/stats/test_maps.mjs
 node server/stats/test_predator.mjs
 node server/stats/test_scrims.mjs
 node server/team/test.mjs
+# server/team/ 下面还有一批按主题分的 test_*.mjs（成员、主播、赛事、积分、观察者…），动了那边就都跑一遍
 ```
 
 ### 3. 运行 Python 测试（无 `captures/` 时的行为说明）
@@ -106,7 +111,6 @@ node server/team/test.mjs
 - 运行单项测试（以独立单元或页面逻辑测试为例）：
   ```powershell
   python tests/test_mode_stats.py
-  python tests/test_code_map.py
   ```
 - 运行模型相关或全量测试（全量约 4 分钟，维护者发版时会跑）：
   ```powershell
@@ -117,17 +121,12 @@ node server/team/test.mjs
 - **关于跳过（`SKIP_CODE = 3`）**：缺少本地 `captures/` 的测试会返回退出码 `3` 并显示 `⏭ 跳过`。请注意「跳过不等于通过」；在 PR 中汇报测试结果时，请写明哪些测试实际通过、哪些因缺少截图跳过。
 - **模块隔离要求**：测试可以 `import` 项目代码，但 **`code/` 绝不能 `import tests`**（否则 PyInstaller 会将测试打包进安装包）。
 
-### 4. 新增或重命名文件后的代码地图登记
-
-- Evo 使用 `tools/code_map.py` 检查所有纳入 git 的文件是否都在 `SECTIONS` 中分组并附带说明。
-- 如果你新增、删除或重命名了 `code/`、`tools/` 或根目录文档，请同步更新 `tools/code_map.py` 的 `SECTIONS`，并为 `.py` 文件顶部补充简短的一句话中文 docstring，再运行 `python tools/code_map.py` 更新 `docs/代码地图.md`（若仅在本地检查分组是否遗漏，可运行 `python tools/code_map.py --check`）。
-
 ---
 
 ## 五、分支规范、标题格式与 PR 流程
 
 1. **分支命名**：建议使用清晰的分支名，例如 `fix/short-desc`、`feat/short-desc`、`docs/short-desc`。避免直接用 fork 的 `main` / `develop` 分支提交 PR。
-2. **目标分支**：所有人（包括仓库协作者）都向 `Evo-Apex/Evo` 的 `main` 分支提交 PR；外部贡献者从自己的 fork 提。
+2. **目标分支**：外部贡献者请从自己的 fork **优先向 `Evo-Apex/Evo` 的 `beta` 分支提交 PR，不要直接向 `main` 提交**。`beta` 用于集成测试与验证，有 write 权限的核心协作者可合并进 `beta`；`main` 为受保护的稳定分支，测稳后统一由仓库 Owner 把关合入。
 3. **PR 标题格式（CI 只提示、不拦）**：
    - 推荐用项目一直用的中文 `<模块>：<说明>`，例如：
      - `战绩页：修复按赛季筛选时的空值处理`

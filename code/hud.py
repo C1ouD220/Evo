@@ -48,6 +48,7 @@ class Snip:
         self.box, self.base = box, base
         self.x0, self.y0, x1, y1 = self.map.box(box)
         self.img = frame[self.y0:y1, self.x0:x1].copy()
+        self._thumb = None  # 缩略图算一次就留着（img 建好以后不会再改）
 
     def crop(self, roi, upscale=1, gray=True, pad=0):
         """按基准坐标裁出 roi（要在 box 里面），放大到"基准尺寸 × upscale"，转灰度（识别引擎要三通道），四周加 pad 像素的边。"""
@@ -67,9 +68,13 @@ class Snip:
         return cv2.cvtColor(self.crop(roi, 1, gray=False), cv2.COLOR_BGR2GRAY)
 
     def thumb(self):
-        """缩小的灰度图，用来判断"和上一次存的比，内容变了没有"。"""
-        g = cv2.cvtColor(self.img, cv2.COLOR_BGR2GRAY)
-        return cv2.resize(g, (max(1, g.shape[1] // 4), max(1, g.shape[0] // 4)), interpolation=cv2.INTER_AREA)
+        """缩小的灰度图，用来判断"和上一次存的比，内容变了没有"。
+        算一次就留着：对局中每一帧都要拿上一次存的那一块来比（Hud.changed），img 建好以后不会再改。"""
+        if self._thumb is None:
+            g = cv2.cvtColor(self.img, cv2.COLOR_BGR2GRAY)
+            self._thumb = cv2.resize(g, (max(1, g.shape[1] // 4), max(1, g.shape[0] // 4)),
+                                     interpolation=cv2.INTER_AREA)
+        return self._thumb
 
 
 def load_hud_template(name, lang=None):

@@ -12,7 +12,7 @@
 
   "stall_seconds": 5,
   "stall_seconds_window": 30,
-  "_说明_stall_seconds": "ffmpeg 这么久没出新帧就算卡住，结束它重开（切窗口、切显示模式、管理员确认框时桌面复制会失效，ffmpeg 直接退出，见 docs/录屏实测.md）。只抓游戏窗口时画面不动就没有新帧（游戏最小化、停在不动的画面），门槛放宽到 stall_seconds_window",
+  "_说明_stall_seconds": "ffmpeg 这么久没出新帧就算卡住，结束它重开（切窗口、切显示模式、管理员确认框时桌面复制会失效，ffmpeg 直接退出）。只抓游戏窗口时画面不动就没有新帧（游戏最小化、停在不动的画面），门槛放宽到 stall_seconds_window",
 
   "restart_wait_seconds": [0, 0.5, 1, 2, 5],
   "_说明_restart_wait_seconds": "连续重开时每次之前等多久（第一次马上重开常被拒：Windows 还没切换完，2026-11-19 实测），用完了就一直按最后一个数等",
@@ -28,14 +28,20 @@
     "av1": ["obs_nvenc_av1_tex", "av1_texture_amf", "obs_qsv11_av1"]
   },
   "obs_encoder_settings": {
-    "nvenc": {"rate_control": "VBR", "preset2": "p4", "tune": "hq", "multipass": "disabled"},
+    "nvenc": {"rate_control": "VBR", "preset": "p4", "preset2": "p4", "lookahead": false, "adaptive_quantization": false, "tune": "hq", "multipass": "disabled"},
     "amf": {"rate_control": "VBR", "preset": "balanced"},
     "qsv": {"rate_control": "VBR", "target_usage": "balanced"}
   },
-  "_说明_obs_encoders": "内置 OBS 录（obs_engine.py，2026-11-30）时每种编码格式按这个顺序挑 OBS 的编码器（和 encoders 一样 NVIDIA > AMD > Intel），用第一个这台电脑的 OBS 列出来的（先启动一次读它日志里的 Available Encoders）。obs_encoder_settings 是给 OBS 编码器的设置，照 Evo 自己给 ffmpeg 的（recorder.encoder_args：N 卡 p4、VBR，A 卡 balanced、VBR 峰值，Intel 中档）；码率、最高码率（1.5 倍）、关键帧间隔（keyframe_seconds）、B 帧（b_frames）由 obs_engine 按设置页算好加上。名字是 2026-11-30 从 OBS 33.0.1 的插件里读的",
+  "obs_encoder_quality_overrides": {
+    "nvenc": {
+      "best": {"adaptive_quantization": true},
+      "high": {"adaptive_quantization": true}
+    }
+  },
+  "_说明_obs_encoders": "内置 OBS 录（obs_engine.py，2026-11-30）时每种编码格式按这个顺序挑 OBS 的编码器（和 encoders 一样 NVIDIA > AMD > Intel），用第一个这台电脑的 OBS 列出来的（先启动一次读它日志里的 Available Encoders）。obs_encoder_settings 是给 OBS 编码器的设置，照 Evo 自己给 ffmpeg 的（recorder.encoder_args：N 卡 p4、VBR，A 卡 balanced、VBR 峰值，Intel 中档）；码率、最高码率（1.5 倍）、关键帧间隔（keyframe_seconds）、B 帧（b_frames）由 obs_engine 按设置页算好加上。名字是 2026-11-30 从 OBS 33.0.1 的插件里读的。OBS 33 的 N 卡插件（obs_nvenc_*_tex）读 preset 和 adaptive_quantization（preset2 / psycho_aq 留作老配置兼容）；显式设 lookahead: false 关掉默认 8 帧 CUDA 前瞻；adaptive_quantization 默认 false（标准/省空间/自定义免 CUDA 抢占），obs_encoder_quality_overrides 在很高/高两档自动开启",
 
   "b_frames": {"nvenc": 3, "amf": 2},
-  "_说明_b_frames": "每两张参照帧之间最多插几个 B 帧（按显卡厂家，没写的不开）。B 帧前后两张都能借，同样码率更清楚、文件不变大。2026-11-21 实测（docs/录屏实测.md「B 帧」：11-20 那局缩成 1080p 60 帧、压成标准档 5.6 Mbps 和原片比 VMAF）：N 卡开 3 个（加 b_ref_mode middle）搜东西这类慢画面 92.8 → 94.1，打架 84.7 → 84.4（不变）；AMD 核显开 2 个慢画面 90.2 → 92.1、打架 78.1 → 80.1。Intel（qsv）没测过，先不开。检测编码器时开了 B 帧编不了（老显卡），自动不开（recorder.pick_encoder）",
+  "_说明_b_frames": "每两张参照帧之间最多插几个 B 帧（按显卡厂家，没写的不开）。B 帧前后两张都能借，同样码率更清楚、文件不变大。2026-11-21 实测（11-20 那局缩成 1080p 60 帧、压成标准档 5.6 Mbps 和原片比 VMAF）：N 卡开 3 个（加 b_ref_mode middle）搜东西这类慢画面 92.8 → 94.1，打架 84.7 → 84.4（不变）；AMD 核显开 2 个慢画面 90.2 → 92.1、打架 78.1 → 80.1。Intel（qsv）没测过，先不开。检测编码器时开了 B 帧编不了（老显卡），自动不开（recorder.pick_encoder）",
 
   "sizes": {"native": null, "1080p": [1920, 1080], "720p": [1280, 720]},
   "_说明_sizes": "设置页的分辨率：native = 和游戏窗口一样大；别的是 Windows Graphics Capture 抓的时候就缩成这么大",
@@ -52,7 +58,7 @@
   "_说明_bits_per_pixel": "设置页的画质（很高 / 高 / 标准 / 省空间，按这个顺序列）。码率 = 宽 × 高 × 帧数 × 每像素的位数 × 编码格式的系数。默认 1080p 60 帧标准：约 5.6 Mbps，20 分钟一局约 840 MB（2026-11-20 用户看了样片选的：11-20 那局打架的 30 秒按几种码率重新压，这一档'不错'，但要给玩家选择的空间）；省空间约 3.5 Mbps、550 MB，高约 8.7 Mbps、1.2 GB，很高约 12 Mbps、1.7 GB。原画面 2560×1440 60 帧很高约 22 Mbps（11-19 实测游戏里码率用满，读右上角和原图 99% 一样）。AV1 同样画质约省四成",
 
   "kills": {"level": 200, "change": 0.06, "max_snips": 400, "read_seconds": 0.3, "close_seconds": 30, "max_jump": 5},
-  "_说明_kills": "找击杀和助攻（match_recording.py；助攻 2026-11-20 加的，做法一样：看握手图标右边的助攻数）：对局中先找右上角击杀那一行的骷髅图标（hud.kill_cell，只比外观），只看它右边那个数字：亮度到 level 的白字和上一块存下的比，变了 change（比例）以上才存下这一行（hud.kp_snip，每块约 40 KB），一局最多 max_snips 块。2026-11-20 那局录像：整个击杀那一行背后是半透明的底，跟着画面一直变（几乎每帧都算变了），只看数字以后整局只存了 1 块，正是击杀数 0 → 1 那一刻（155.1 秒）。回到大厅后每截一张读 read_seconds 秒（至少一块，hud.read_kp，用识别引擎，每块约 0.01 秒；读完一局接着读下一局；2026-12-01 以前每张只读 2 块，一局打完不回大厅、直接排下一局的玩家读不完，反馈版 #35、#43）。停止记录时（游戏关了）最多读 close_seconds 秒，读不完的存到数据文件夹的 recording_pending，下次记录时回到大厅接着读、接着剪高光（托盘等记录程序 60 秒就强制结束它）。击杀数只会变多：比上一个大就是一次击杀；一下子多出 max_jump 以上、或者紧接着下一块读到的比它小，当作读错不标",
+  "_说明_kills": "找击杀和助攻（match_recording.py；助攻 2026-11-20 加的，做法一样：看握手图标右边的助攻数）：对局中先找右上角击杀那一行的骷髅图标（hud.kill_cell，只比外观），只看它右边那个数字：亮度到 level 的白字和上一块存下的比，变了 change（比例）以上才存下这一行（hud.kp_snip，每块约 40 KB），一局最多 max_snips 块。2026-11-20 那局录像：整个击杀那一行背后是半透明的底，跟着画面一直变（几乎每帧都算变了），只看数字以后整局只存了 1 块，正是击杀数 0 → 1 那一刻（155.1 秒）。回到大厅后每截一张读 read_seconds 秒（至少一块，hud.read_kp，用识别引擎，每块约 0.01 秒；读完一局接着读下一局；2026-12-01 以前每张只读 2 块，一局打完不回大厅、直接排下一局的玩家读不完，反馈版 #35、#43）。停止记录时（游戏关了）最多读 close_seconds 秒，读不完的存到数据文件夹的 recording_pending，下次记录时回到大厅接着读、接着剪高光（托盘等记录程序 100 秒就强制结束它——只在关游戏、暂停时是这样；点退出、一键更新走 Recorder.quit()，那边只等 60 秒）。击杀数只会变多：比上一个大就是一次击杀；一下子多出 max_jump 以上、或者紧接着下一块读到的比它小，当作读错不标",
 
   "audio": true,
   "_说明_audio": "录声音（process_audio.py）。设置页两档（2026-11-21 用户定的）：只录 Apex 这个程序的声音（默认）/ 电脑上所有的声音（系统内录：游戏、语音软件里的队友、音乐都在里面）；麦克风另开（默认关）",

@@ -244,9 +244,9 @@
           </span>
           <span class="rec-clip-body">
             <span class="rec-clip-name">{{ c.clip.name }}</span>
-            <span class="rec-clip-range num">{{ c.clip.range }}</span>
+            <span class="rec-clip-range num" aria-hidden="true">{{ c.clip.range }} · {{ c.size_text }}</span>
             <span class="rec-clip-icons" aria-hidden="true">{% for css in c.clip.kinds %}<span class="{{ css }}">{{ ev_icon(css, 14) }}</span>{% endfor %}</span>
-            <span class="sr-only">，整局的 {{ c.clip.range }}，{{ c.clock }}，有{{ c.events | map(attribute='label') | unique | join('、') }}</span>
+            <span class="sr-only">，整局的 {{ c.clip.range }}，{{ c.clock }}，{{ c.size_text }}，有{{ c.events | map(attribute='label') | unique | join('、') }}</span>
           </span>
         </a>
       </li>

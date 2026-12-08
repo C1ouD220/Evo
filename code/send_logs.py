@@ -25,6 +25,7 @@ import ctypes
 import io
 import json
 import logging
+import os
 import platform
 import re
 import subprocess
@@ -72,9 +73,31 @@ class SendError(Exception):
 
 # ---------- 打包 ----------
 
+def _user_names():
+    """这台电脑上可能出现在路径里的 Windows 用户名。"""
+    names = {os.environ.get("USERNAME") or ""}
+    try:
+        names.add(Path.home().name)
+    except (OSError, RuntimeError):
+        pass
+    return {name for name in names if len(name) >= 2}
+
+
 def mask_user(text):
-    """把路径里的 Windows 用户名换成 ***。"""
-    return USER_DIR.sub(r"\1***", text)
+    """把路径里的 Windows 用户名换成 ***。
+
+    以前只认 `C:\\Users\\<名>` 这种写法。可 Evo 的数据文件夹默认就在程序旁边——装在 `D:\\张三\\Evo` 的玩家，
+    日志和 info.txt 里到处是真实姓名，就这么原样传上去了；PRIVACY.md 承诺的是"路径里的 Windows 用户名会先
+    换成 ***"。所以除了那种写法，再把本机的用户名换掉（2026-12-06）。
+
+    只替换"夹在路径分隔符之间"的那一段（自动审查的意见）：直接 `str.replace` 的话，用户名要是 `Evo`、`admin`
+    这种常见词，会把日志里所有含这个词的文字一起换成 ***，反而没法排查问题。
+    用户名在路径末尾也要换（"打开 D:\\张三 失败"）：后面是分隔符、结尾，或者名字里不会有的字（空格、引号、标点）。"""
+    masked = USER_DIR.sub(r"\1***", text)
+    for name in _user_names():
+        segment = re.compile(r"(?<=[\\/])" + re.escape(name) + r"(?=[\\/]|$|[^\w.~-])", re.IGNORECASE)
+        masked = segment.sub("***", masked)
+    return masked
 
 
 def log_files(log_dir=None):

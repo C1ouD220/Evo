@@ -1,0 +1,84 @@
+# Evo 国内备案线路（2026-12-05 用户定的，做法见 docs/底座.md「国内备案线路」）
+#
+# 阿里云杭州的轻量服务器（121.40.54.208，Ubuntu 24.04）上的 Caddy。有的国内网络（福州联通家宽、一些校园网）
+# 按域名把 evotracker.cn 和香港备用线路的 cnevo.cn 都拦了；这台在国内、域名 evonote.cn 备了案，
+# Evo 前两条都连不上时改连 *.evonote.cn，这里转出去：先转 Cloudflare（evotracker.cn），连不上才转香港（cnevo.cn）。
+# - 备案的网站名「游戏对局笔记」，报的是"不提供交互服务"（用户定的：玩家自己写字、别人看得到的功能前期不走这条线路）。
+#   所以只转 account、pool、stats、dl 四个子域名（组队大厅、方案分享不转），并且：
+#   - account：不转改昵称（POST /v1/me，昵称别人看得到）
+#   - stats：不转反馈版（/v1/feedback…）
+#   - dl：只转 Evo 读的几个小文件，安装包、补丁包不走这里（和香港一样）
+# - evonote.cn 是给人看的首页（静态网页，页脚有备案号），文件在服务器的 /var/www/evonote；www 跳到它
+# - 每个请求带上玩家的真实 IP（X-Evo-Client-IP）和口令（X-Evo-Relay），和香港那台同一个口令
+#   （/etc/caddy/relay.env，systemd 用 server/relay/relay.conf 读进来）。转香港时香港那台会把 X-Evo-Client-IP
+#   换成这台的 IP（香港还没设成信任这台），这时经这里转香港的玩家按同一个 IP 限速
+# - 香港那台带宽小（12-05 实测约 1 Mbit/s），只当备用；素材池传图香港自己不转（回 503）
+# - 备案号下来以前不能对外开（阿里云会拦）：不加解析、防火墙不开 80/443，只在服务器本机试（try_local.sh）
+# - 不记每个请求，只记出错（Caddy 默认把 Authorization、Cookie 打码）
+#
+# 部署、上线前怎么试：server/relay-cn/README.md
+{
+	log default {
+		output stderr
+		level ERROR
+	}
+}
+
+# 先转 Cloudflare（args[0]），连不上才转香港（args[1]）：连接、握手失败的请求马上改转香港，之后 30 秒都先转香港。
+# 已经发出去的请求出错时只有 GET 会再试；Cloudflare 回的出错（4xx、5xx）照原样回给 Evo，不改转香港
+(relay) {
+	reverse_proxy {args[0]} {args[1]} {
+		lb_policy first
+		lb_try_duration 10s
+		fail_duration 30s
+		header_up Host {upstream_hostport}
+		header_up X-Evo-Client-IP {remote_host}
+		header_up X-Evo-Relay {env.EVO_RELAY_SECRET}
+		header_up -X-Forwarded-For
+		header_up -X-Forwarded-Host
+		header_up -X-Forwarded-Proto
+	}
+}
+
+account.evonote.cn {
+	# 改昵称不转（见上面）：Evo 不会让它走这条线路，这里再挡一道
+	@nickname {
+		method POST
+		path /v1/me
+	}
+	respond @nickname `{"ok":false,"error":"not_on_this_line"}` 404
+	import relay https://account.evotracker.cn https://account.cnevo.cn
+}
+
+pool.evonote.cn {
+	# 素材池（传图也转：先转 Cloudflare；改转香港时香港那台自己回 503，Evo 下一轮再传）
+	import relay https://pool.evotracker.cn https://pool.cnevo.cn
+}
+
+stats.evonote.cn {
+	# 地图轮换、全体玩家、猎杀线、训练赛积分、发送日志、匿名统计；反馈版不转（见上面）
+	@feedback path /v1/feedback /v1/feedback/*
+	respond @feedback `{"ok":false,"error":"not_on_this_line"}` 404
+	import relay https://stats.evotracker.cn https://stats.cnevo.cn
+}
+
+dl.evonote.cn {
+	# 公告、检查更新、赛程（和测试用的赛程）、收支公示、队徽、赞助位（和香港那台一样）
+	@public path /notice.json /latest.json /esports.json /esports_test.json /finance.json /esports/logos/* /promo/*
+	handle @public {
+		import relay https://dl.evotracker.cn https://dl.cnevo.cn
+	}
+	handle {
+		respond 404
+	}
+}
+
+evonote.cn {
+	encode zstd gzip
+	root * /var/www/evonote
+	file_server
+}
+
+www.evonote.cn {
+	redir https://evonote.cn{uri} permanent
+}

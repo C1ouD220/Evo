@@ -85,6 +85,7 @@ p { margin: 0; }
 .badge-admin { border-color: var(--danger-border); color: var(--accent); }
 .badge-editor { border-color: var(--info-border); color: var(--info-text); }
 .badge-soon { border-style: dashed; }
+.badge-warn { border-color: var(--warn-border); color: var(--warn-text); }
 
 .note { border-radius: 8px; padding: 12px 16px; border: 1px solid; }
 .note-ok { background: var(--ok-bg); border-color: var(--ok-border); color: var(--ok-text); }
@@ -109,6 +110,23 @@ legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
 .copy-row { display: flex; gap: 8px; }
 .copy-row .input { flex: 1; min-width: 0; }
 .hints { margin: 0; padding-left: 20px; color: var(--muted); font-size: 14px; display: flex; flex-direction: column; gap: 4px; }
+.field-error { font-weight: 400; font-size: 14px; color: var(--bad); }
+.input[aria-invalid="true"] { border-color: var(--bad); }
+textarea.input { resize: vertical; line-height: 1.5; }
+
+/* 「公告」页（pages_notices.js）：预览照 Evo 公告卡片里一条公告的样子（普通的浅底，重要的黄色，前面写"重要公告"） */
+.nt-item { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--inset); }
+.nt-item.is-important { background: var(--warn-bg); border-color: var(--warn-border); }
+.nt-top { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.nt-tag { font-weight: 700; color: var(--muted); }
+.is-important .nt-tag { color: var(--warn-text); }
+.nt-new { padding: 0 6px; border-radius: 4px; background: var(--info-bg); color: var(--info-text); font-size: 12px; font-weight: 600; }
+.nt-date { margin-left: auto; color: var(--muted); }
+.nt-text { overflow-wrap: anywhere; white-space: pre-wrap; }
+.nt-link { color: var(--info-text); font-size: 14px; }
+.nt-foot { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--row-border); }
+.nt-errors { margin: 0; padding-left: 20px; }
+.nt-errors a { color: inherit; }
 
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
 .tile { display: flex; flex-direction: column; gap: 6px; padding: 16px; border: 1px solid var(--border); border-radius: 10px;
@@ -424,6 +442,13 @@ function showVizTip(event) {
 document.addEventListener("pointermove", showVizTip);
 document.addEventListener("pointerdown", showVizTip);
 document.addEventListener("scroll", () => { if (vizTip) vizTip.hidden = true; }, { passive: true });
+// 公告正文的字数（「公告」页）：照服务器的算法，换行、连着的空格算一个空格，表情算一个字
+document.addEventListener("input", (event) => {
+  const box = event.target;
+  if (!box.matches || !box.matches("textarea[data-count]")) return;
+  const out = document.getElementById(box.dataset.count);
+  if (out) out.textContent = Array.from(box.value.trim().split(/\\s+/).join(" ")).length + " / " + box.dataset.max;
+});
 document.addEventListener("focusin", (event) => {
   if (event.target.matches && event.target.matches("input[readonly]")) event.target.select();
 });
@@ -491,7 +516,7 @@ export function layout({ title, me = null, current = "", body, narrow = false, b
   const link = (href, key, text) => `<a href="${href}"${current === key ? ' aria-current="page"' : ""}>${text}</a>`;
   const nav = me ? `<nav class="nav" aria-label="主导航">
       ${link("/", "home", "首页")}${link("/stats", "stats", "数据")}${link("/feedback", "feedback", "反馈")}${link("/presets", "presets", "方案")}${link("/tips", "tips", "网友启动项")}${link("/players", "players", "选手库")}${link("/events", "events", "赛程")}${link("/publish", "publish", "发布")}${link("/pros", "pros", "资料")}
-      ${me.role === "admin" ? link("/pool", "pool", "素材") + link("/members", "members", "成员") : ""}
+      ${me.role === "admin" ? link("/notices", "notices", "公告") + link("/pool", "pool", "素材") + link("/members", "members", "成员") : ""}
     </nav>
     <div class="me"><span class="me-name" title="${escape(me.name)}">${escape(me.name)}</span>${roleBadge(me.role)}
       <form method="post" action="/logout"><button class="btn btn-quiet" type="submit">退出</button></form></div>` : "";

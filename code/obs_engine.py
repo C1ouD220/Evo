@@ -44,6 +44,7 @@ import obs_control
 import paths
 import process_info
 import recorder
+import system_load
 
 DIR_ENV = "EVO_OBS_DIR"  # 精简版 OBS 的文件夹（不设时找 Evo\obs、dist\obs）
 PROFILE = COLLECTION = "Evo"
@@ -86,7 +87,7 @@ VENDOR_FAMILY = {0x10DE: "nvenc", 0x1002: "amf", 0x8086: "qsv"}
 # （rtmp-services 的推流平台列表、win-capture 的游戏采集兼容名单，2026-11-30 实测会连 OBS 官网）一下就失败，录像用不着网
 NO_NETWORK_PROXY = "http://127.0.0.1:9"
 PROXY_VARS = ("http_proxy", "https_proxy", "all_proxy", "no_proxy")
-NORMAL_PRIORITY_CLASS, CREATE_NEW_PROCESS_GROUP = 0x20, 0x200
+NORMAL_PRIORITY_CLASS, CREATE_NEW_PROCESS_GROUP = 0x20, 0x200  # 内置 OBS 用"正常"：降到"低于正常"本机实测过不行（launch）
 TRACK_NAMES = recorder.TRACK_TITLES  # 每条音轨的名字（和 Evo 自己录的一样）
 
 _user32 = ctypes.windll.user32
@@ -191,11 +192,27 @@ def pick_encoder(rules, codec, available, gpu=None, prefer=None):
     return codec, None
 
 
-def encoder_settings(rules, encoder, kbps):
+def encoder_settings(rules, encoder, kbps, quality=None):
     """recordEncoder.json 的内容：照 0.7.6 以前 Evo 自己录时给 ffmpeg 的（平均码率、最高 1.5 倍、每 2 秒一个
-    关键帧、B 帧按厂家），再加上 config 的 obs_encoder_settings（码率控制方式、预设）。"""
+    关键帧、B 帧按厂家），再加上 config 的 obs_encoder_settings 与按画质档位覆盖的 obs_encoder_quality_overrides。"""
     kind = family(encoder)
-    out = dict(rules.get("obs_encoder_settings", {}).get(kind, {}))
+    base = rules.get("obs_encoder_settings", {}).get(kind, {})
+    override = rules.get("obs_encoder_quality_overrides", {}).get(kind, {}).get(quality) if quality else None
+    configured = {**base, **(override if isinstance(override, dict) else {})}
+    out = dict(configured)
+    if kind == "nvenc":
+        # OBS 33 的 N 卡插件（obs_nvenc_*_tex）读 preset 和 adaptive_quantization；
+        # preset2 / psycho_aq 是旧插件（jim_nvenc）的键，保留兼容但新键优先。
+        preset = configured.get("preset") or configured.get("preset2")
+        if preset:
+            out["preset"] = preset
+        if isinstance(configured.get("lookahead"), bool):
+            out["lookahead"] = configured["lookahead"]
+        aq = configured.get("adaptive_quantization")
+        if not isinstance(aq, bool):
+            aq = configured.get("psycho_aq")
+        if isinstance(aq, bool):
+            out["adaptive_quantization"] = aq
     out.update({"bitrate": int(kbps), "max_bitrate": int(kbps * 1.5), "keyint_sec": int(rules.get("keyframe_seconds", 2)),
                 "bf": int(rules.get("b_frames", {}).get(kind, 0))})
     return out
@@ -392,7 +409,7 @@ class DEVMODEW(ctypes.Structure):
 
 def primary_monitor():
     """主显示器：(OBS 显示器采集用的编号（设备接口名，"\\\\?\\DISPLAY#…"）, 宽, 高)，按真实像素。找不到返回 (None, None, None)。
-    Evo 只截主显示器（Apex 开在副屏上记不到），录像也录主显示器。"""
+    Evo 只截主显示器（Apex 开在副屏上记不到）；录像录整个屏幕时录游戏所在的那块（monitor_device），找不到游戏窗口才录主显示器。"""
     adapter = DISPLAY_DEVICEW()
     adapter.cb = ctypes.sizeof(adapter)
     i = 0
@@ -411,6 +428,32 @@ def primary_monitor():
             return monitor.DeviceID or None, width, height
         return None, width, height
     return None, None, None
+
+
+def monitor_device(hmonitor):
+    """这块显示器（HMONITOR）：和 primary_monitor 一样返回 (OBS 显示器采集用的编号, 宽, 高)，按真实像素。
+    录整个屏幕时录游戏所在的那块（Apex 开在副屏上不能录成主屏）。读不到返回 (None, None, None)，调用的改录主显示器。"""
+    if not hmonitor:
+        return None, None, None
+    try:
+        user32 = ctypes.WinDLL("user32")  # 自己加载一份，设参数类型不影响别人（同 screen_luid）
+        user32.GetMonitorInfoW.argtypes = [wt.HMONITOR, ctypes.c_void_p]
+        info = MONITORINFOEXW()
+        info.cbSize = ctypes.sizeof(info)
+        if not user32.GetMonitorInfoW(wt.HMONITOR(hmonitor), ctypes.byref(info)):
+            return None, None, None
+        mode = DEVMODEW()
+        mode.dmSize = ctypes.sizeof(DEVMODEW) - 64
+        width = height = None
+        if user32.EnumDisplaySettingsW(info.szDevice, -1, ctypes.byref(mode)):  # ENUM_CURRENT_SETTINGS
+            width, height = mode.dmPelsWidth, mode.dmPelsHeight
+        monitor = DISPLAY_DEVICEW()
+        monitor.cb = ctypes.sizeof(monitor)
+        if user32.EnumDisplayDevicesW(info.szDevice, 0, ctypes.byref(monitor), 1):  # EDD_GET_DEVICE_INTERFACE_NAME
+            return monitor.DeviceID or None, width, height
+        return None, width, height
+    except (OSError, ctypes.ArgumentError, ValueError):
+        return None, None, None
 
 
 class DXGI_OUTPUT_DESC(ctypes.Structure):
@@ -437,7 +480,7 @@ def _release(obj):
 
 
 def adapters():
-    """DXGI 列出来的显卡 [(编号, 名字, [接着的显示器 HMONITOR], 厂家编号 VendorId, LUID, 型号编号 DeviceId)]，
+    """DXGI 列出来的显卡 [(编号, 名字, [接着的显示器 HMONITOR], 厂家编号 VendorId, LUID, 型号编号 DeviceId, 专用显存字节)]，
     做法和 OBS 一样（CreateDXGIFactory1 + EnumAdapters1；软件模拟的也在里面，编号不跳）。出错返回 []。
     注意：顺序是 Evo 这个进程看到的。双显卡的电脑上每个进程看到的顺序跟着它在 Windows 图形设置里的选择变，
     接着屏幕的显示器也可能列在独显下面（反馈版 #117：OBS 那边第 0 块是 N 卡，两块显示器都列在 N 卡下面，
@@ -484,7 +527,8 @@ def adapters():
                 pass
             finally:
                 _release(adapter)
-            out.append((index, desc.Description, monitors, desc.VendorId, desc.AdapterLuid, desc.DeviceId))
+            out.append((index, desc.Description, monitors, desc.VendorId, desc.AdapterLuid, desc.DeviceId,
+                        desc.DedicatedVideoMemory))
             index += 1
     finally:
         _release(factory)
@@ -1024,7 +1068,7 @@ def make_plan(rules, options, encoder, capture, rec_dir):
         sources.append({**one[1], "mixers": 1})
     names = {i: TRACK_NAMES.get(t, t) for i, t in enumerate(tracks, 1)}
     return {"canvas": canvas, "output": canvas, "fps": options.fps, "encoder": encoder, "adapter": capture.get("adapter"),
-            "encoder_settings": encoder_settings(rules, encoder, bps / 1000), "rec_dir": rec_dir,
+            "encoder_settings": encoder_settings(rules, encoder, bps / 1000, quality=options.quality), "rec_dir": rec_dir,
             "tracks": (1 << max(1, len(tracks))) - 1, "track_names": names, "sources": sources,
             "bitrate": bps, "audio_tracks": tracks}
 
@@ -1062,7 +1106,9 @@ def focus_text(status):
 
 def launch(obs_dir, pipe=None, game_window=None):
     """隐藏启动精简版 OBS（没有窗口：托盘图标关着、启动时让 Windows 藏起来，2026-11-30 实测）。pipe：控制插件开的命名管道
-    的名字（不给就不开，探编码器时）。优先级"正常"（记录程序是"低于正常"，子进程默认跟着低，会掉帧）；
+    的名字（不给就不开，探编码器时）。优先级"正常"（记录程序是"低于正常"，子进程默认跟着低）：2026-12-07 本机实测过降到
+    "低于正常"（用户想让游戏优先）：CPU 占满时录像大半帧卡住、像幻灯片，游戏那边量不出变化；从启动就低的话 N 卡插件的检测
+    还会超时、录不了（数据见 docs/录像.md"一局怎么录"第 5 步）；
     放进作业对象：Evo 崩了、被结束，OBS 也跟着退。"""
     exe = exe_path(obs_dir)
     info = subprocess.STARTUPINFO()
@@ -1275,7 +1321,17 @@ class EmbeddedRecording(obs_control.ObsRecording):
         if self.capture_mode == "window":
             self._check_window()
         self.log(self.start_text(self.plan["fps"]))
+        threading.Thread(target=self._log_load, name="开录时的内存、显存", daemon=True).start()  # 第一次读约 0.5 秒，不拖开录
         self._note_focus(status)
+
+    def _log_load(self):
+        """开录时电脑还剩多少内存、显存用了多少（system_load；查"开了录像游戏卡"用，读不到的项不写）。"""
+        try:
+            load = system_load.snapshot_text()
+        except Exception:  # noqa: BLE001  只是写日志，出错不管
+            return
+        if load:
+            self.log(f"录像：开录时电脑：{load}")
 
     def _choose(self, found, capture):
         """挑编码器（self.encoder）：按 OBS 用的那块显卡（capture 的 gpu、prefer，见 obs_gpu）。这台电脑编不了设置里选的
@@ -1394,26 +1450,32 @@ class EmbeddedRecording(obs_control.ObsRecording):
         return m.group(1) if m else ""
 
     def _capture(self, apex_pid):
-        """抓哪里：Apex 的窗口（窗口采集）；Windows 10（有黄框）、找不到窗口时录主显示器（显示器采集）。"""
-        monitor_id, mw, mh = primary_monitor()
-        hwnd = recorder.find_window(apex_pid) if self.options.source == "window" else None
-        spec = None
+        """抓哪里：默认只抓游戏窗口（窗口采集，2026-11-20 用户定的；Windows 10 有黄框、找不到窗口时改录整个屏幕）；
+        设置里选了录整个屏幕时用显示器采集（桌面复制）。录整个屏幕录的是游戏所在的那块显示器，找不到游戏窗口才录主显示器。
+        无论哪种抓法，只要找得到窗口都带上 spec：录整个屏幕时「只录 Apex 的声音」也要认这个窗口。"""
+        hwnd = recorder.find_window(apex_pid)
+        spec = game = None
         if hwnd:
             title, cls, w, h = window_info(hwnd)
             spec = window_spec(title, cls, self.find_pid_name(apex_pid) or "")  # 声音只录 Apex 时也要认这个窗口
+            game = monitor_of(hwnd)
+        place = monitor_device(game) if game else (None, None, None)
+        if place[0]:  # 游戏所在的那块显示器
+            screen, (monitor_id, mw, mh) = game, place
+        else:
+            screen, (monitor_id, mw, mh) = monitor_of(None), primary_monitor()
+        if hwnd and self.options.source == "window":
             if recorder.window_capture_has_border():
-                self.log("录像：Windows 10 只抓游戏窗口时屏幕上会有一圈黄框（系统画的，关不掉），改录整个主显示器")
+                self.log("录像：Windows 10 只抓游戏窗口时屏幕上会有一圈黄框（系统画的，关不掉），改录整个屏幕")
             elif w > 0 and h > 0:
-                monitor = monitor_of(hwnd)
-                return {"mode": "window", "spec": spec, "size": (w, h), "monitor_id": monitor_id, "hmonitor": monitor,
-                        **obs_gpu(self.obs_dir, monitor)}
+                return {"mode": "window", "spec": spec, "size": (w, h), "monitor_id": monitor_id, "hmonitor": game,
+                        **obs_gpu(self.obs_dir, game)}
             else:
-                self.log("录像：游戏窗口现在没有大小（最小化了？），改录整个主显示器")
+                self.log("录像：游戏窗口现在没有大小（最小化了？），改录整个屏幕")
         elif self.options.source == "window":
             self.log("录像：找不到游戏的窗口，改录整个主显示器")
-        monitor = monitor_of(None)
         return {"mode": "monitor", "spec": spec, "size": (mw or 1920, mh or 1080), "monitor_id": monitor_id,
-                "hmonitor": monitor, **obs_gpu(self.obs_dir, monitor)}
+                "hmonitor": screen, **obs_gpu(self.obs_dir, screen)}
 
     def _check_window(self):
         """窗口采集出画面了没有（源的宽度不是 0）；等不到换成显示器采集（藏着的那个），录像不要整局黑屏。"""
@@ -1425,12 +1487,12 @@ class EmbeddedRecording(obs_control.ObsRecording):
                 time.sleep(0.25)
             if self._ask(f"swap {COLLECTION} {VIDEO} {FALLBACK}").get("ok"):
                 self.capture_mode = "monitor"
-                self.log("录像：只抓游戏窗口抓不到画面，改录整个主显示器")
+                self.log("录像：只抓游戏窗口抓不到画面，改录整个屏幕")
         except PipeError as e:
             self.log(f"录像：看不出窗口采集有没有画面（{e}），照旧录")
 
     def start_text(self, fps):
-        where = "只抓游戏窗口" if self.capture_mode == "window" else "整个主显示器"
+        where = "只抓游戏窗口" if self.capture_mode == "window" else "整个屏幕"
         bf = self.plan["encoder_settings"].get("bf")
         o = self.options
         device = {"system": f"（{o.audio_device_name or o.audio_device}）" if o.audio_device else "",
@@ -1442,7 +1504,7 @@ class EmbeddedRecording(obs_control.ObsRecording):
 
     def black_hint(self):
         """录出来全黑时日志里接着说的：内置 OBS 用的哪块显卡、录的哪里（排查用），请玩家发日志。"""
-        where = "只抓游戏窗口" if self.capture_mode == "window" else "整个主显示器"
+        where = "只抓游戏窗口" if self.capture_mode == "window" else "整个屏幕"
         gpu = f"内置 OBS 用的显卡是 {self.gpu}，" if self.gpu else ""
         return f"{gpu}录的是{where}。请在 Evo 的反馈里发日志，好查是哪里抓不到画面"
 
