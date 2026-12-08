@@ -376,6 +376,24 @@ def favorite_checks(tmp):
     out["取消收藏后：整局及其高光恢复自动清理，快速剪辑仍保留"] = (
         set(removed) == {full, clip, modern, corrupt, missing, unlinked}
         and all(video.exists() for video in (edit, orphan, standalone_edit)))
+
+    # 收藏没到上限、但放不下新录的一局：新录的照样被删，日志要说清楚（2026-12-08 审 #84）
+    near = tmp / "favorite-near-limit" / "2026-12"
+    near.mkdir(parents=True)
+    kept_a, kept_b, older, newest = (near / f"{name}.mp4" for name in ("收藏一", "收藏二", "旧的", "新录的"))
+    for i, video in enumerate((kept_a, kept_b, older, newest)):
+        video.write_bytes(b"0123456789")
+        os.utime(video, (1_000_000 + i, 1_000_000 + i))
+    with recorder.library_lock(kept_a):
+        recorder.set_favorite(kept_a, True)
+        recorder.set_favorite(kept_b, True)
+    logs = []
+    removed = recorder.enforce_limit(near.parent, 25, log=logs.append)
+    out["收藏没到上限、放不下新录的一局：新录的也删，日志写明删了最新录的，不写成最旧的"] = (
+        removed == [older, newest] and kept_a.exists() and kept_b.exists()
+        and any("连最新录的 新录的.mp4 也删了" in line for line in logs)
+        and not any("删掉最旧的" in line for line in logs)
+        and any("加上新录的一局就超过硬盘上限" in line for line in logs))
     return out
 
 

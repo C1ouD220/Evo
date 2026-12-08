@@ -396,13 +396,16 @@ def page():
     return render_template("recordings.html", items=cards, total=size_text(total), limit=f"{limit:g} GB",
                            enabled=bool(app_settings.get("recording_enabled")),
                            favorites_only=favorites_only, has_recordings=bool(items),
-                           **_protected_space((item["path"] for item in items), limit))
+                           **_protected_space((item["path"] for item in items), limit, one_match_bytes()))
 
 
-def _protected_space(videos, limit):
+def _protected_space(videos, limit, match):
+    """收藏和快速剪辑占了多少。它们清理时不删，所以再加上新录的一局（match，字节）就超过上限时，新录的那局录完会被删：
+    这时就提醒（protected_at_limit），不等收藏和剪辑自己占满上限（2026-12-08 审 #84）。"""
     favorite, protected = recorder.protected_usage(videos)
-    return {"favorite_used": size_text(favorite), "protected_used": size_text(protected),
-            "protected_at_limit": protected > 0 and protected >= limit * 2 ** 30}
+    cap = limit * 2 ** 30
+    return {"favorite_used": size_text(favorite), "protected_used": size_text(protected), "match_size": size_text(match),
+            "protected_at_limit": protected > 0 and protected + match >= cap, "protected_over": protected >= cap}
 
 
 def _favorites_filter():
@@ -753,11 +756,31 @@ def limit_gb():
         return float(DEFAULT_LIMIT_GB)
 
 
+def match_bytes(rate):
+    """按这个码率（bps）录一局（MATCH_MINUTES 分钟）大约多少字节。"""
+    return rate / 8 * MATCH_MINUTES * 60
+
+
+def one_match_bytes(rules=None, native=None):
+    """按设置里现在的画质估一局多大（和设置页"一局约 X"同一个算法）。收藏和快速剪辑再加上这一局就超过上限时，
+    新录的那局录完会马上被清理，录像页、设置页提前提醒（_protected_space）。估不出来时当 0：退回"收藏和剪辑 ≥ 上限"才提醒。"""
+    try:
+        rules = rules or recorder.load_rules()
+        opts = current_options(rules)
+        if native is None:
+            from panel_app import screen_size  # panel_app 导入本文件，放在这里才不会互相导入
+            native = screen_size() or (1920, 1080)
+        width, height = rules["sizes"][opts["size"]] or native
+        return match_bytes(recorder.bitrate(rules, width, height, opts["fps"], opts["codec"], opts["quality"], opts["kbps"]))
+    except (OSError, KeyError, TypeError, ValueError):
+        return 0
+
+
 def estimate(rules, native, size, fps, quality, codec, limit, kbps=None):
     """这样设大约多大：码率、一局（MATCH_MINUTES 分钟）多少 GB、上限能存几局。自定义码率时不管分辨率、帧数、编码格式。"""
     width, height = rules["sizes"][size] or native
     rate = recorder.bitrate(rules, width, height, fps, codec, quality, kbps)
-    per_match = rate / 8 * MATCH_MINUTES * 60
+    per_match = match_bytes(rate)
     keep = int(limit * 2 ** 30 // per_match)
     head = f"按 {rate // 1000} kbps 算" if quality == recorder.CUSTOM else f"按 {width} × {height} 算约 {rate / 1e6:.1f} Mbps"
     return (f"{head}，一局（{MATCH_MINUTES} 分钟）约 {size_text(per_match)}；"
@@ -837,7 +860,7 @@ def settings_view():
     base = folder()
     videos = _videos(base)
     used = sum(v.stat().st_size for v in videos)
-    protected_space = _protected_space(videos, limit)
+    protected_space = _protected_space(videos, limit, one_match_bytes(rules, native))
     note = session.pop(NOTE_KEY, None)
     picked = highlights.choices(settings, rules)
     keep = highlights.keep_rules(settings)

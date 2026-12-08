@@ -420,6 +420,19 @@ def favorite_checks(client, token, base):
         out["录像收藏：筛选时仍显示全部用量，收藏和快速剪辑占满上限时两页都提醒"] = (
             "共 12 MB" in listed and "收藏 7 MB" in listed and "超过从最旧的删起" in listed
             and "收藏和快速剪辑共占 9 MB" in listed and "收藏和快速剪辑共占 9 MB" in settings)
+
+        def near_limit(limit_mb):  # 收藏和剪辑约 9 MB，一局按 2 MB 估
+            with (mock.patch.object(panel_recordings, "limit_gb", return_value=limit_mb / 1024),
+                  mock.patch.object(panel_recordings, "one_match_bytes", return_value=2 * 2 ** 20),
+                  mock.patch.object(panel_recordings, "_ffmpeg", return_value=Path("ffmpeg.exe"))):
+                return (text(client.get("/recordings").get_data(as_text=True)),
+                        text(client.get("/settings").get_data(as_text=True)))
+        near_list, near_settings = near_limit(10)
+        room_list, room_settings = near_limit(12)
+        out["录像收藏：收藏和剪辑没到上限、但放不下新录的一局时，两页也提醒；放得下时不提醒"] = (
+            all("再录一局（约 2 MB" in page and "就超过上限" in page and "已达到上限" not in page
+                for page in (near_list, near_settings))
+            and "收藏和快速剪辑共占" not in room_list and "收藏和快速剪辑共占" not in room_settings)
         with recorder.library_lock(full):
             busy = client.post("/recordings/delete", data={"v": group, "token": token}, follow_redirects=True)
         out["录像目录锁被占用时，手动删除提示目录可能正忙，录像仍在"] = (

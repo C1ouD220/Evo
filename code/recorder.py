@@ -593,11 +593,16 @@ def enforce_limit(out_dir, max_bytes, log=print):
     if stuck:  # 合成一行：整个文件夹都删不掉时（比如没有权限）不至于每局刷几十行
         more = " 等" if len(stuck) > 2 else ""
         log(f"录像：{len(stuck)} 个删不掉（录像目录可能正忙，或文件正在播放），跳过、下次再删：{'；'.join(stuck[:2])}{more}")
+    # 清理在每局录完后跑：最新的那个就是刚录完的这一局（或它的高光）。收藏和剪辑快占满上限时连它也删，日志要说清楚，
+    # 不能写成"删掉最旧的"（2026-12-08 审 #84：收藏没到上限、差不到一局时，新录的照样被删，玩家看不出来）
+    newest_gone = bool(removed) and videos[-1] in removed
     if removed:
-        log(f"录像：超过上限 {max_bytes / 2 ** 30:.0f} GB，删掉最旧的 {len(removed)} 个")
+        log(f"录像：超过上限 {max_bytes / 2 ** 30:.0f} GB，" + (
+            f"删掉 {len(removed)} 个，连最新录的 {videos[-1].name} 也删了" if newest_gone else f"删掉最旧的 {len(removed)} 个"))
     if unreadable:
         log(f"录像：{len(unreadable)} 个录像的 .json 读不到或归属不正确，按文件名检查收藏和剪辑：{'；'.join(unreadable[:2])}")
-    if protected and protected >= max_bytes:
-        log(f"录像：收藏和快速剪辑共 {protected / 2 ** 30:.1f} GB，已达到硬盘上限，"
-            "新录的未收藏录像可能被清理。可调大上限或取消部分收藏。")
+    if protected and (protected >= max_bytes or newest_gone):
+        log(f"录像：收藏和快速剪辑共 {protected / 2 ** 30:.1f} GB，"
+            + ("已达到硬盘上限" if protected >= max_bytes else "加上新录的一局就超过硬盘上限")
+            + "，新录的未收藏录像可能被清理。可调大上限或取消部分收藏。")
     return removed
