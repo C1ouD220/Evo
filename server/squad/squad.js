@@ -44,6 +44,7 @@
 // 测试：node server/squad/test.mjs（不用 wrangler、不联网）
 
 import { clientIp, rateKey } from "../relay/client_ip.js";
+import { readCappedText } from "../relay/body.js";  // 请求体带上限地流式读（2026-12-06）
 import { blocked, cleanText } from "../stats/feedback.js";
 import { LEGENDS } from "./legends.js";
 
@@ -81,6 +82,10 @@ export const SHOW_MIN = 3;               // 被评满 3 次才给平均颜色，
 export const MAX_IN = 5;                 // 一个人最多同时在几辆车上（包括自己建的）
 export const MAX_OWNED = 3;              // 自己建的、还在等人的车最多几辆
 export const MAX_PENDING = 5;            // 最多几个申请在等
+// 同一辆车同时挂着的申请最多几条（2026-12-06）：以前只限"每个人挂几个"，不限"一辆车挂几个"——
+// 一个人换 43 位随机钥匙就是新玩家，1000 个钥匙各申请一次，车主的 /v1/me 就被灌成 187 KB / 1000 条，
+// 而且真实的"发车了"通知会被挤到 1000 条消息之后（客户端一次只取 100 条）
+export const MAX_PENDING_PER_CAR = 50;
 export const KEEP_MS = 30 * DAY;         // 结束的车、消息留 30 天
 export const MAIL_PER_DAY = 20;          // 一个人一天最多收几封组队邮件
 export const CACHE_SECONDS = 10;
@@ -104,8 +109,10 @@ export function reply(body, status = 200, headers = {}) {
 const fail = (error, status = 400, extra = {}) => reply({ ok: false, error, ...extra }, status);
 
 async function readJson(request) {
-  const text = await request.text();
-  if (text.length > MAX_JSON) return null;
+  // 带上限地流式读（server/relay/body.js）：以前是 `await request.text()` 再比长度，
+  // 一个 100 MB 的 body 会先被整个读进内存才被拒（2026-12-06）
+  const text = await readCappedText(request, MAX_JSON);
+  if (text === null) return null;
   if (!text) return {};
   try {
     const body = JSON.parse(text);
@@ -565,10 +572,16 @@ async function joinCar(env, request, who, me, id, now) {
   if (car.join_mode === "apply") {
     if (state.pending.some((c) => c.id === id)) return fail("already_applied", 409);
     if (state.pending.length >= MAX_PENDING) return fail("too_many_pending", 409, { max: MAX_PENDING });
+    const queued = (await env.DB.prepare("SELECT COUNT(*) AS n FROM applications WHERE car_id = ? AND state = 'pending'")
+      .bind(id).first()).n;
+    // 车上的申请满了回 full（409），和"座位满了"同一个码（2026-12-06 返工，PR #68 维护者意见）：
+    // 原来回 too_many_pending，Evo 前端把两种原因都显示成「最多同时申请 5 辆车，先撤回一个」，
+    // 玩家撤回自己的申请也没用（真正的原因是车满了）。回 full 前端就显示现成的「车已经满了」，不用加新文案。
+    if (queued >= MAX_PENDING_PER_CAR) return fail("full", 409);
     const app = await env.DB.prepare(
       "INSERT INTO applications (car_id, player, at, positions, identities, oopz, card, mail) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
     ).bind(id, who.player, now, seat.positions, seat.identities, seat.oopz, seat.card, seat.mail).first();
-    const pending = (await env.DB.prepare("SELECT COUNT(*) AS n FROM applications WHERE car_id = ? AND state = 'pending'").bind(id).first()).n;
+    const pending = queued + 1;
     await notify(env, [car.owner], "applied", car, { application: app.id, pending }, now);
     const owner = await env.DB.prepare("SELECT mail FROM members WHERE car_id = ? AND player = ?").bind(id, car.owner).first();
     if (owner?.mail) await mail(env, car.owner, "applied", car, { pending }, now);

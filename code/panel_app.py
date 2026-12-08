@@ -511,7 +511,6 @@ def template_globals():
         "account_view": account_view(),
         # 侧边栏的账户块和菜单（_side.html）：登录了的 Evo 账户和头像（panel_account.me_view；不联网）
         "me": panel_account.me_view(),
-        "login_prompt": panel_account.login_prompt(),  # 没登录时提示登录（账户菜单里能关，设置页"常规"里能开）
         # 侧边栏的铃铛（消息中心，2026-12-05）：没读的消息有几条（只读本机文件，还没有消息时是 0）
         "unread_messages": messages.unread(),
         # 侧边栏下面的「Evo 占用」（_usage.html，每一页都有）、总览页的「赛季倒计时」（_season_countdown.html）：用到时才算

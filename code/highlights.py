@@ -46,20 +46,17 @@ KEEP_EVENTS = ("champion", "kill", "knock", "assist")
 KEEP_LABELS = {"champion": "吃鸡（冠军）", "kill": "有击杀", "knock": "有击倒", "assist": "有助攻"}
 KEEP_MIN_KILLS_RANGE = (1, 20)
 KEEP_DEFAULT_EVENTS = ("champion", "kill")
-NAMES = {  # 片段的名字、日志里写的
-    "kill": "击杀", "knock": "击倒", "assist_knock": "助攻击倒", "assist": "助攻", "champion": "冠军",
-    "knocked": "倒地", "revived": "被扶起", "respawned": "被复活", "dead": "成盒",
-}
+NAMES = recorder.CLIP_NAMES
 # 一段里有好几个事件时按哪个起名：越靠前越要紧（和录像页时间轴上合成一个的标记画哪个图标一样）
 PRIORITY = ("champion", "kill", "dead", "respawned", "knocked", "revived", "knock", "assist_knock", "assist")
 # 切的时候 -ss 正好写关键帧的时刻（精确到微秒）：晚一点点（试过晚 0.0005 秒）那个关键帧在片段里就落在 0 之前，
 # 播放器不显示它，片段从下一帧开始（2026-11-21 试的）；早一点点没关系（ffmpeg 按解码时刻找，关键帧的解码时刻还要早几帧）
 EDIT_KIND = recorder.KEEP_KIND  # 快速剪辑存的视频：.json 里 highlight.kind 是它（不自动删，recorder.enforce_limit 认这个）
-EDIT_NAME = "剪辑"  # 名字：整局的名字 + "_剪辑1"、"_剪辑2"……
+EDIT_NAME = recorder.EDIT_NAME
 EDIT_MAX_PIECES = 30  # 一个剪辑最多几段
 EDIT_MIN_SECONDS = 0.5  # 每段至少多长（页面上也按这个挡）
-HIGHLIGHT_DIR = "highlights"  # 自动剪的片段放哪：录像根目录下、和按月份分的文件夹同级（2026-12-06 用户定的）
-MONTH_DIR = re.compile(r"\d{4}-\d{2}")  # 整局录像放在"年-月"文件夹里（obs_control、obs_engine 起名字时定的）
+HIGHLIGHT_DIR = recorder.HIGHLIGHT_DIR
+MONTH_DIR = recorder.MONTH_DIR
 
 
 class HighlightError(Exception):
@@ -153,17 +150,18 @@ def matches_keep(events, rules):
 
 def prune_unmatched(video, rules, log=print):
     """整局模式开启了保留条件时：读 .json 里的事件，满足任一条件保留（返回 True），否则删掉整局 MP4 及旁边的 .json、.jpg
-    （返回 False）。读不到 .json（如未完成录像）时不删。"""
+    （返回 False）。读不到 .json（如未完成录像）或已收藏时不删。"""
     if not rules or not rules.get("enabled"):
         return True
     video = Path(video)
     meta = read_meta(video)
-    if meta is None or is_clip(meta):
+    if not isinstance(meta, dict) or is_clip(meta):
         return True
     if matches_keep(meta.get("events") or [], rules):
         return True
     try:
-        _remove(video)
+        if not _remove(video):
+            return True
     except OSError as e:
         log(f"录像：这一局没满足保留条件（{describe_keep(rules)}），整局删不掉（{e}），留着")
         return True
@@ -179,7 +177,8 @@ def plan(events, duration, picked, keyframes=None):
     windows = []
     for e in events:
         c, t = picked.get(e.get("kind")), e.get("t")
-        if not c or not c.get("on") or isinstance(t, bool) or not isinstance(t, (int, float)):
+        # NaN（JSON 里可以写 NaN 字面量）不挡的话 max/min 会把它落成整段，整局都算成一次"击杀"
+        if not c or not c.get("on") or isinstance(t, bool) or not isinstance(t, (int, float)) or not math.isfinite(t):
             continue
         start, end = max(0.0, t - c["before"]), min(float(duration), t + c["after"])
         if keyframes:
@@ -355,12 +354,18 @@ def read_meta(video):
 
 
 def is_clip(meta):
-    return isinstance((meta or {}).get("highlight"), dict)
+    return isinstance(meta, dict) and isinstance(meta.get("highlight"), dict)
 
 
 def is_edit(meta):
     """快速剪辑存的（玩家自己剪的），不是自动剪的高光。"""
     return is_clip(meta) and meta["highlight"].get("kind") == EDIT_KIND
+
+
+def _sort_number(value):
+    """排序用：不是数（外面的、改坏的 .json 里写成 "0.5"、true、null）都当 0。
+    以前直接拿 from / index 比较，字符串和数字一比就抛 TypeError，录像播放页和保存高光都会 500。"""
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else 0
 
 
 def root(video):
@@ -384,13 +389,30 @@ def existing(video, edits=True):
     两处都找：整局旁边（2026-12-06 以前的片段）和「highlights」文件夹里（新的片段；整局删了也找得到）。"""
     video = Path(video)
     found = []
-    for where in dict.fromkeys((video.parent, folder(video))):
-        for clip in where.glob(f"{glob_escape(video.stem)}_*.mp4"):
-            meta = read_meta(clip)
-            if is_clip(meta) and meta["highlight"].get("of") == video.name and (edits or not is_edit(meta)):
-                hl = meta["highlight"]
-                found.append(((1, hl.get("index") or 0) if is_edit(meta) else (0, hl.get("from") or 0), clip.name, clip))
+    for clip in _clip_files(video):
+        meta = read_meta(clip)
+        if is_clip(meta) and recorder.group_path(clip, meta) == video and (edits or not is_edit(meta)):
+            hl = meta["highlight"]
+            key = (1, _sort_number(hl.get("index"))) if is_edit(meta) else (0, _sort_number(hl.get("from")))
+            found.append((key, clip.name, clip))
     return [clip for _, _, clip in sorted(found)]
+
+
+def _clip_files(video):
+    for where in dict.fromkeys((video.parent, folder(video))):
+        if where.resolve() == where.parent.resolve() / where.name:
+            yield from where.glob(f"{glob_escape(video.stem)}_*.mp4")
+
+
+def has_group_clip(video):
+    """清除收藏标记前也检查旁注损坏的片段。手动批量删除仍只用可核实的归属。"""
+    for clip in _clip_files(video):
+        group = recorder.group_path(clip, read_meta(clip))
+        if group == clip:
+            group, _ = recorder.filename_group(clip)
+        if group == video:
+            return True
+    return False
 
 
 def glob_escape(text):
@@ -398,8 +420,13 @@ def glob_escape(text):
 
 
 def _remove(path):
-    for p in (path, path.with_suffix(".json"), path.with_suffix(".jpg")):
-        p.unlink(missing_ok=True)
+    """收尾自动删除整局之前再检查收藏状态，留给面板的响应时间不包含剪高光。"""
+    with recorder.library_lock(path):
+        if recorder.is_favorite(path):
+            return False
+        for p in (path, path.with_suffix(".json"), path.with_suffix(".jpg")):
+            p.unlink(missing_ok=True)
+        return True
 
 
 def save(ffmpeg, video, picked, log=print):
@@ -465,10 +492,9 @@ def save(ffmpeg, video, picked, log=print):
             **{k: meta.get(k) for k in ("options", "encoder", "b_frames", "size", "bitrate", "audio")},
             **({"black": True} if meta.get("black") else {}),  # 整局录出来是黑的（录像页标出来）
         }
+        clip_meta["duration"] = round(recorder.mp4_duration(part) or end - start, 2)
         recorder.write_sidecar(out, clip_meta)
         part.replace(out)  # 先写好 .json 再改名：面板看到这个 MP4 时它已经是一段高光
-        clip_meta["duration"] = round(recorder.mp4_duration(out) or end - start, 2)
-        recorder.write_sidecar(out, clip_meta)
         main = next(e for e in seg["hits"] if e["kind"] == kind)
         recorder.make_thumbnail(ffmpeg, out, min(max(0.0, main["t"] - start - 1), clip_meta["duration"]))
         clips.append(out)
@@ -480,27 +506,22 @@ def save(ffmpeg, video, picked, log=print):
 def keep_only(ffmpeg, video, picked, log=print):
     """录制模式"只录高光"：切出高光以后删掉整局（MP4 和旁边的 .json、.jpg）。一个勾了的事件都没有：整局也删掉
     （2026-12-01 用户改的，反馈版 #43"选了只录高光，还是有几百 MB 的整局录像"；2026-11-21 定的是整局留着）；
-    切不成留着。返回片段的路径。"""
+    切不成或整局已收藏时留着。返回片段的路径。"""
     video = Path(video)
     try:
         clips = save(ffmpeg, video, picked, log)
     except HighlightError as e:
         log(f"录像：剪高光没成（{e}），整局留着")
         return []
-    if not clips:
-        try:
-            _remove(video)
-        except OSError as e:
-            log(f"录像：这一局没有勾了的事件，整局删不掉（{e}），留着")
-            return []
-        log(f"录像：这一局没有勾了的事件，录制模式是只录高光，整局删了（{video.name}）")
-        return []
     try:
-        _remove(video)
+        if not _remove(video):
+            return clips
     except OSError as e:
-        log(f"录像：高光存好了，整局删不掉（{e}），留着")
+        reason = "高光存好了" if clips else "这一局没有勾了的事件"
+        log(f"录像：{reason}，整局删不掉（{e}），留着")
         return clips
-    log(f"录像：只录高光，整局删了（{video.name}）")
+    reason = "只录高光" if clips else "这一局没有勾了的事件，录制模式是只录高光"
+    log(f"录像：{reason}，整局删了（{video.name}）")
     return clips
 
 
@@ -602,10 +623,9 @@ def save_edit(ffmpeg, video, pieces, log=print):
         **{k: meta.get(k) for k in ("options", "encoder", "b_frames", "size", "bitrate", "audio")},
         **({"black": True} if meta.get("black") else {}),
     }
+    clip_meta["duration"] = round(recorder.mp4_duration(part) or at, 2)
     recorder.write_sidecar(out, clip_meta)
     part.replace(out)  # 先写好 .json 再改名：面板看到这个 MP4 时它已经是一个剪辑
-    clip_meta["duration"] = round(recorder.mp4_duration(out) or at, 2)
-    recorder.write_sidecar(out, clip_meta)
     recorder.make_thumbnail(ffmpeg, out, min(recorder.thumbnail_time(sorted(mapped, key=lambda e: e["t"]), clip_meta["duration"]),
                                              max(0.0, clip_meta["duration"] - 0.1)))
     log(f"录像：剪好了 {out.name}（{len(cuts)} 段，共 {clip_meta['duration']:.0f} 秒）")

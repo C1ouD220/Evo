@@ -298,6 +298,105 @@ def beep_time(ffmpeg, path):
     return None
 
 
+def favorite_checks(tmp):
+    """收藏覆盖整局和高光，超过容量或不满足保留条件时照样保留。"""
+    from unittest.mock import patch
+
+    import highlights
+
+    library = tmp / "favorite-library"
+    month = library / "2026-12"
+    highlights_dir = library / highlights.HIGHLIGHT_DIR
+    month.mkdir(parents=True)
+    highlights_dir.mkdir()
+    full = month / "2026-12-05_211302_排位_恶灵.mp4"
+    clip = month / f"{full.stem}_击杀1.mp4"
+    modern = highlights_dir / f"{full.stem}_击倒1.mp4"
+    corrupt = highlights_dir / f"{full.stem}_助攻1.mp4"
+    missing = month / f"{full.stem}_倒地1.mp4"
+    unlinked = month / f"{full.stem}_成盒1.mp4"
+    edit = month / f"{full.stem}_剪辑1.mp4"
+    orphan = month / "missing_击杀1.mp4"
+    standalone_edit = month / "other_剪辑1.mp4"
+    legacy = month / "legacy.mp4"
+    unknown = month / "unknown.mp4"
+    protected = (full, clip, modern, corrupt, missing, unlinked, edit, orphan, standalone_edit)
+    for video in (*protected, legacy, unknown):
+        video.write_bytes(b"mp4")
+    recorder.write_sidecar(full, {"events": [{"t": 1, "kind": "dead"}]})
+    recorder.write_sidecar(clip, {"highlight": {"of": full.name, "kind": "kill"}})
+    modern_meta = {"highlight": {"of": full.name, "of_dir": month.name, "kind": "knock"}}
+    recorder.write_sidecar(modern, modern_meta)
+    recorder.write_sidecar(unlinked, {})
+    recorder.write_sidecar(orphan, {"highlight": {"of": "missing.mp4", "kind": "kill"}})
+    corrupt.with_suffix(".json").write_text("{", encoding="utf-8")
+    unknown.with_suffix(".json").write_text("{", encoding="utf-8")
+    marker = full.with_suffix(".favorite")
+    missing_full = orphan.with_name("missing.mp4")
+    with recorder.library_lock(full):
+        recorder.set_favorite(full, True)
+        recorder.set_favorite(full, True)
+        recorder.set_favorite(missing_full, True)
+    rules = {"enabled": True, "events": ["champion"], "min_kills": 1}
+    quiet = lambda *_: None
+
+    out = {"收藏标记是隐藏的，同一局重复收藏也能读出": recorder.is_favorite(full) and recorder.is_hidden(marker)}
+    out["高光分目录：按已验证的 of_dir 归组，拒绝不安全的目录名"] = (
+        recorder.group_path(modern, modern_meta) == full
+        and all(recorder.group_path(modern, {"highlight": {"of": full.name, "of_dir": bad}}) == modern
+                for bad in ("..", "../2026-12", "C:2026-12", "other\\2026-12", "2026-12.")))
+    out["按条件清理：已收藏的落地成盒录像也保留"] = highlights.prune_unmatched(full, rules, log=quiet) and full.exists()
+    with recorder.library_lock(full):
+        recorder.set_favorite(full, False)
+
+    def finish_highlights(*args):
+        with recorder.library_lock(full):
+            recorder.set_favorite(full, True)
+        return [clip]
+
+    with patch.object(highlights, "save", side_effect=finish_highlights) as save:
+        clips = highlights.keep_only(None, full, {}, log=quiet)
+    out["只录高光：剪高光期间收藏的整局仍然保留"] = save.called and clips == [clip] and full.exists()
+    with patch.object(highlights, "save", return_value=[]):
+        clips = highlights.keep_only(None, full, {}, log=quiet)
+    out["只录高光：没有高光时仍然保留收藏的整局"] = clips == [] and full.exists()
+
+    logs = []
+    removed = recorder.enforce_limit(library, 3 * len(protected), log=logs.append)
+    out["超过容量：收藏和剪辑计入上限；坏或缺少 .json 按文件名找收藏；未收藏的旧录像照常清理"] = (
+        set(removed) == {legacy, unknown} and all(video.exists() for video in protected))
+    out["占用统计：同一段快速剪辑已收藏时只计一次"] = (
+        recorder.protected_usage(recorder.video_files(library)) == (3 * (len(protected) - 1), 3 * len(protected)))
+    out["清理日志：记录损坏的 .json 和收藏与剪辑占满的情况"] = (
+        any(".json" in line and "按文件名检查收藏" in line for line in logs)
+        and any("收藏" in line and "剪辑" in line and "上限" in line for line in logs))
+    with recorder.library_lock(full):
+        recorder.set_favorite(full, False)
+    removed = recorder.enforce_limit(library, 0, log=quiet)
+    out["取消收藏后：整局及其高光恢复自动清理，快速剪辑仍保留"] = (
+        set(removed) == {full, clip, modern, corrupt, missing, unlinked}
+        and all(video.exists() for video in (edit, orphan, standalone_edit)))
+
+    # 收藏没到上限、但放不下新录的一局：新录的照样被删，日志要说清楚（2026-12-08 审 #84）
+    near = tmp / "favorite-near-limit" / "2026-12"
+    near.mkdir(parents=True)
+    kept_a, kept_b, older, newest = (near / f"{name}.mp4" for name in ("收藏一", "收藏二", "旧的", "新录的"))
+    for i, video in enumerate((kept_a, kept_b, older, newest)):
+        video.write_bytes(b"0123456789")
+        os.utime(video, (1_000_000 + i, 1_000_000 + i))
+    with recorder.library_lock(kept_a):
+        recorder.set_favorite(kept_a, True)
+        recorder.set_favorite(kept_b, True)
+    logs = []
+    removed = recorder.enforce_limit(near.parent, 25, log=logs.append)
+    out["收藏没到上限、放不下新录的一局：新录的也删，日志写明删了最新录的，不写成最旧的"] = (
+        removed == [older, newest] and kept_a.exists() and kept_b.exists()
+        and any("连最新录的 新录的.mp4 也删了" in line for line in logs)
+        and not any("删掉最旧的" in line for line in logs)
+        and any("加上新录的一局就超过硬盘上限" in line for line in logs))
+    return out
+
+
 def make_test_video(ffmpeg, folder, codec="h264", seconds=9.0, beep_at=5.0):
     """合成一段像内置 OBS 录的测试录像，放在 folder\\2026-11\\：testsrc2 640×360 60 帧，显卡编码、B 帧、每 2 秒一个关键帧，
     第 beep_at 秒嘀一声（AAC），+faststart（和内置 OBS 录完转 MP4 时一样）；旁边的 .json 照内置 OBS 写（倒地 1.6 秒、击杀 5.6 秒）。
@@ -845,6 +944,26 @@ def highlight_checks():
     touching = highlights.plan([{"t": 20, "kind": "dead"}, {"t": 35, "kind": "dead"}], 100, default)
     out["刚好接上的两段（前一段到 25 秒、后一段从 25 秒）也合成一段"] = [(s["start"], s["end"]) for s in touching] == [(10, 40)]
     out["一个勾了的事件都没有：没有片段"] = highlights.plan([{"t": 5, "kind": "assist"}], 60, default) == []
+    nan = highlights.plan([{"t": float("nan"), "kind": "kill"}, {"t": 50, "kind": "kill"}], 600, default)
+    out[f"时刻是 NaN（JSON 里能写 NaN 字面量）：只算另一个，不把整局 0–600 秒都算成一段（{[(s['start'], s['end']) for s in nan]}）"] = (
+        [(s["start"], s["end"]) for s in nan] == [(20.0, 60.0)])
+    # 高光片段旁边的 .json 坏数据：from 是 "0.5" 这种字符串、index 是 "abc"，排序时不能抛 TypeError（播放页、保存高光会 500）
+    tmp = Path(tempfile.mkdtemp(prefix="evo-highlight-"))
+    try:
+        full = tmp / "2026-12-06_200000_排位.mp4"
+        full.write_bytes(b"0")
+        for name, highlight in (("击杀1", {"of": full.name, "kind": "kill", "from": "0.5", "index": 1}),
+                                ("击杀2", {"of": full.name, "kind": "kill", "from": 2.0, "index": 2}),
+                                ("剪辑1", {"of": full.name, "kind": "edit", "from": 1.0, "index": "abc"}),
+                                ("剪辑2", {"of": full.name, "kind": "edit", "from": 2.0, "index": 2})):
+            clip = full.with_name(f"{full.stem}_{name}.mp4")
+            clip.write_bytes(b"0")
+            clip.with_suffix(".json").write_text(json.dumps({"highlight": highlight}, ensure_ascii=False), encoding="utf-8")
+        got = [c.name for c in highlights.existing(full)]
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    out[f"高光片段的 .json 坏数据：from 是 '0.5'、index 是 'abc' 时照样按数字排（{got}）"] = (
+        got == [full.stem + f"_{n}.mp4" for n in ("击杀1", "击杀2", "剪辑1", "剪辑2")])
     named = highlights.names([{"hits": [{"kind": "knock"}, {"kind": "kill"}]}, {"hits": [{"kind": "knock"}]},
                               {"hits": [{"kind": "kill"}, {"kind": "champion"}]}, {"hits": [{"kind": "kill"}]}])
     out[f"片段按里面最要紧的事件起名，每种各自数（{[n for _, n in named]}）"] = (
@@ -879,6 +998,7 @@ def folder_checks(tmp):
 
     old = clip(month, "击杀1", 1, 40.0)  # 2026-12-06 以前：和整局放在一个月份文件夹里，.json 里没有 of_dir
     new = clip(base / highlights.HIGHLIGHT_DIR, "击倒1", 2, 240.0, of_dir="2026-12")
+    other = clip(base / highlights.HIGHLIGHT_DIR, "击杀2", 3, 300.0, of_dir="2026-10")
     loose = tmp / "hl-folder-loose" / "match.mp4"  # 不在"年-月"文件夹里（测试、手动放的）：放在它旁边的「highlights」里
     out[f"「highlights」文件夹 = 录像根目录下（月份文件夹的上一层）、和月份文件夹同级；不在月份文件夹里的录像放它旁边"
         f"（{highlights.folder(full)}、{highlights.folder(new)}、{highlights.folder(loose)}）"] = (
@@ -890,7 +1010,7 @@ def folder_checks(tmp):
         listed == [old, new] and highlights.existing(full, edits=False) == [old, new])
     videos = recorder.video_files(base)
     out[f"录像页、硬盘上限用的 video_files 也列得到「highlights」文件夹里的片段（{[p.parent.name for p in videos]}）"] = (
-        set(videos) == {full, old, new} and recorder.kept(new) is False)
+        set(videos) == {full, old, new, other} and recorder.kept(new) is False)
     return out
 
 
@@ -1679,6 +1799,7 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         tmp = Path(folder)
         checks = pure_checks(tmp)
+        checks.update(favorite_checks(tmp))
         checks.update(ffmpeg_checks())
         checks.update(highlight_checks())
         checks.update(folder_checks(tmp))

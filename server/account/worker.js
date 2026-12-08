@@ -37,6 +37,7 @@
 // 部署见 wrangler.toml 开头；测试：node server/account/test.mjs（不用 wrangler、不联网）
 
 import { rateKey } from "../relay/client_ip.js";
+import { readCappedBytes, readCappedText } from "../relay/body.js";  // 请求体带上限地流式读（2026-12-06）
 import { MAX_SYNC_BODY, readMatches, writeMatches } from "./match_sync.js";
 
 export const CODE_MINUTES = 10;
@@ -150,8 +151,10 @@ async function limited(limiter, request, env) {
 }
 
 async function readJson(request) {
-  const raw = await request.text();
-  if (raw.length > MAX_JSON) return null;
+  // 带上限地流式读（server/relay/body.js）：以前是 `await request.text()` 再比长度，
+  // 一个 100 MB 的 body 会先被整个读进内存才被拒（2026-12-06）
+  const raw = await readCappedText(request, MAX_JSON);
+  if (raw === null) return null;
   try {
     const body = JSON.parse(raw);
     return body && typeof body === "object" && !Array.isArray(body) ? body : null;
@@ -160,30 +163,9 @@ async function readJson(request) {
   }
 }
 
-// 一边读一边数，超过 max 就停（不先把整个请求读进内存）；超了返回 null
-async function readCapped(request, max) {
-  if (!request.body) return new Uint8Array(0);
-  const reader = request.body.getReader();
-  const parts = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > max) {
-      await reader.cancel();
-      return null;
-    }
-    parts.push(value);
-  }
-  const out = new Uint8Array(size);
-  let at = 0;
-  for (const part of parts) {
-    out.set(part, at);
-    at += part.byteLength;
-  }
-  return out;
-}
+// 2026-12-06 返工（PR #68 维护者意见第 3 条）：这里原来自己抄了一份 readCapped，
+// 和 server/relay/body.js 是同一段逻辑，改成直接用那里的按字节版本（readCappedBytes），
+// 行为不变：按字节上限、超限返回 null、空 body 返回长度 0 的 Uint8Array。
 
 // nickAt：上次改昵称的时刻（nick_changes 表；没改过是 null）
 function accountView(row, nickAt = null) {
@@ -530,7 +512,7 @@ async function matchSync(env, request, url, me) {
   if (request.method === "GET") {
     result = await readMatches(env.DB, me.account.id, url.searchParams.get("after") ?? "0");
   } else {
-    const bytes = await readCapped(request, MAX_SYNC_BODY);
+    const bytes = await readCappedBytes(request, MAX_SYNC_BODY);
     if (!bytes) return fail("too_big", 413);
     let payload;
     try {
@@ -581,7 +563,7 @@ async function putBackup(env, request, me) {
   const device = request.headers.get("X-Evo-Device") || "";
   if (!DEVICE.test(device)) return fail("bad_request");
   if (device !== me.session.device) return fail("device_mismatch", 401);
-  const body = await readCapped(request, MAX_BACKUP);
+  const body = await readCappedBytes(request, MAX_BACKUP);
   if (body === null) return fail("too_big", 413);
   if (body.length < 18 || body[0] !== 0x1f || body[1] !== 0x8b) return fail("bad_request");  // 不是 gzip
   const version = request.headers.get("X-Evo-Version") || "";
