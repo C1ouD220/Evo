@@ -2195,6 +2195,9 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .rec-black-note svg { flex: none; margin-top: 2px; }
 .rec-black-note p { margin: 0; line-height: 1.6; }
 .rec-black-note .banner-link { padding: 0 2px; }
+/* 收藏和快速剪辑快占满硬盘上限的提醒（录像页列表上面、设置页"硬盘上限"下面）：也只是说明，同上不描边，句中的链接不留大内边距 */
+.rec-limit-note:hover { border-color: var(--warn-border); }
+.rec-limit-note .banner-link { padding: 0 2px; }
 .rec-body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 6px; }
 .rec-title { margin: 0; font-size: 15px; font-weight: 600; }
 .rec-title a { color: var(--text); text-decoration: none; }
