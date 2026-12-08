@@ -2,7 +2,8 @@
 
 - 截图不在仓库里（太大，而且有其他玩家的名字和 ID），只在开发者电脑上项目文件夹的 captures/ 里。
   找不到截图时，测试会跳过并说明原因，不算失败
-- 运行时的数据库和截图写到一个临时文件夹，不碰正式数据，测试结束自动删掉
+- 运行时的数据库和截图写到一个临时文件夹，不碰正式数据，测试结束自动删掉。这个进程里别的临时文件夹
+  （测试和被测的程序用 tempfile 建的，不写 dir= 也算）都建在它里面，跟着一起删
 - 时钟是假的：程序里"等 0.3 秒"不真的等，只把假时钟往前拨。所以测试跑得快，
   "在总结页等了几秒"这类判断每次结果都一样
 - 提示音不真的出声，只记在 SOUNDS_PLAYED 里
@@ -12,12 +13,14 @@
 
 import atexit
 import contextlib
+import gc
 import itertools
 import os
 import shutil
 import sys
 import tempfile
 import threading
+import time
 import types
 from pathlib import Path
 from unittest import mock
@@ -27,7 +30,31 @@ CODE = ROOT / "code"  # 程序代码
 SHOTS = ROOT / "captures"  # 截图在这里（用源码运行时的数据文件夹）
 
 _TEMP = Path(tempfile.mkdtemp(prefix="evo-test-"))
-atexit.register(shutil.rmtree, _TEMP, ignore_errors=True)
+# 以后的 mkdtemp、TemporaryDirectory 默认都建在 _TEMP 里面，跟着它一起删。以前不写 dir= 的都建在系统的 %TEMP% 里、
+# 没人删，每跑一遍全部测试多 20 多个，两个月攒了几千个、几 GB（2026-12-08 查 C 盘快满时发现的）
+tempfile.tempdir = str(_TEMP)
+
+
+def _cleanup():
+    """测试结束删掉 _TEMP。先回收一遍垃圾：Flask 测试客户端拿到的文件响应（send_file）常在循环引用里，不回收就一直
+    开着文件，Windows 不让删（test_promo 的赞助图就这样每次留下一个文件夹）。删不掉的（别的程序刚退出、还占着文件）
+    等一下再试；最后还删不掉就说一声，不再像以前那样悄悄留在 %TEMP% 里。"""
+    gc.collect()
+    for wait in (0, 0.5, 1, 2):
+        time.sleep(wait)
+        shutil.rmtree(_TEMP, ignore_errors=True)
+        if not _TEMP.exists():
+            return
+    try:
+        left = [p for p in _TEMP.rglob("*") if p.is_file()]
+    except OSError:
+        left = []
+    print(f"  ⚠ 测试的临时文件夹没删干净（还有 {len(left)} 个文件删不掉）：{_TEMP}")
+    for p in left[:5]:
+        print(f"      {p.relative_to(_TEMP)}")
+
+
+atexit.register(_cleanup)
 os.environ["EVO_DATA_DIR"] = str(_TEMP)  # paths.py 一导入就决定数据文件夹，所以必须在导入项目代码之前设置
 os.environ.pop("EVO_CAPTURES_DIR", None)  # 截图也跟着临时文件夹走，绝不写进项目的 captures/
 # Apex 的视频设置文件也指到临时文件夹（默认没有这个文件 = 按截图的比例），免得测试结果随开发者当时的游戏分辨率变

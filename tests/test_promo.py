@@ -204,9 +204,10 @@ def page_checks():
     out["服务器给的文字只当纯文字（<b> 被转义）"] = "Apex 专线 &lt;b&gt;粗" in home and "Apex 专线 <b>" not in home
     out["别的页面没有总览页那张卡片"] = 'data-promo-slot="card"' not in matches
 
-    image = client.get(f"/promo/image/{SHA}.png")
+    with client.get(f"/promo/image/{SHA}.png") as image:  # 用完关掉：send_file 的响应开着图片，不关的话测试结束删不掉临时文件夹
+        image_ok = image.status_code == 200 and image.data == IMAGE
     out["图片：只发存下来的（SHA-256 文件名），别的 404"] = (
-        image.status_code == 200 and image.data == IMAGE
+        image_ok
         and client.get("/promo/image/promo.json").status_code == 404
         and client.get("/promo/image/..%2Fsettings.json").status_code == 404
         and client.get(f"/promo/image/{'0' * 64}.png").status_code == 404)

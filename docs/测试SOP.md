@@ -67,5 +67,6 @@
 ## 测试是怎么做的
 
 - `tests/fake_game.py` 用"假摄像头"把真实截图按顺序喂给记录程序，数据写进临时文件夹（不碰正式数据），时钟是假的。正确答案写在 `tests/` 里的 CSV 和测试文件里
+- 临时文件夹：测试先 import 了 `fake_game`，`tempfile.mkdtemp`、`TemporaryDirectory` 不写 `dir=` 也都建在这一组自己的临时文件夹里，结束时一起删（2026-12-08 起；以前建在系统的 `%TEMP%` 里没人删，两个月攒了几千个、几 GB）。测试里拿 Flask 的文件响应（`send_file`）用 `with`，用完就关。输出最后出现"⚠ 测试的临时文件夹没删干净"时，是有文件到结束还开着，照它列的文件去查
 - 每一组是一个 `tests/test_*.py`，有一个 `main()`：返回 True（通过）、False（没通过）、None（跳过）。`run_all.py` 会跑 `tests/` 里所有的 `test_*.py`，不用登记（2026-12-05 起；以前要登记，有 4 组忘了，发版时一直没跑）；想让结果表里显示好懂的名字，加进 `run_all.py` 的 `TESTS`（写模块名，如 `"test_sounds"`），不然用文件开头说明的第一句。`run_all.py` 用 `--one 模块名` 在单独的进程里跑一组
 - 测试只 import 项目代码，项目代码不能 import 测试（否则 PyInstaller 会把测试打进安装包）。要用 `tools/` 里的脚本时，用 subprocess 运行它
