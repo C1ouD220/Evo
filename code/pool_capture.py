@@ -276,6 +276,8 @@ class PoolCapture:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             data = {}
+        if not isinstance(data, dict):  # 外面的/改坏的 matches.json（数组、字符串）：以前赋值时 TypeError，被 round_end 吞成一行日志
+            data = {}
         data[key] = match
         try:
             self.dir.mkdir(parents=True, exist_ok=True)
