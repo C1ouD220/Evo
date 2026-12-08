@@ -7,7 +7,8 @@
 - 一键更新好以后：变成安装版、窗口顶部问一次要不要桌面快捷方式；回答"不用了"不再问，"加上"再跑一次小安装程序
 - 面板：顶部的提问、按钮、没带口令被拒绝
 - 打包：版本号换成只有数字的；装了 Inno Setup 7 时真的编一次两种安装程序（只登记的、正式的），确认 evo.iss 编得过
-注册表都写在测试用的位置（HKCU\\Software\\Evo-test），小安装程序换成假的，不碰真的登记和开始菜单。
+注册表都写在测试用的位置（HKCU\\Software\\Evo-test-installed），小安装程序换成假的，不碰真的登记和开始菜单。
+（不和 test_autostart 共用 Software\\Evo-test：全部测试几组同时跑，两边收尾删对方还在用的项会撞上，0.8.5 发版时遇到过）
 
 运行：python tests/test_installed.py
 """
@@ -30,7 +31,8 @@ import storage  # noqa: E402
 sys.path.insert(0, str(ROOT / "tools"))
 import installer  # noqa: E402
 
-TEST_KEY = r"Software\Evo-test\Uninstall\{TEST}_is1"
+BASE_KEY = r"Software\Evo-test-installed"
+TEST_KEY = BASE_KEY + r"\Uninstall\{TEST}_is1"
 BASE = Path(tempfile.mkdtemp(prefix="evo-installed-"))
 
 
@@ -60,7 +62,7 @@ def key_value(name):
 
 
 def remove_key():
-    for sub in (TEST_KEY, r"Software\Evo-test\Uninstall", r"Software\Evo-test"):
+    for sub in (TEST_KEY, BASE_KEY + r"\Uninstall", BASE_KEY):
         try:
             winreg.DeleteKey(winreg.HKEY_CURRENT_USER, sub)
         except OSError:
