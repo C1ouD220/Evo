@@ -16,6 +16,7 @@
 
 import base64
 import ctypes
+import logging
 import sys
 import threading
 from ctypes import wintypes
@@ -307,13 +308,18 @@ def _native_frame(form):
 
 def _watch_focus(api, focus):
     """托盘程序再点"打开面板"时会设置 focus：把已经打开的窗口调到最前面。"""
+    closed = api._window.events.closed
     while True:
         focus.wait()
         focus.clear()
+        if closed.is_set():
+            return
         try:
             api._bring_to_front()
-        except Exception:  # noqa: BLE001 窗口正在关闭等情况，忽略
-            return
+        except Exception:  # noqa: BLE001 单次失败时仍要能处理下一次托盘请求
+            if closed.is_set():
+                return
+            logging.getLogger(__name__).exception("从托盘恢复 Evo 窗口时出错")
 
 
 def run(url, focus=None):
@@ -344,11 +350,13 @@ def run(url, focus=None):
             api._splash = None
 
     def shown():
-        # 打开时调到最前：一键更新后新版本自己打开，不调的话窗口会被刚才在用的程序挡住，像是没打开
-        api._bring_to_front()
-        # 窗口显示后才能处理待办的托盘信号，此时 WinForms 已经可以把调用交给窗口线程。
-        if focus is not None:
-            threading.Thread(target=_watch_focus, args=(api, focus), name="focus", daemon=True).start()
+        try:
+            # 一键更新后新版本自己打开时，把窗口调到正在使用的程序前面。
+            api._bring_to_front()
+        finally:
+            # 窗口已显示，首次置前失败也要继续接收托盘请求。
+            if focus is not None:
+                threading.Thread(target=_watch_focus, args=(api, focus), name="focus", daemon=True).start()
 
     def loaded():
         if api._splash is not None:  # 网页一直没来调 page_shown（出错页等）：过一会儿也拿掉启动画面
