@@ -13,6 +13,7 @@
 """
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -106,8 +107,10 @@ def measure(roots):
         page = Path(tmp) / "measure.html"
         page.write_text(f'<!doctype html><meta charset="utf-8"><body>{blocks}<pre id="out"></pre><script>{script}</script>',
                         encoding="utf-8")
+        env = {k: v for k, v in os.environ.items() if k.upper() != "__COMPAT_LAYER"}  # 有它时 Edge 不出东西，见 release_card.edge_env
         result = subprocess.run([str(find_edge()), "--headless", "--disable-gpu", f"--user-data-dir={Path(tmp) / 'edge'}",
-                                 "--dump-dom", page.as_uri()], capture_output=True, text=True, encoding="utf-8", timeout=60)
+                                 "--dump-dom", page.as_uri()], capture_output=True, text=True, encoding="utf-8", timeout=60,
+                                env=env)
     found = re.search(r'<pre id="out">([^<]*)</pre>', result.stdout)
     if not found or not found.group(1):
         sys.exit("Edge 没有量出图标的范围")

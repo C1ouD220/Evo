@@ -15,6 +15,7 @@ publish.py 第一段显示更新日志原文时也会出这两张图（make()）
 import argparse
 import html
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -192,11 +193,18 @@ def find_edge():
     raise CardError("找不到 Edge（msedge.exe）：出图要用它")
 
 
+def edge_env():
+    """启动 Edge 用的环境变量：去掉 __COMPAT_LAYER（Windows 的兼容性标记；Claude 桌面版的 Git Bash 里是 DetectorsAppHealth）。
+    有它时 Edge 另开一个进程干活、自己马上退出：什么都不输出（出不了图），配置文件夹（tmp/edge）删掉以后又被那个进程写出来，
+    每次在 %TEMP% 留下约 9 MB。2026-12-07 发 0.8.4 时只查到"Git Bash 里不出图、PowerShell 里正常"，12-08 查清是它。
+    feature_cards.py、legend_icons.py 启动 Edge 时也这样去掉。"""
+    return {k: v for k, v in os.environ.items() if k.upper() != "__COMPAT_LAYER"}
+
+
 def edge(tmp, args, size=(W, H)):
-    # 从 Git Bash 里启动时 Edge 什么都不输出（2026-12-07 发 0.8.4 时查到的，PowerShell 里正常）：AI 助手跑发版用 PowerShell
     cmd = [str(find_edge()), "--headless=new", f"--user-data-dir={tmp / 'edge'}", "--hide-scrollbars",
            f"--window-size={size[0]},{size[1]}", f"--force-device-scale-factor={SCALE}", "--virtual-time-budget=3000", *args]
-    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=120).stdout
+    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=120, env=edge_env()).stdout
 
 
 def make(groups, version, day, out, keep=False, portrait=False):

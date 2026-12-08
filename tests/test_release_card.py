@@ -1,6 +1,7 @@
 """更新公告图（tools/release_card.py，发版时 publish.py 也出）：分组和网页、真出一张 1920×1080 的横版和 1080×1920 的
 抖音竖版、条数多时分两栏、太多太长时报错、publish.py 出不了图时只提醒不停下。出图要 Edge（Windows 自带），没有就跳过那几项。
-不用截图。从 Git Bash 里跑时 Edge 不输出、出图那几项会没通过，在 PowerShell 里跑（2026-12-07 查到的）。
+不用截图。Git Bash、PowerShell 里都能跑（启动 Edge 时去掉环境变量 __COMPAT_LAYER，见 release_card.edge_env；
+2026-12-08 以前在 Claude 桌面版的 Git Bash 里 Edge 不输出，出图那几项没通过）。
 """
 
 import sys
