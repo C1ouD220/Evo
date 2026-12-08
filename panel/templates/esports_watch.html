@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_esports_follow.html" import star, star_icon, follow_dialog %}
+{% from "_esports_recommend.html" import recommend_dialog %}
 {% block title %}{{ event.name }} · Evo{% endblock %}
 {# 看直播页（panel_esports.py，2026-11-17 用户定的，样子照用户给的样稿）：占满整个窗口，没有侧边栏，只有"← 赛事"。
    左边：赛事名、播放器、正在看的选手和三个去平台的按钮、同队视角；右边：队伍和选手，在播的可以点。
@@ -222,6 +223,10 @@
       </details>
       {% endfor %}
       <p class="watch-empty" id="watch-none" hidden>现在没有{{ "主播" if solo else "队伍" }}在播。</p>
+      {# 主播名单最下面一行（2026-12-08，反馈版 #136，用户定的字）：点了是推荐主播的弹窗（_esports_recommend.html） #}
+      {% if solo %}
+      <button type="button" class="watch-suggest" data-recommend aria-haspopup="dialog">没找到你的爱播？<span>点击这里推荐主播</span></button>
+      {% endif %}
     </div>
     <p class="watch-side-foot">开着这一页时每 60 秒刷新一次谁在播。</p>
   </aside>
@@ -243,6 +248,7 @@
 </dialog>
 <script type="application/json" id="watch-data">{{ page_data|tojson }}</script>
 {{ follow_dialog(page_data.follow) }}
+{% if solo %}{{ recommend_dialog(rec) }}{% endif %}
 {% endblock %}
 
 {% block scripts %}

@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_esports_follow.html" import star, follow_dialog %}
 {% from "_esports_nav.html" import esports_nav %}
+{% from "_esports_recommend.html" import recommend_dialog %}
 {% block title %}电竞 · Evo{% endblock %}
 
 {# "电竞"页面（panel_esports.py，2026-11-17 用户定的；0.6.0、0.6.1 里叫"赛事"）：正在进行（卡片）、主播（名单里开直播的选手）、即将开始、最近结束（一行一场）。
@@ -78,8 +79,14 @@
 </section>
 
 <section class="es-section" aria-labelledby="h-es-live">
-  <div class="es-section-head">
+  <div class="es-section-head es-live-head">
     <h2 id="h-es-live">正在进行</h2>
+    {# 推荐主播（2026-12-08，反馈版 #136，用户定的位置："赛事管理员：毛毛"的左边）：弹窗在 _esports_recommend.html，
+       赛管在后台审。有主播名单（下面"主播"一块）时才有，和弹窗一样 #}
+    {% if streamers %}
+    <button type="button" class="btn-text es-rec-btn" data-recommend aria-haspopup="dialog">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>推荐主播</button>
+    {% endif %}
     <span class="es-admin">赛事管理员：毛毛</span>
   </div>
   {% if live %}
@@ -178,6 +185,7 @@
 {% block scripts %}
 {% if loaded %}
 {{ follow_dialog(follow) }}
+{% if streamers %}{{ recommend_dialog(rec) }}{% endif %}
 <script>
   // "我关注的"一块：照 window.evoFollow 的数据画（关注的主播的卡片由下面"主播"的脚本挪上来，window.esRegroup）
   (function () {

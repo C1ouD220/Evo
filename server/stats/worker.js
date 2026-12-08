@@ -19,6 +19,8 @@
 //   和匿名统计无关、不进 D1。见 logs.js
 // - GET /v1/feedback、POST /v1/feedback（/vote、/report、/delete）：反馈版（2026-11-30 用户决定），玩家发、顶、举报，公开显示；
 //   和匿名统计无关（没开匿名统计的人也能用），表在 feedback.sql。见 feedback.js
+// - POST /v1/recommend：推荐主播（2026-12-08，反馈版 #136）：玩家推荐的直播间（地址、选手还是主播、平台、理由），不公开，
+//   赛管在 Evo 后台审核；和匿名统计无关，表在 recommend.sql。见 recommend.js
 // - GET /v1/predator：猎杀线（Evo 总览页，2026-12-01 用户决定）：PC 排位第 750 名的分数和最近每天的变化。
 //   和地图轮换一样由定时任务去 Apex Legends Status 取（每 30 分钟），存进 summary 表（name = predator_v1）。见 predator.js
 // - GET /v1/scrims：训练赛积分（Evo 电竞页的子页，2026-12-01 用户决定，和 APEX DATA TOOLBOX · 薄荷佬合作）：
@@ -38,6 +40,7 @@
 
 import { LOGS_PATH, receiveLogs } from "./logs.js";
 import { INVISIBLE, handleFeedback, isFeedbackPath } from "./feedback.js";
+import { handleRecommend, isRecommendPath } from "./recommend.js";
 import { MAPS_PATH, maps, refreshMaps } from "./maps.js";
 import { PREDATOR_PATH, predator, refreshPredator } from "./predator.js";
 import { SCRIMS_PATH, refreshScrims, scrims } from "./scrims.js";
@@ -1002,6 +1005,13 @@ export default {
     if (isFeedbackPath(pathname)) {
       try {
         return await handleFeedback(request, env, ctx);
+      } catch (e) {
+        return reply({ ok: false, error: "server_error" }, 500);
+      }
+    }
+    if (isRecommendPath(pathname)) {
+      try {
+        return await handleRecommend(request, env);
       } catch (e) {
         return reply({ ok: false, error: "server_error" }, 500);
       }

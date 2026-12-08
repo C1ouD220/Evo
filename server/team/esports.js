@@ -24,6 +24,10 @@ export const VERSION = 1;
 // 一场赛事的主舞台最多几路（同 esports_data.MAIN_MAX）。2026-11-21 用户定的 8 → 24：赛管把观战的主播也放进主舞台，8 路塞不下；
 // 0.7.0 以前的 Evo 只显示前 8 路
 export const MAIN_MAX = 24;
+// 主播名单（esports.json 顶层的 streamers，2026-12-08 起这里写，见 streamers.js）最多几位、其中抖音最多几位：
+// 同 esports_data.STREAMERS_MAX、STREAMERS_DOUYIN_MAX（Evo 读的时候多出来的去掉）
+export const STREAMERS_MAX = 40;
+export const STREAMERS_DOUYIN_MAX = 10;
 const DIGITS = "\\d{1,24}";
 const LOGO = /^[a-z0-9]{8,40}\.(png|webp)$/;  // 同 esports_data.LOGO_RE
 const ROOM_RES = Object.fromEntries(Object.entries(PLATFORMS).map(([key, p]) => [key, new RegExp(`^(?:${p.pattern ?? DIGITS})$`)]));
@@ -357,8 +361,10 @@ export function checkEvents(events, knownTeams, now = null) {
 // players、events 是网页存的样子（按添加的顺序）；switches 是线上现在的平台开关；now 毫秒；
 // teams 是 {队名: {"logo": 文件名, ...}}（logos.js 的 manual/teams.json），只放这次用到、文件名对的队，一个都没有就不写这一项。
 // players 放选手库里的**全部**选手（2026-11-19 用户定的："默认职业选手就是主播"，Evo 电竞页的"主播"一块列所有开直播的选手；
-// 同 tools/esports.py 的 build(everyone=True)）；原来只放这几场赛事用到的队的选手
-export function build(players, events, switches, now, teams = {}) {
+// 同 tools/esports.py 的 build(everyone=True)）；原来只放这几场赛事用到的队的选手。
+// streamers 是主播名单（streamers.js 存的样子，2026-12-08 起）：有才写 streamers 这一项（"平台-房间号"当 id），
+// 和选手库里某位选手是同一个直播间的不放（Evo 按 id 认人，只会算选手）
+export function build(players, events, switches, now, teams = {}, streamers = []) {
   // 直播间待填的（平台空着，比如从 Liquipedia 一键加进来的外国选手）不挡发布，这次按"不直播"发，提醒一句
   // （2026-11-18 用户在线上先这样改的，11-19 拿回 git）
   const pending = players.filter((p) => !p.platform).map((p) => p.name);
@@ -414,16 +420,29 @@ export function build(players, events, switches, now, teams = {}) {
     if (typeof logo === "string" && LOGO.test(logo)) logos[team] = { logo };
   }
   if (Object.keys(logos).length) data.teams = logos;
-  const examples = [...data.players.map((p) => p.name), ...data.events.map((e) => e.name),
+  const playerIds = new Set(data.players.map((p) => p.id));
+  const extra = [];
+  for (const s of streamers) {
+    const entry = { id: `${s.platform}-${normalRoom(s.platform, s.room)}`, name: s.name, platform: s.platform, room: normalRoom(s.platform, s.room) };
+    if (playerIds.has(entry.id)) notes.push(`主播「${s.name}」和选手库里的选手是同一个直播间：Evo 里只算选手，这次不放进主播名单（可以在主播名单里删掉）`);
+    else if (!extra.some((x) => x.id === entry.id)) extra.push(entry);
+  }
+  if (extra.length > STREAMERS_MAX) errors.push(`主播名单有 ${extra.length} 位，Evo 最多读 ${STREAMERS_MAX} 位：删掉几位再发布`);
+  if (extra.filter((s) => s.platform === "douyin").length > STREAMERS_DOUYIN_MAX) {
+    errors.push(`主播名单里抖音的有 ${extra.filter((s) => s.platform === "douyin").length} 位，Evo 最多读 ${STREAMERS_DOUYIN_MAX} 位：删掉几位再发布`);
+  }
+  if (extra.length) data.streamers = extra;
+  const examples = [...data.players.map((p) => p.name), ...data.events.map((e) => e.name), ...(data.streamers ?? []).map((s) => s.name),
                     ...data.events.flatMap((e) => (e.main ?? []).map((m) => m.name))].filter((t) => t.includes(EXAMPLE));
   if (examples.length) errors.push(`还有示例数据（${examples.slice(0, 5).join("、")}），删掉再发布`);
-  // 没有赛事也能发：选手（电竞页的"主播"一块）照样有用；连选手都没有才不发
-  if (!kept.length && !data.players.length) errors.push("没有可以发布的内容（选手库和赛程都是空的）");
-  else if (!kept.length) notes.push("没有进行中、即将开始或者 7 天内结束的赛事：这次只发选手（Evo 电竞页的主播一块）");
+  // 没有赛事也能发：选手、主播名单（电竞页的"主播"一块）照样有用；都没有才不发
+  if (!kept.length && !data.players.length && !data.streamers) errors.push("没有可以发布的内容（选手库、主播名单和赛程都是空的）");
+  else if (!kept.length) notes.push("没有进行中、即将开始或者 7 天内结束的赛事：这次只发选手和主播名单（Evo 电竞页的主播一块）");
   if (!errors.length) {
     const checked = clean(data);  // Evo 读的时候会不会去掉哪一条（主舞台的路数也要一样）
     const streams = (found) => found.events.reduce((n, e) => n + (e.main?.length ?? 0), 0);
-    if (checked.players.length !== data.players.length || checked.events.length !== data.events.length || streams(checked) !== streams(data)) {
+    if (checked.players.length !== data.players.length || checked.events.length !== data.events.length || streams(checked) !== streams(data)
+        || checked.streamers.length !== (data.streamers ?? []).length) {
       errors.push("生成的文件里有 Evo 会去掉的条目（名字里有特别的字符？），告诉 Claude 查一下");
     }
   }
@@ -509,13 +528,24 @@ export function clean(data) {
   if (!data || typeof data !== "object" || data.version !== VERSION) return null;
   if (!Array.isArray(data.players) || !Array.isArray(data.events)) return null;
   const switches = data.platforms && typeof data.platforms === "object" ? data.platforms : {};
-  return {
+  const out = {
     version: VERSION,
     updated: parseIso(data.updated) !== null ? data.updated : null,
     platforms: Object.fromEntries(Object.keys(PLATFORMS).map((key) => [key, switches[key] !== false])),
     players: unique(data.players.slice(0, MAX_PLAYERS), cleanPlayer),
     events: unique(data.events.slice(0, MAX_EVENTS), cleanEvent),
+    streamers: [],
   };
+  // 主播名单（同 esports_data.clean_streamers）：和选手、主舞台同一个 id 却不是同一个房间的去掉；最多 STREAMERS_MAX 位、抖音最多 STREAMERS_DOUYIN_MAX 位
+  const taken = new Map([...out.players, ...out.events.flatMap((e) => e.main ?? [])].map((x) => [x.id, `${x.platform}-${x.room}`]));
+  let douyin = 0;
+  for (const s of unique(Array.isArray(data.streamers) ? data.streamers.slice(0, 200) : [], cleanStream)) {
+    if (taken.has(s.id) && taken.get(s.id) !== `${s.platform}-${s.room}`) continue;
+    if (s.platform === "douyin" && ++douyin > STREAMERS_DOUYIN_MAX) continue;
+    out.streamers.push(s);
+    if (out.streamers.length === STREAMERS_MAX) break;
+  }
+  return out;
 }
 
 // 进行中 / 即将开始 / 已结束

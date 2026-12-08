@@ -11,6 +11,7 @@ import { Refuse } from "./store.js";
 import { PLATFORMS, RECENT_DAYS, STATUS_WORDS, beijingText, build, clean, parseIso, platformName, status } from "./esports.js";
 import { events, players, published, recentLog, recordPublish, writeLog } from "./data.js";
 import { teamLogos } from "./logos.js";
+import { streamers } from "./streamers.js";
 
 const DAY = 24 * 3600 * 1000;
 
@@ -35,9 +36,10 @@ export async function liveFile(publicBucket, target) {
 // 发布页要的东西：按现在的选手库、赛程生成的（含检查结果）和线上的两个文件
 export async function preview(env, now) {
   const [test, official] = await Promise.all([liveFile(env.PUBLIC, "test"), liveFile(env.PUBLIC, "official")]);
-  const [playerItems, eventItems, logos] = await Promise.all([players(env.DATA), events(env.DATA), teamLogos(env.DATA)]);
-  return { live: { test, official }, built: { test: build(playerItems, eventItems, test.data?.platforms, now, logos),
-                                               official: build(playerItems, eventItems, official.data?.platforms, now, logos) } };
+  const [playerItems, eventItems, logos, extra] = await Promise.all([players(env.DATA), events(env.DATA), teamLogos(env.DATA),
+    streamers(env.DATA)]);
+  return { live: { test, official }, built: { test: build(playerItems, eventItems, test.data?.platforms, now, logos, extra),
+                                               official: build(playerItems, eventItems, official.data?.platforms, now, logos, extra) } };
 }
 
 async function write(publicBucket, target, data) {
@@ -49,20 +51,23 @@ async function write(publicBucket, target, data) {
   return body.length;
 }
 
-// 几个数：几场赛事、几支队、几位选手
+// 几个数：几场赛事、几支队、几位选手、主播名单几位
 export function counts(data) {
-  return { events: data.events.length, teams: new Set(data.events.flatMap((e) => e.teams)).size, players: data.players.length };
+  return { events: data.events.length, teams: new Set(data.events.flatMap((e) => e.teams)).size, players: data.players.length,
+           streamers: (data.streamers ?? []).length };
 }
 
 export async function publish(env, by, target, now) {
   if (!Object.hasOwn(TARGETS, target)) throw new Refuse("不认识要发到哪里");
   const current = await liveFile(env.PUBLIC, target);
-  const result = build(await players(env.DATA), await events(env.DATA), current.data?.platforms, now, await teamLogos(env.DATA));
+  const result = build(await players(env.DATA), await events(env.DATA), current.data?.platforms, now, await teamLogos(env.DATA),
+                       await streamers(env.DATA));
   if (result.errors.length) throw new Refuse(`没有发布，有 ${result.errors.length} 处要改：\n${result.errors.join("\n")}`);
   const bytes = await write(env.PUBLIC, target, result.data);
   const c = counts(result.data);
   await recordPublish(env.DATA, target, { at: now, by: by.name, ...c, bytes });
-  await writeLog(env.DATA, by, now, `发布${TARGETS[target].name}：${c.events} 场赛事、${c.teams} 支队、${c.players} 位选手`);
+  await writeLog(env.DATA, by, now, `发布${TARGETS[target].name}：${c.events} 场赛事、${c.teams} 支队、${c.players} 位选手`
+    + (c.streamers ? `、${c.streamers} 位主播` : ""));
   return c;
 }
 
@@ -73,15 +78,17 @@ function comparable(data, now) {
   const evs = (data.events ?? []).filter((e) => !(parseIso(e.end) !== null && now - parseIso(e.end) > RECENT_DAYS * DAY));
   const used = new Set(evs.flatMap((e) => e.teams));
   return JSON.stringify({ players: data.players ?? [], events: evs,  // 选手放全部（11-19 起），不跟着赛事下架
-                          teams: Object.fromEntries(Object.entries(data.teams ?? {}).filter(([t]) => used.has(t))) });
+                          teams: Object.fromEntries(Object.entries(data.teams ?? {}).filter(([t]) => used.has(t))),
+                          streamers: data.streamers ?? [] });  // 主播名单（12-08 起）
 }
 
 // 没有要发布的 → null；有 → {last: 上次发布的记录, who: 之后改过的人, errors: 现在还有几处要改}
 export async function unpublished(env, now) {
-  const [live, playerItems, eventItems, logos, last, log] = await Promise.all([liveFile(env.PUBLIC, "official"), players(env.DATA),
-    events(env.DATA), teamLogos(env.DATA), published(env.DATA), recentLog(env.DATA)]);
-  const built = build(playerItems, eventItems, live.data?.platforms, now, logos);
-  if (live.raw ? comparable(built.data, now) === comparable(live.raw, now) : !built.data.events.length && !built.data.players.length) return null;
+  const [live, playerItems, eventItems, logos, last, log, extra] = await Promise.all([liveFile(env.PUBLIC, "official"), players(env.DATA),
+    events(env.DATA), teamLogos(env.DATA), published(env.DATA), recentLog(env.DATA), streamers(env.DATA)]);
+  const built = build(playerItems, eventItems, live.data?.platforms, now, logos, extra);
+  if (live.raw ? comparable(built.data, now) === comparable(live.raw, now)
+    : !built.data.events.length && !built.data.players.length && !built.data.streamers) return null;
   const since = last.official?.at ?? 0;
   const who = [...new Set(log.filter((x) => x.at > since && x.by !== "Liquipedia 同步" && !x.text.startsWith("发布")
     && !x.text.startsWith("公告：")).map((x) => x.by))];  // 发、撤公告（notices.js）和赛事数据无关
@@ -110,7 +117,8 @@ export function describe(data, now) {
   return {
     logos: Object.keys(data.teams ?? {}).length,
     summary: `${c.events} 场赛事、${c.teams} 支队、${c.players} 位选手`
-      + (data.players.length ? `（${Object.entries(byPlatform).map(([k, n]) => `${platformName(k)} ${n}`).join("、")}）` : ""),
+      + (data.players.length ? `（${Object.entries(byPlatform).map(([k, n]) => `${platformName(k)} ${n}`).join("、")}）` : "")
+      + (c.streamers ? `、主播名单 ${c.streamers} 位` : ""),
     updated: data.updated ? beijingText(parseIso(data.updated)) : "",
     platformsOff: Object.entries(data.platforms).filter(([, on]) => !on).map(([k]) => PLATFORMS[k].name),
     events: data.events.map((e) => ({

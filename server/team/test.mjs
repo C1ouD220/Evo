@@ -19,9 +19,10 @@
 //   test_tips.mjs      「网友启动项」页：启动项页「非官方」栏的投稿，审核、转正、藏、删、拉黑（12-04）
 //   test_pool.mjs      「素材」页：素材池的下载钥匙（只有管理员）、钥匙接口列素材和下载文件（12-04）、清空 Evo 自动传的（12-07）
 //   test_notices.mjs   「公告」页：发、撤 Evo 的开发者公告（notice.json，只有管理员；12-07）
+//   test_streamers.mjs 「主播名单」「主播推荐」页：加改删主播、发布时写进 streamers；审玩家推荐的直播间（12-08，反馈版 #136）
 //
 // 另外几个用法（tests/test_team_publish.py 用，和 tools/esports.py 对照）：
-//   --build 输入.json          输入 {"players", "events", "switches", "now", "teams"}，打印生成的 esports.json 和检查结果
+//   --build 输入.json          输入 {"players", "events", "switches", "now", "teams", "streamers"}，打印生成的 esports.json 和检查结果
 //   --check-players 输入.json  一组选手过一遍保存时的检查和整张表的检查（房间号的写法、重复）
 //   --check-main 输入.json     几格「主舞台」的写法 → 拆出来的主舞台或报错
 //   --platforms                打印平台名单（和 config/watch.json 比）
@@ -40,7 +41,7 @@ if (args[0] === "--build") {
   const players = input.players.map((p, i) => ({ id: `p${i}`, ...p, ...cleanPlayerFields(p) }));
   // 赛事的 mainText 是表格第 7 列「主舞台」的写法，先拆成主舞台
   const events = input.events.map((e) => ({ ...e, ...(e.mainText !== undefined ? { main: parseMainText(e.mainText) } : {}) }));
-  console.log(JSON.stringify(build(players, events, input.switches, input.now, input.teams ?? {})));
+  console.log(JSON.stringify(build(players, events, input.switches, input.now, input.teams ?? {}, input.streamers ?? [])));
 } else if (args[0] === "--check-main") {
   // 几格「主舞台」的写法 → 每格 {main} 或 {error}
   console.log(JSON.stringify(JSON.parse(readFileSync(args[1], "utf-8")).map((text) => {
@@ -104,5 +105,7 @@ if (args[0] === "--build") {
   await import("./test_pool.mjs");
   console.log(String.fromCharCode(10) + "公告（12-07）");
   await import("./test_notices.mjs");
+  console.log(String.fromCharCode(10) + "主播名单、主播推荐（12-08）");
+  await import("./test_streamers.mjs");
   process.exit(summary());
 }

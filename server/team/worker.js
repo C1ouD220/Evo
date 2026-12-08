@@ -4,6 +4,8 @@
 // 12-02 起「方案」页：玩家在 Evo 工具页「启动项」分享的方案，审方案名、藏、删、拉黑（presets.js、pages_presets.js）。
 // 12-04 起「网友启动项」页：启动项页「非官方」栏里网友投稿的启动项，审核、转正、藏、删（tips.js、pages_tips.js）。
 // 12-04 起「素材」页（只有管理员）：给训练识别的人发素材池的下载钥匙，对方用 tools/pool_sync.py 批量下载（poolkeys.js、pages_pool.js）。
+// 12-08 起「主播推荐」「主播名单」页（反馈版 #136）：玩家在 Evo 电竞页推荐的直播间，审核了加进选手库或主播名单；主播名单发布时写进
+// esports.json 的 streamers（recommend.js、streamers.js、pages_streamers.js）。
 // 12-07 起「公告」页（只有管理员）：发、撤 Evo 的开发者公告，写公开存储桶里的 notice.json（notices.js、pages_notices.js）。
 // 几个人一起管选手库、赛程和从 Liquipedia 抓来的选手资料，管好了发布成 Evo 赛事页读的 esports.json。
 // 部署、怎么用见 docs/底座.md"协作网页"。
@@ -49,6 +51,9 @@ import { VIEWS as PRESET_VIEWS, authorAction, presetAction, presetCounts, preset
 import { presetsPage } from "./pages_presets.js";
 import { VIEWS as TIP_VIEWS, tipAction, tipCounts, tipList } from "./tips.js";
 import { tipsPage } from "./pages_tips.js";
+import { addStreamer, deleteStreamer, saveStreamer, streamers } from "./streamers.js";
+import { VIEWS as RECOMMEND_VIEWS, recommendCounts, recommendList, recommendRow, setRecommend } from "./recommend.js";
+import { recommendOk, recommendPage, streamersPage } from "./pages_streamers.js";
 import { createPoolKey, poolApi, poolKeys, revokePoolKey } from "./poolkeys.js";
 import { poolPage } from "./pages_pool.js";
 import { MAX_NOTICES, fromForm as noticeForm, live as liveNotices, publishNotice, withdrawNotice } from "./notices.js";
@@ -347,6 +352,80 @@ export async function handle(request, env, now = Date.now()) {
     } catch (error) {
       if (!(error instanceof Refuse)) throw error;
       return show(view, { error: error.message }, 400);
+    }
+  }
+
+  // ---------- 主播推荐（12-08，反馈版 #136；玩家在 Evo 电竞页推荐的直播间，数据在统计服务器的数据库里，见 recommend.js） ----------
+  if (path === "/recommend" || path.startsWith("/recommend/")) {
+    const viewOf = (value) => (Object.hasOwn(RECOMMEND_VIEWS, value) ? value : "pending");
+    const show = async (view, options = {}, status = 200) => {
+      const [rows, counts, roster, extra, changed] = await Promise.all([recommendList(env, view), recommendCounts(env), players(bucket),
+        streamers(bucket), unpublished(env, now)]);
+      return respond(recommendPage(me, { rows, counts, view, now, roster, extra, banner: publishBanner(me, changed, now), ...options }), { status });
+    };
+    if (path === "/recommend" && method === "GET") {
+      try {
+        return await show(viewOf(url.searchParams.get("view")), { ok: recommendOk(url.searchParams) });
+      } catch (error) {
+        if (!(error instanceof Refuse)) throw error;
+        return respond(messagePage("打不开", error.message, me), { status: 400 });
+      }
+    }
+    const one = path.match(/^\/recommend\/(\d{1,9})\/(approve|have|reject)$/);
+    if (!one || method !== "POST") return notFound();
+    if (!can(me, "edit")) return readOnly();
+    const form = await readFields(request);
+    const view = viewOf(form.back);
+    const n = Number(one[1]);
+    try {
+      // 通过：先加进选手库或主播名单（不对就不标），再把这条和同一个房间别人的推荐标成通过
+      let added = null;
+      if (one[2] === "approve") {
+        const row = await recommendRow(env, n);
+        if (row.status === "approved") throw new Refuse(`第 ${n} 条已经通过了`);
+        if (form.target === "player") {
+          added = await addPlayer(bucket, me, { name: form.name, team: form.team, platform: form.platform, room: form.room, liquipedia: "" }, now);
+        } else if (form.target === "streamer") {
+          added = await addStreamer(bucket, me, { name: form.name, platform: form.platform, room: form.room }, now);
+        } else {
+          throw new Refuse("选一下加进主播名单还是选手库");
+        }
+      }
+      const changed = await setRecommend(env, me, n, one[2] === "reject" ? "rejected" : "approved", now, added);
+      const ok = one[2] === "approve" ? form.target : one[2] === "reject" ? "rejected" : "have";
+      return redirect(`/recommend?view=${view}&ok=${ok}&n=${changed}`);
+    } catch (error) {
+      if (!(error instanceof Refuse)) throw error;
+      return show(view, { error: error.message, draft: one[2] === "approve" ? { ...form, n, error: error.message } : null }, 400);
+    }
+  }
+
+  // ---------- 主播名单（12-08，反馈版 #136；不是职业选手的主播，发布时写进 esports.json 的 streamers，见 streamers.js） ----------
+  if (path === "/streamers" || path.startsWith("/streamers/")) {
+    const show = async (options = {}, status = 200) => {
+      const [items, changed] = await Promise.all([streamers(bucket), unpublished(env, now)]);
+      return respond(streamersPage(me, items, { now, banner: publishBanner(me, changed, now), ...options }), { status });
+    };
+    if (method === "GET") return path === "/streamers" ? show({ ok: okText(url.searchParams) }) : notFound();
+    if (method !== "POST") return notFound();
+    if (!can(me, "edit")) return readOnly();
+    let form = {};
+    try {
+      form = await readFields(request);
+      if (path === "/streamers/add") {
+        const added = await addStreamer(bucket, me, form, now);
+        return redirect(`/streamers?ok=added#s-${added.id}`);
+      }
+      const action = path.match(/^\/streamers\/([0-9a-f]{8})\/(save|delete)$/);
+      if (!action) return notFound();
+      if (action[2] === "save") {
+        return redirect(`/streamers?ok=${await saveStreamer(bucket, me, action[1], form, now) ? "saved" : "nochange"}#s-${action[1]}`);
+      }
+      await deleteStreamer(bucket, me, action[1], now);
+      return redirect("/streamers?ok=deleted");
+    } catch (error) {
+      if (!(error instanceof Refuse)) throw error;
+      return show({ error: error.message, draft: path === "/streamers/add" ? form : null }, 400);
     }
   }
 

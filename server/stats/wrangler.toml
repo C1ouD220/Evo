@@ -46,6 +46,12 @@ name = "FEEDBACK_VOTE_LIMITER"
 namespace_id = "1003"
 simple = { limit = 30, period = 60 }
 
+# 推荐主播（2026-12-08，反馈版 #136，见 recommend.js）的限速：同一个 IP 一分钟最多推荐 5 次（只在 Cloudflare 那边计数，不存）
+[[ratelimits]]
+name = "RECOMMEND_LIMITER"
+namespace_id = "1005"
+simple = { limit = 5, period = 60 }
+
 # 匿名统计 /v1/report、/v1/delete 的限速（2026-12-04 安全修复）：同一个 IP 一分钟最多 30 次（很多人共用一个 IPv4，
 # 第一次开统计的人一次要发好几批；被挡了 Evo 下次再发，不丢）。IPv6 按 /64 算，见 server/relay/client_ip.js 的 rateKey
 [[ratelimits]]

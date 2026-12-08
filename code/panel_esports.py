@@ -33,6 +33,8 @@
 - 关注（2026-11-20 用户要的；follows.py，名单存在 settings.json）：POST /esports/follow/<选手> 关注 / 取消，
   POST /esports/follow-notify 开 / 关开播通知（托盘里的 Evo 在后台查，follow_alerts.py）；电竞页最上面"我关注的"一块、
   两页上的星星按钮都用它们（_esports_follow.html）
+- 推荐主播（2026-12-08，反馈版 #136）：电竞页「正在进行」标题那行（"赛事管理员"左边）的"推荐主播"、主播的看直播页名单最下面一行，点了是同一个弹窗
+  （_esports_recommend.html），POST /esports/recommend 交给 recommend.py 发到统计服务器；赛管在后台审，玩家看不到结果
 这个文件不加载识别用的库。规则见 docs/面板.md"赛事页""看直播页"。
 """
 
@@ -58,6 +60,7 @@ import game_detect
 import live_status
 import map_rotation
 import qr
+import recommend
 import scrims_data
 import twitch_chat
 import watch_bilibili
@@ -196,6 +199,21 @@ def follow_config(data):
             "notify_url": url_for("esports.follow_notify"), "token": current_app.config["TOKEN"], "max": follows.MAX}
 
 
+def recommend_config():
+    """推荐主播的弹窗要的（_esports_recommend.html）：提交的地址、面板的口令、平台和认哪些网站（和服务器一样）、理由最多几个字。"""
+    return {"url": url_for("esports.recommend_post"), "token": current_app.config["TOKEN"], "hosts": recommend.HOSTS,
+            "platforms": [[key, recommend.platform_name(key)] for key in recommend.HOSTS],
+            "kinds": [["player", "职业选手", "在职业战队打比赛"], ["streamer", "主播", "不在职业战队"]],
+            "reason_max": recommend.REASON_MAX, "url_max": recommend.URL_MAX}
+
+
+@bp.post("/esports/recommend")
+def recommend_post():
+    """推荐主播：表单里 url、kind、platform、reason，回 recommend.create 的结果（{"ok"} 或 {"ok": False, "error", "field"}）。"""
+    form = request.form
+    return jsonify(recommend.create(form.get("url", ""), form.get("kind", ""), form.get("platform", ""), form.get("reason", "")))
+
+
 @bp.app_context_processor
 def _follow_context():
     """设置页的"开播通知"和"直播独立代理"要的（每个页面都能用）。"""
@@ -298,7 +316,7 @@ def page():
         # 主播名单（赛程文件里有才有这一块）：先照名单的顺序画出来，谁在播由页面里的脚本问 /esports/live
         streamers=[{**member(s, s.get("team", "")), "watch": url_for("esports.streamers", p=s["id"])}
                    for s in esports_data.streamers(data)],
-        follow=follow_config(data))
+        follow=follow_config(data), rec=recommend_config())
 
 
 # ---------- 训练赛积分（电竞页的子页，2026-12-01，和 APEX DATA TOOLBOX · 薄荷佬合作）----------
@@ -688,7 +706,7 @@ def streamers():
     selected = wanted if wanted in ids else None
     return render_template(
         "esports_watch.html", solo=True, noun="主播", teams=[], team_count=len(members), total=len(members), selected=selected,
-        event={"name": "主播", "stage": "", "state": None, "mark": None}, members=members,
+        event={"name": "主播", "stage": "", "state": None, "mark": None}, members=members, rec=recommend_config(),
         page_data={**watch_page_data(data, members, selected, url_for("esports.streamers_status")), "solo": True, "noun": "主播"})
 
 

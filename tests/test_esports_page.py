@@ -57,7 +57,8 @@ def text(html):
 
 
 def section(html, heading):
-    found = re.findall(rf'<section class="es-section"[^>]*>\s*(?:<div class="es-section-head">\s*)?<h2[^>]*>{heading}</h2>.*?</section>', html, re.S)
+    # 标题那一行可以多带几个类（2026-12-08 起"正在进行"那一行是 es-section-head es-live-head，放推荐主播）
+    found = re.findall(rf'<section class="es-section"[^>]*>\s*(?:<div class="es-section-head[^"]*">\s*)?<h2[^>]*>{heading}</h2>.*?</section>', html, re.S)
     return found[0] if found else ""
 
 

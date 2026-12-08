@@ -515,7 +515,7 @@ export function publishBanner(me, info, now, onPublish = false) {
 export function layout({ title, me = null, current = "", body, narrow = false, banner = "" }) {
   const link = (href, key, text) => `<a href="${href}"${current === key ? ' aria-current="page"' : ""}>${text}</a>`;
   const nav = me ? `<nav class="nav" aria-label="主导航">
-      ${link("/", "home", "首页")}${link("/stats", "stats", "数据")}${link("/feedback", "feedback", "反馈")}${link("/presets", "presets", "方案")}${link("/tips", "tips", "网友启动项")}${link("/players", "players", "选手库")}${link("/events", "events", "赛程")}${link("/publish", "publish", "发布")}${link("/pros", "pros", "资料")}
+      ${link("/", "home", "首页")}${link("/stats", "stats", "数据")}${link("/feedback", "feedback", "反馈")}${link("/presets", "presets", "方案")}${link("/tips", "tips", "网友启动项")}${link("/recommend", "recommend", "主播推荐")}${link("/players", "players", "选手库")}${link("/streamers", "streamers", "主播名单")}${link("/events", "events", "赛程")}${link("/publish", "publish", "发布")}${link("/pros", "pros", "资料")}
       ${me.role === "admin" ? link("/notices", "notices", "公告") + link("/pool", "pool", "素材") + link("/members", "members", "成员") : ""}
     </nav>
     <div class="me"><span class="me-name" title="${escape(me.name)}">${escape(me.name)}</span>${roleBadge(me.role)}
