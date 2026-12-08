@@ -210,10 +210,12 @@ def load(video):
     span = (hl.get("of_duration") if hl else None) or duration
     clip = None
     if hl:
-        start, stop = hl.get("from") or 0, hl.get("to") or 0
+        # from / to / index 不是数（改坏的 .json）当没有：groups() 排序、clock() 都不再抛错
+        start, stop = highlights._sort_number(hl.get("from")), highlights._sort_number(hl.get("to"))
         edit = hl.get("kind") == highlights.EDIT_KIND  # 快速剪辑（2026-11-26）：几段接起来的，"整局的 3 段"
         pieces = hl.get("pieces") if edit and isinstance(hl.get("pieces"), list) else []
-        clip = {"name": spaced(hl.get("name") or "高光"), "index": hl.get("index") or 0, "from": start, "edit": edit,
+        clip = {"name": spaced(hl.get("name") or "高光"), "index": highlights._sort_number(hl.get("index")), "from": start,
+                "edit": edit,
                 "range": f"{len(pieces)} 段" if edit else f"{clock(start)}–{clock(stop)}",
                 "kinds": list(dict.fromkeys(e["css"] for e in events))}
     group = f"{video.parent.name}/{video.stem}"

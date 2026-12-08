@@ -413,7 +413,8 @@ def set_show_name(show):
     reply = _request("POST", "/v1/me", data=json.dumps({"show_name": bool(show)}).encode(),
                      headers={"Content-Type": "application/json"}, timeout=15)
     cached = app_settings.get(ME_KEY) or {}
-    app_settings.set_value(ME_KEY, {**cached, "show_name": bool((reply.get("account") or {}).get("show_name"))})
+    account = reply.get("account") if isinstance(reply.get("account"), dict) else {}  # 和 refresh_me 一样：不是对象时当没有
+    app_settings.set_value(ME_KEY, {**cached, "show_name": bool(account.get("show_name"))})
     return reply
 
 

@@ -94,7 +94,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if method == "POST":
                 if Server.show_name_error:
                     return self._send(422, {"ok": False, "error": Server.show_name_error, "reason": "email_prefix"})
-                Server.me["account"]["show_name"] = json.loads(body)["show_name"]
+                if isinstance(Server.me.get("account"), dict):  # 测"回的 account 不是对象"时不改
+                    Server.me["account"]["show_name"] = json.loads(body)["show_name"]
             return self._send(200, Server.me)
         return self._send(404, {"ok": False, "error": "not_found"})
 
@@ -371,6 +372,18 @@ def panel_checks():
     Server.show_name_error = None
     good = client.post("/pool/show-name", data={"token": token, "show": "1"}, headers={"X-Evo-Fetch": "1"}).get_json()
     out["榜上显示昵称"] = good["ok"] and app_settings.get(pool_upload.ME_KEY)["show_name"] is True
+    # 点"显示昵称"时服务器回的 account 不是对象：和 /pool/status 一样当没有，不抛 AttributeError（以前 /pool/show-name 500）
+    saved_me = Server.me
+    Server.me = {**Server.me, "account": "不是对象"}
+    try:
+        answer = client.post("/pool/show-name", data={"token": token, "show": "1"}, headers={"X-Evo-Fetch": "1"})
+        odd_account = answer.status_code
+    except Exception:  # noqa: BLE001
+        odd_account = None
+    finally:
+        Server.me = saved_me
+    out[f"点显示昵称时服务器回的 account 不是对象：照样 200，当成没显示（{odd_account}）"] = (
+        odd_account == 200 and app_settings.get(pool_upload.ME_KEY)["show_name"] is False)
     client.post("/pool/off", data={"token": token}, headers={"X-Evo-Fetch": "1"})
     out["关掉"] = not pool_upload.is_on()
     return out
