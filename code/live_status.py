@@ -101,6 +101,8 @@ def _int(value):
         return int(float(value))
     except (TypeError, ValueError):
         return 0
+    except OverflowError:  # JSON 里能写 Infinity / 1e400：int(float('inf')) 抛的是 OverflowError，
+        return 0           # 以前会从 parse_douyu/parse_huya/parse_bilibili 冒出去，这一轮查开播整个断（2026-12-06）
 
 
 def _dict(value):

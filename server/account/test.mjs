@@ -784,5 +784,46 @@ check(cleanText("一二三四五六七八九十一二三四五六七", 16).lengt
   check(res.status === 200 && (await res.text()).startsWith("Evo account server"), "首页：一行字");
 }
 
+// ---------- 手机战绩增量同步 ----------
+{
+  const env = newEnv();
+  const [, desktop] = await signIn(env, "match-sync@example.com");
+  // A new OTP for a different device of the same account.
+  env.DB.db.prepare("DELETE FROM code_sends").run();
+  const [, mobile] = await signIn(env, "match-sync@example.com", DEVICE_B, { scope: "android" });
+  const [, other] = await signIn(env, "other-matches@example.com");
+  const pull = (token, after = 0) => call(env, "GET", `/v1/matches?after=${after}`, { token });
+  let generation = 0;
+  const put = (token, changes, epoch = ++generation) =>
+    call(env, "PUT", "/v1/matches", { token, body: { changes, generation: epoch } });
+  const record = { ended_at: "2026-12-06 21:05:11", player_name: "Fixture", mode: "ranked", kills: 1 };
+  const first = Array.from({ length: 100 }, (_, i) => ({ id: i + 1, record }));
+  check(mobile.scope === "android" && mobile.account.id === desktop.account.id, "手机使用同一 Evo 账户，登录钥匙有专用权限");
+  check((await pull(undefined))[0] === 401 && (await put(mobile.token, first))[0] === 403 &&
+        (await call(env, "GET", "/v1/backups", { token: mobile.token }))[0] === 403 &&
+        (await call(env, "GET", "/v1/me", { token: mobile.token }))[0] === 403, "未登录不能下载，手机钥匙只能拉战绩和退出");
+  check((await put(desktop.token, [...first, first[0]]))[0] === 400 &&
+        (await put(desktop.token, [{ id: 1, record: { ...record, kills: "1" } }]))[0] === 400, "非法增量批次整批拒绝");
+  const [, saved] = await put(desktop.token, first);
+  const firstGeneration = generation;
+  const [, duplicate] = await put(desktop.token, first, firstGeneration);
+  await put(desktop.token, [{ id: 101, record: { ...record, evidence_path: "local-only" } }]);
+  const [, page1] = await pull(mobile.token);
+  const [, page2] = await pull(mobile.token, page1.cursor);
+  check(saved.saved === 100 && duplicate.saved === 0 && page1.more && page1.changes.length === 100 &&
+        !page2.more && page2.changes.length === 1 && page2.changes[0].record.evidence_path === undefined,
+        "增量重试幂等，游标分页不漏局，只返回允许的字段");
+  check((await pull(other.token))[1].changes.length === 0, "不同 Evo 账户互不可见");
+  await put(desktop.token, [{ id: 1, record: { ...record, kills: 9 } }, { id: 101, record: null }]);
+  const [, stale] = await put(desktop.token, first, firstGeneration);
+  const [, updated] = await pull(mobile.token, page2.cursor);
+  check(stale.saved === 0 && updated.changes.length === 2 &&
+        updated.changes[0].record.kills === 9 && updated.changes[1].record === null,
+        "读到旧局修改和删除，迟到的重试不会覆盖更新");
+  await call(env, "POST", "/v1/delete", { token: desktop.token });
+  check((await pull(mobile.token))[0] === 401 &&
+        env.DB.rows("SELECT * FROM match_sync").length === 0, "注销同步清掉战绩和手机会话");
+}
+
 console.log(failed ? `\n${failed} 项没通过` : "\n全部通过");
 process.exit(failed ? 1 : 0);

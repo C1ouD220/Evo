@@ -679,7 +679,8 @@ export async function deleteAccount(env, accountId) {
     await env.FILES.delete(rows.map((r) => r.r2_key));
     const ids = rows.map((r) => r.id);
     await env.DB.batch([
-      env.DB.prepare(`DELETE FROM items WHERE id IN (${ids.map(() => "?").join(",")})`).bind(...ids),
+      // 每批最多 500 条，D1 每条语句最多绑定 100 个参数；用一个 JSON 数组传这一批编号。
+      env.DB.prepare("DELETE FROM items WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ids)),
       ...coverageDown(env, rows),
     ]);
     deleted += rows.length;

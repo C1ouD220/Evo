@@ -31,6 +31,8 @@ class FakeD1 {
     const make = (args) => ({
       bind: (...more) => make(more),
       exec() {
+        // D1 每条语句最多绑定 100 个参数，SQLite 本身允许更多。
+        if (args.length > 100) throw new Error(`D1 参数超过上限：${args.length} > 100`);
         const stmt = d1.db.prepare(sql);
         if (/^\s*(INSERT|UPDATE|DELETE)/i.test(sql) && !/RETURNING/i.test(sql)) {
           const r = stmt.run(...args);
@@ -586,6 +588,51 @@ check(late.status === 401 && !DB.one("SELECT 1 AS x FROM items WHERE account_id 
 DB.run("UPDATE gone SET at = 0 WHERE account_id = ?", aliceId);
 check((await put(alice, jpeg(1000, 78))).status === 200, "过了一小时还能认人（账户其实没删掉）：照收");
 await pool.deleteAccount(env, aliceId);
+
+// 注销的素材数可以超过 D1 的参数上限，也可以跨过素材清理的 500 条一批。
+for (const count of [100, 101, 501]) {
+  const DB = new FakeD1();
+  const FILES = new FakeR2();
+  const account = "a".repeat(32), other = "b".repeat(32);
+  const now = Date.now();
+  const addItem = (owner, i, hidden) => {
+    const id = pool.newId(now + i);
+    DB.run("INSERT INTO items (id, account_id, kind, source, content_type, bytes, sha256, r2_key, event, hidden, created_at) "
+      + "VALUES (?, ?, 'image', 'web', 'image/jpeg', 1, ?, ?, 'summary', ?, ?)",
+    id, owner, i.toString(16).padStart(64, "0"), id, hidden, now + i);
+    FILES.objects.set(id, { bytes: new Uint8Array(1) });
+    return id;
+  };
+  const otherKey = addItem(other, 0, 0);
+  for (let i = 1; i <= count; i++) addItem(account, i, i === count ? 1 : 0);
+  if (count === 501) {
+    // 旧版注销失败时，上一轮可能已经删掉 R2 对象，但 D1 还留着这一批记录。
+    const { r2_key } = DB.one("SELECT r2_key FROM items WHERE account_id = ? ORDER BY id LIMIT 1", account);
+    await FILES.delete(r2_key);
+  }
+  DB.run("INSERT INTO coverage (kind, aspect, lang, event, n) VALUES ('image', '', '', 'summary', ?)", count);
+  DB.run("INSERT INTO contributors (account_id, first_at, last_at) VALUES (?, ?, ?)", account, now, now);
+  DB.run("INSERT INTO web_sessions (h, account_id, created_at, seen_at, expires_at) VALUES (?, ?, ?, ?, ?)",
+    "test-session", account, now, now, now + 60000);
+
+  const cleanupEnv = { DB, FILES };
+  let result;
+  try {
+    result = await pool.deleteAccount(cleanupEnv, account);
+  } catch (e) {
+    check(false, `注销 ${count} 份素材：${e.message}；D1 剩 ${DB.one("SELECT COUNT(*) AS n FROM items WHERE account_id = ?", account).n} 条，R2 剩 ${FILES.objects.size - 1} 份`);
+    continue;
+  }
+  check(result.ok && result.deleted === count, `注销 ${count} 份素材：返回实际清理份数`);
+  check(!DB.one("SELECT 1 FROM items WHERE account_id = ?", account)
+    && !DB.one("SELECT 1 FROM contributors WHERE account_id = ?", account)
+    && !DB.one("SELECT 1 FROM web_sessions WHERE account_id = ?", account),
+  `注销 ${count} 份素材：清掉素材索引、贡献者和网站会话`);
+  const retry = await pool.deleteAccount(cleanupEnv, account);
+  check(retry.ok && retry.deleted === 0 && DB.one("SELECT id FROM items WHERE account_id = ?", other)?.id === otherKey
+    && FILES.objects.size === 1 && FILES.objects.has(otherKey) && DB.one("SELECT n FROM coverage").n === 1,
+  `注销 ${count} 份素材：重复调用成功，保留其他人的文件、索引和覆盖计数`);
+}
 
 // 网站登录的人注销：Cookie 也作废
 const login2 = await call("/v1/web/login", { method: "POST", body: JSON.stringify({ email: "dave@example.com", code: "123456" }) });

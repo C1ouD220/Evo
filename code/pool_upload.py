@@ -105,10 +105,15 @@ def _sent_all():
 
 
 def sent(account_id=None):
-    """这个账户传过的：{"matches": {本机编号: 传上去的编号}, "files": {文件 SHA-256: 传上去的编号}, "rejected": {文件 SHA-256: 原因}}。"""
+    """这个账户传过的：{"matches": {本机编号: 传上去的编号}, "files": {文件 SHA-256: 传上去的编号}, "rejected": {文件 SHA-256: 原因}}。
+
+    每一项不是字典时当空的（2026-12-06）：这个文件坏了、或者被同步工具写成了字符串，
+    以前 `dict("oops")` 会抛 ValueError，面板**每一页**都 500，只能去数据文件夹手删文件。"""
     account_id = account_id or (account.state() or {}).get("id")
     mine = _sent_all().get(account_id or "", {})
-    return {k: dict(mine.get(k) or {}) for k in ("matches", "files", "rejected")}
+    if not isinstance(mine, dict):
+        mine = {}
+    return {k: mine.get(k) if isinstance(mine.get(k), dict) else {} for k in ("matches", "files", "rejected")}
 
 
 def _remember(account_id, kind, key, value):

@@ -122,9 +122,27 @@ def unit_checks(tmp):
     nv = obs_engine.encoder_settings(rules, "obs_nvenc_h264_tex", 5600)
     amd = obs_engine.encoder_settings(rules, "h264_texture_amf", 5600)
     intel = obs_engine.encoder_settings(rules, "obs_qsv11_v2", 5600)
-    out[f"编码器的设置照 Evo 给 ffmpeg 的：N 卡 VBR p4、最高 1.5 倍、每 2 秒一个关键帧、B 帧 3；A 卡 B 帧 2；Intel 不开（{nv}）"] = (
-        nv["rate_control"] == "VBR" and nv["preset2"] == "p4" and nv["bitrate"] == 5600 and nv["max_bitrate"] == 8400
+    out[f"编码器的设置照 Evo 给 ffmpeg 的：N 卡 VBR preset p4（OBS 33 读 preset 不读 preset2）、前瞻关、AQ 默认关、最高 1.5 倍、"
+        f"每 2 秒一个关键帧、B 帧 3；A 卡 B 帧 2；Intel 不开（{nv}）"] = (
+        nv["rate_control"] == "VBR" and nv["preset"] == "p4" and nv["preset2"] == "p4" and nv["lookahead"] is False
+        and nv["adaptive_quantization"] is False and "psycho_aq" not in nv
+        and nv["bitrate"] == 5600 and nv["max_bitrate"] == 8400
         and nv["keyint_sec"] == 2 and nv["bf"] == 3 and amd["bf"] == 2 and amd["preset"] == "balanced" and intel["bf"] == 0)
+    aq_by_q = {q: obs_engine.encoder_settings(rules, "obs_nvenc_h264_tex", 5600, quality=q)["adaptive_quantization"]
+               for q in ("small", "standard", "high", "best", "custom")}
+    out[f"N 卡 adaptive_quantization 按画质预设覆盖：标准/省空间/自定义关，高/很高开（{aq_by_q}）"] = (
+        aq_by_q == {"small": False, "standard": False, "high": True, "best": True, "custom": False})
+    # 老配置只有 preset2 / psycho_aq（旧插件的键）：兼容映射到 preset / adaptive_quantization；新键优先
+    legacy = obs_engine.encoder_settings(
+        {"obs_encoder_settings": {"nvenc": {"rate_control": "VBR", "preset2": "p4", "psycho_aq": False}}},
+        "obs_nvenc_h264_tex", 5600)
+    prefer = obs_engine.encoder_settings(
+        {"obs_encoder_settings": {"nvenc": {"preset": "p4", "preset2": "p6", "adaptive_quantization": False, "psycho_aq": True}}},
+        "obs_nvenc_h264_tex", 5600)
+    out[f"N 卡旧键兼容与新键优先：legacy=({legacy.get('preset')}, {legacy.get('adaptive_quantization')})，"
+        f"prefer=({prefer.get('preset')}, {prefer.get('adaptive_quantization')})"] = (
+        legacy["preset"] == "p4" and legacy["adaptive_quantization"] is False
+        and prefer["preset"] == "p4" and prefer["adaptive_quantization"] is False)
     out["窗口名里的 # 和 : 照 OBS 的规矩换成 #22、#3A"] = (
         obs_engine.window_spec("Apex: #1", "Respawn001", "r5apex_dx12.exe") == "Apex#3A #221:Respawn001:r5apex_dx12.exe")
 
@@ -137,6 +155,9 @@ def unit_checks(tmp):
         and plan["tracks"] == 7 and kinds == [("window_capture", True, None), ("monitor_capture", False, None),
                                               ("wasapi_process_output_capture", True, 3), ("wasapi_input_capture", True, 5)]
         and plan["sources"][3]["volume"] == 0.5 and plan["track_names"] == {1: "混音", 2: "游戏", 3: "麦克风"}
+        and plan["encoder_settings"]["preset"] == "p4" and plan["encoder_settings"]["lookahead"] is False
+        and plan["encoder_settings"]["adaptive_quantization"] is False
+        and obs_engine.make_plan(rules, recorder.Options(quality="high"), "obs_nvenc_h264_tex", window, tmp / "rec")["encoder_settings"]["adaptive_quantization"] is True
         and plan["bitrate"] == recorder.bitrate(rules, 1920, 1080, 60, "h264", "standard"))
     native = obs_engine.make_plan(rules, recorder.Options(size="native", audio=True, audio_source="system"), "obs_nvenc_h264_tex",
                                   {**window, "size": (2561, 1441)}, tmp / "rec")
@@ -513,8 +534,8 @@ def adapter_checks(tmp):
         and obs_engine.pick_encoder(rules, "h264", both, "nvenc", "nvenc") == ("h264", "obs_nvenc_h264_tex"))
 
     real = {name: getattr(obs_engine, name) for name in (
-        "probe", "adapters", "gpu_luids", "screen_luid", "monitor_of", "primary_monitor", "launch", "quit_obs",
-        "calm_obs_windows", "window_info", "find_dir")}
+        "probe", "adapters", "gpu_luids", "screen_luid", "monitor_of", "primary_monitor", "monitor_device", "launch",
+        "quit_obs", "calm_obs_windows", "window_info", "find_dir")}
     real_rec = (recorder.find_window, recorder.window_capture_has_border)
     real_key = capture.GPU_PREFS_KEY
     capture.GPU_PREFS_KEY = TEST_GPU_KEY
@@ -565,6 +586,7 @@ def adapter_checks(tmp):
         obs_engine.gpu_luids = lambda: (LOW, HIGH)
         obs_engine.monitor_of = lambda hwnd=None: 111
         obs_engine.primary_monitor = lambda: ("MON", 1920, 1080)
+        obs_engine.monitor_device = lambda hmonitor: ("MON", 1920, 1080) if hmonitor == 111 else (None, None, None)
         obs_engine.quit_obs = lambda proc, wait=None: quits.append(len(launched))
         obs_engine.calm_obs_windows = lambda *a, **k: {}
         obs_dir = tmp / "obs_wrong_gpu"
@@ -684,6 +706,44 @@ def adapter_checks(tmp):
         out[f"只抓游戏窗口（Windows 11）不查显卡：窗口采集跨显卡也抓得到，OBS 在 N 卡上也照常录（启动 {n} 次，{rec.capture_mode}）"] = (
             n == 1 and rec.capture_mode == "window" and launched[-1]["started"] and obs_engine.obs_preference(tmp / "obs_window") is None
             and not any("不是接着屏幕" in l for l in lines))
+        desk_rec = obs_engine.EmbeddedRecording("ffmpeg.exe", recorder.Options(source="desktop", audio=True, audio_source="game"),
+                                                tmp / "rec_desk_audio", log=lambda *_: None, rules=rules,
+                                                obs_dir=tmp / "obs_window", find_pid_name=lambda pid: "r5apex_dx12.exe")
+        desk_cap = desk_rec._capture(apex_pid=1234)
+        desk_plan = obs_engine.make_plan(rules, desk_rec.options, "obs_nvenc_h264_tex", desk_cap, tmp / "rec_desk_audio")
+        desk_kinds = [s["kind"] for s in desk_plan["sources"]]
+        out[f"录整个屏幕时仍带上游戏窗口 spec，不丢「只录游戏声音」音轨（{desk_cap.get('mode')}，{desk_kinds}）"] = (
+            desk_cap["mode"] == "monitor" and desk_cap["spec"] == "Apex Legends:Respawn001:r5apex_dx12.exe"
+            and "wasapi_process_output_capture" in desk_kinds and desk_plan["audio_tracks"] == ["game"])
+
+        # 录整个屏幕录游戏所在的那块（PR #96 原来录主显示器：Apex 开在副屏上就录错屏）
+        monitors = {111: ("MON", 1920, 1080), 222: ("MON2", 2560, 1440)}
+        obs_engine.monitor_of = lambda hwnd=None: 222 if hwnd else 111  # 游戏在副屏 222 上，主显示器是 111
+        obs_engine.monitor_device = lambda hmonitor: monitors.get(hmonitor, (None, None, None))
+        side = desk_rec._capture(apex_pid=1234)
+        side_plan = obs_engine.make_plan(rules, desk_rec.options, "obs_nvenc_h264_tex", side, tmp / "rec_desk_audio")
+        side_id = side_plan["sources"][0]["settings"]["monitor_id"]
+        win_rec = obs_engine.EmbeddedRecording("ffmpeg.exe", recorder.Options(source="window", audio=False),
+                                               tmp / "rec_side_window", log=lambda *_: None, rules=rules,
+                                               obs_dir=tmp / "obs_window", find_pid_name=lambda pid: "r5apex_dx12.exe")
+        side_win = win_rec._capture(apex_pid=1234)
+        side_win_plan = obs_engine.make_plan(rules, win_rec.options, "obs_nvenc_h264_tex", side_win, tmp / "rec_side_window")
+        hidden_id = side_win_plan["sources"][1]["settings"]["monitor_id"]
+        obs_engine.monitor_device = lambda hmonitor: (None, None, None)  # 读不到游戏那块
+        unreadable = desk_rec._capture(apex_pid=1234)
+        recorder.find_window = lambda pid: None  # 找不到游戏窗口
+        obs_engine.monitor_device = lambda hmonitor: monitors.get(hmonitor, (None, None, None))
+        no_window = desk_rec._capture(apex_pid=1234)
+        recorder.find_window = lambda pid: 999
+        obs_engine.monitor_of = lambda hwnd=None: 111
+        out[f"Apex 开在副屏上：录整个屏幕录副屏（{side['monitor_id']}，{side['size']}，显卡按 {side['hmonitor']} 找），"
+            f"只抓窗口时藏着的显示器采集也是副屏（{hidden_id}）；读不到那块（{unreadable['monitor_id']}）、找不到窗口"
+            f"（{no_window['monitor_id']}）才录主显示器"] = (
+            side["mode"] == "monitor" and side["monitor_id"] == "MON2" and side["size"] == (2560, 1440)
+            and side["hmonitor"] == 222 and side_id == "MON2"
+            and side_win["mode"] == "window" and side_win["hmonitor"] == 222 and hidden_id == "MON2"
+            and unreadable["monitor_id"] == "MON" and unreadable["hmonitor"] == 111 and unreadable["size"] == (1920, 1080)
+            and no_window["monitor_id"] == "MON" and no_window["hmonitor"] == 111 and no_window["spec"] is None)
 
         remove_gpu_key()
         capture.set_preference(obs_engine.exe_path(tmp / "obs_set"), "2")

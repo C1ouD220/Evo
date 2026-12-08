@@ -28,15 +28,18 @@
       {% endif %}
       {{ note(rec, "toggle") }}
     </div>
-    <form method="post" action="{{ url_for('recordings.toggle') }}">
+    {% set rec_busy = '关闭中' if rec.enabled else ('检测中' if rec.strategy == 'evo' else '开启中') %}
+    <form method="post" action="{{ url_for('recordings.toggle') }}" data-switch-busy="{{ rec_busy }}">
       <input type="hidden" name="token" value="{{ token }}">
       <input type="hidden" name="on" value="{{ '0' if rec.enabled else '1' }}">
       <button type="submit" class="switch" role="switch" aria-checked="{{ 'true' if rec.enabled else 'false' }}"
               aria-labelledby="rec-name" {% if rec.blocked %}aria-describedby="rec-blocked"{% endif %}
+              data-switch-busy="{{ rec_busy }}"
               {{ 'disabled' if rec.blocked and not rec.enabled }}>
-        <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
+        <span class="switch-track" aria-hidden="true"><span class="switch-knob"><progress class="switch-spinner" aria-hidden="true" hidden></progress></span></span>
         <span class="switch-state" aria-hidden="true">{{ '已开启' if rec.enabled else '已关闭' }}</span>
       </button>
+      <span class="sr-only" role="status" aria-live="polite" data-switch-live></span>
     </form>
   </div>
 
@@ -199,6 +202,21 @@
   </form>
 
   {% if rec.strategy == 'evo' %}{# 用 OBS 录时画质、声音、麦克风都在 OBS 里设置，这几项不显示（2026-11-29 用户定的：不显示，不是变灰） #}
+  {# 录制画面（说法对齐识别"截屏方式"）：只录 Apex 的窗口（默认）/ 录整个屏幕（游戏所在的那块）；名字下面不写说明 #}
+  <form method="post" action="{{ url_for('recordings.save_source') }}" class="setting rec-group" id="rec-source-form" data-autosave>
+    <input type="hidden" name="token" value="{{ token }}">
+    <div class="setting-text">
+      <label class="setting-name" for="rec-source">录制画面</label>
+      {{ note(rec, "source") }}
+      <div class="setting-desc autosave-status" id="rec-source-status" data-autosave-status role="status" aria-live="polite"></div>
+    </div>
+    <select id="rec-source" name="source">
+      {% for one in rec.sources %}
+      <option value="{{ one.value }}"{{ ' selected' if one.value == rec.source }}{{ ' disabled' if one.disabled }}>{{ one.name }}</option>
+      {% endfor %}
+    </select>
+    <noscript><button type="submit" class="btn">保存</button></noscript>
+  </form>
   {# 画质：几项一起提交，改了哪一项都马上存（settings.html 的 data-autosave，2026-11-28）；下面那一行随选的变（estimates 里先算好了每种组合，脚本只是查表） #}
   <form method="post" action="{{ url_for('recordings.save_quality') }}" class="rec-group" id="rec-quality" data-autosave
         data-estimates='{{ rec.estimates | tojson }}' data-quality-labels='{{ rec.quality_labels | tojson }}'>

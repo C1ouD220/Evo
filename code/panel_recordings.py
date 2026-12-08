@@ -108,6 +108,7 @@ QUALITY_NAMES = {"best": "很高", "high": "高", "standard": "标准（推荐�
 CODEC_NAMES = {"h264": "H.264", "av1": "AV1"}
 CODEC_NEEDS = {"av1": "（要 RTX 40、RX 7000、Intel Arc 及以后的显卡）"}  # 显卡编不了时写在原因后面
 AUDIO_SOURCE_NAMES = {"game": "只录 Apex 的声音", "system": "电脑上所有的声音"}  # 2026-11-21 用户定的两档
+SOURCE_NAMES = {"window": "只录 Apex 的窗口", "desktop": "录整个屏幕"}  # 录制画面（说法对齐识别的"截屏方式"）
 # 电脑上所有的声音录哪个播放设备（2026-12-02 用户要的）：下面那句是用户改定的说法
 DEVICE_HINT = "建议选择和你的游戏、语音软件一样的输出设备"
 PLAYBACK_DEVICES = None  # 测试用：换掉列播放设备（默认 obs_engine.playback_devices）
@@ -741,8 +742,8 @@ def no_encoder_why(found):
 def current_options(rules=None):
     """设置里现在的画质（和开录时一样按 recorder.options_from：没设过的、配置里已经没有的那一档用默认）。"""
     opts = recorder.options_from(app_settings.load(), rules)
-    return {"size": opts.size, "fps": opts.fps, "quality": opts.quality, "kbps": opts.kbps, "codec": opts.codec,
-            "audio_source": opts.audio_source, "mic": opts.mic, "mic_volume": opts.mic_volume}
+    return {"source": opts.source, "size": opts.size, "fps": opts.fps, "quality": opts.quality, "kbps": opts.kbps,
+            "codec": opts.codec, "audio_source": opts.audio_source, "mic": opts.mic, "mic_volume": opts.mic_volume}
 
 
 def limit_gb():
@@ -759,7 +760,8 @@ def estimate(rules, native, size, fps, quality, codec, limit, kbps=None):
     per_match = rate / 8 * MATCH_MINUTES * 60
     keep = int(limit * 2 ** 30 // per_match)
     head = f"按 {rate // 1000} kbps 算" if quality == recorder.CUSTOM else f"按 {width} × {height} 算约 {rate / 1e6:.1f} Mbps"
-    return f"{head}，一局（{MATCH_MINUTES} 分钟）约 {size_text(per_match)}，{limit:g} GB 能存约 {keep} 局"
+    return (f"{head}，一局（{MATCH_MINUTES} 分钟）约 {size_text(per_match)}；"
+            f"硬盘上限 {limit:g} GB 约能存 {keep} 局")
 
 
 def quality_labels(rules, native, size, fps, codec):
@@ -840,6 +842,8 @@ def settings_view():
     picked = highlights.choices(settings, rules)
     keep = highlights.keep_rules(settings)
     obs_conf = obs_control.saved_conf(settings)
+    window_ok = not recorder.window_capture_has_border()
+    source_choice = opts["source"] if window_ok else "desktop"
     return {
         # 剪高光（2026-11-21）：录制模式、高光包括哪些事件、每种事件前后录几秒（滑块）
         "mode": highlights.mode(settings), "modes": [{"value": k, "name": MODE_NAMES.get(k, k)} for k in highlights.MODES],
@@ -867,7 +871,11 @@ def settings_view():
         "obs": obs_control.describe(obs_conf, settings=settings) if strategy == "obs" else None,
         "obs_read": obs_conf is not None,
         "encoder": f"{family_name(encoder)} 显卡" if encoder else None,
-        "win10_note": WIN10_NOTE if recorder.window_capture_has_border() else None,
+        "win10_note": WIN10_NOTE if not window_ok else None,
+        "source": source_choice,
+        "sources": [{"value": k, "disabled": k == "window" and not window_ok,
+                     "name": f"{SOURCE_NAMES[k]}（Windows 10 上用不了）" if k == "window" and not window_ok else SOURCE_NAMES[k]}
+                    for k in recorder.SOURCES],
         "recheck": bool(blocked and ffmpeg and obs_dir),  # 检测不过：开关下面放"重新检测"按钮
         "sizes": [{"value": k, "name": SIZE_NAMES.get(k, k)} for k in rules["sizes"]],
         "fps": rules["fps"],
@@ -1035,6 +1043,18 @@ def save_start():
         return _done("start", "没保存：选项不对，刷新一下页面再试", error=True)
     app_settings.set_value(recorder.START_KEY, value)
     return _done("start", "已保存，从下一局开始生效", reload=True)
+
+
+@bp.post("/settings/recording/source")
+def save_source():
+    """录制画面：只录 Apex 的窗口（窗口采集，默认，仅 Windows 11）/ 录整个屏幕（桌面复制，游戏所在的那块）。改了就存，从下一局开始生效。"""
+    value = request.form.get("source")
+    if value not in recorder.SOURCES:
+        return _done("source", "没保存：选项不对，刷新一下页面再试", error=True)
+    if value == "window" and recorder.window_capture_has_border():
+        return _done("source", "没保存：Windows 10 上只抓窗口时屏幕上会有一圈黄框（系统画的，关不掉）", error=True)
+    app_settings.set_value(recorder.SOURCE_KEY, value)
+    return _done("source", "已保存，从下一局开始生效")
 
 
 @bp.post("/settings/recording/modes")
@@ -1251,7 +1271,7 @@ def save_limit():
         return _done("limit", f"没保存：要填 {lo} 到 {hi} 之间的数", error=True)
     app_settings.set_value("recording_limit_gb", int(gb) if gb == int(gb) else gb)
     used = sum(v.stat().st_size for v in _videos(folder()))
-    # 画质下面那一行"30 GB 能存约 38 局"按上限算：改了就存时页面重新打开一次（reload）
+    # 画质下面那一行"硬盘上限 30 GB 约能存 38 局"按上限算：改了就存时页面重新打开一次（reload）
     if used > gb * 2 ** 30:  # 现在不删（和平时一样，录完一局才删）：先说清楚
         return _done("limit", f"保存了。现在的录像共 {size_text(used)}，超过了上限：录完下一局时会从最旧的删起，跳过已收藏的录像和快速剪辑", reload=True)
     return _done("limit", "保存了", reload=True)

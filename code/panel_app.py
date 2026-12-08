@@ -513,7 +513,6 @@ def template_globals():
         "account_view": account_view(),
         # 侧边栏的账户块和菜单（_side.html）：登录了的 Evo 账户和头像（panel_account.me_view；不联网）
         "me": panel_account.me_view(),
-        "login_prompt": panel_account.login_prompt(),  # 没登录时提示登录（账户菜单里能关，设置页"常规"里能开）
         # 侧边栏的铃铛（消息中心，2026-12-05）：没读的消息有几条（只读本机文件，还没有消息时是 0）
         "unread_messages": messages.unread(),
         # 侧边栏下面的「Evo 占用」（_usage.html，每一页都有）、总览页的「赛季倒计时」（_season_countdown.html）：用到时才算
@@ -965,6 +964,14 @@ def today_matches(rows):
     return [r for r in rows if (r["ended_at"] or "") >= since]
 
 
+def today_summary(rows, account):
+    """总览页和刷新接口共用的今日统计，含当前账号和分享提示需要的待确认局数。"""
+    current = account["current"]
+    return {"records": len(rows), "games": sum(1 for r in rows if in_stats(r)), "rp": rp_sum(rows),
+            "review": sum(1 for r in rows if r["needs_review"]),
+            "account": "all" if account["all"] else (current["id"] if current else None)}
+
+
 # ---------- 数据页的统计 ----------
 
 MIN_MATE_GAMES = 2  # 常一起玩的队友：一起打过这么多局才列出（排位单排时只遇到一次的路人不列）
@@ -1372,22 +1379,23 @@ def overview():
     if moved:
         return moved
     range_key = choose_range(request.args)
-    names = account_view()["names"]
+    account = account_view()
+    names = account["names"]
     rows = storage.all_matches(db(), names)
     lobby = storage.lobby_readings(db(), names)  # 每次回大厅读到的段位（总分以它为准）
     # 赛季：段位卡片、走势图、最近对局也只看这个赛季（上赛季的段位卡片 = 上赛季结束时的段位）
     in_range, rank_rows, rank_lobby = range_scope(rows, lobby, range_key)
-    today = today_matches(rows)
+    today = today_summary(today_matches(rows), account)
     predator = predator_line.card(*predator_inputs(rows, lobby))  # 猎杀线：钻石以上的账号默认出现（先问一句再联网）
     # 分享：今日战绩、概况（近 30 局 / 全部，页面是赛季时用近 30 局）。"全部账号"时不能分享（几个账号的段位混在一起）
     # review：其中有几局待确认（对话框里提醒：确认后图上的数字更准）
     share = None
-    if rows and not account_view()["all"]:
+    if rows and not account["all"]:
         share_range = range_key if range_key in SHARE_RANGES else "30"
         shared = rows if share_range == "all" else rows[-30:]
         share = {"player": share_player(rows), "options": [
-            {**share_options("today"), "label": "今日战绩", "disabled": None if today else "今天还没有对局",
-             "review": sum(1 for r in today if r["needs_review"])},
+            {**share_options("today"), "label": "今日战绩", "disabled": None if today["records"] else "今天还没有对局",
+             "review": today["review"]},
             {**share_options("overview", range=share_range), "label": f"{RANGES[share_range]}概况",
              "review": sum(1 for r in shared if r["needs_review"])},
         ]}
@@ -1410,8 +1418,7 @@ def overview():
         rank=rank_card(rank_rows, rank_lobby),
         chart=chart,
         range_rp=rp_sum(in_range),
-        today_rp=rp_sum(today),
-        today_games=sum(1 for r in today if in_stats(r)),  # 开局就退出的局不算局数（2026-12-02）
+        today=today,
         stats=stat_cards(in_range),
         recent=[view(r) for r in reversed(in_range[-5:])],
         legends=legend_bars(in_range),
@@ -1459,6 +1466,14 @@ def game_screen():
     """Apex 的窗口在不在主显示器上、有没有铺满（game_window.py，只问 Windows 窗口在哪块显示器上、多大）：
     总览页看得见时每 10 秒问一次，开在副屏上、开成窗口模式时显示提示条，改好了就收起。"""
     return jsonify(game_window.panel_view())
+
+
+@app.get("/overview/today")
+def overview_today():
+    account = account_view()
+    since = f"{day_start(datetime.now()):%Y-%m-%d %H:%M:%S}"
+    rows, _ = storage.query_matches(db(), names=account["names"], between=(since, None), limit=-1)
+    return jsonify(today_summary(rows, account)), {"Cache-Control": "no-store"}
 
 
 # ---------- 战绩页的校准行（2026-11-11 用户决定，见 calibration.py 开头） ----------

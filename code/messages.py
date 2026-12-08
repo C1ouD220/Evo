@@ -1,5 +1,6 @@
 """消息中心（2026-12-05 用户定的，组队大厅二期）：侧边栏一个铃铛、显示未读数，点进去是消息页（panel_messages.py）。
-组队的消息（squad_watch.py）、开发者公告（notice_check）、关注的主播开播（follow_alerts）、新版本提示都记一条，保留 30 天。
+组队的消息（squad_watch.py）、开发者公告（notice_check）、关注的主播开播（follow_alerts）、新版本提示、
+对局中内存或显存快用完了（system_load.FullAlert，2026-12-07）都记一条，保留 30 天。
 
 - 存在数据文件夹 data/messages.db（SQLite：托盘、面板两个进程都会写，SQLite 自己管同时写）。只在本机，不上传
 - 每条：种类（KINDS）、标题、正文（都是 Evo 自己写的固定说法，不放别人写的字；公告正文是开发者写的）、可以点去的页面（Evo 里的地址）、
@@ -18,7 +19,7 @@ from paths import DB_DIR
 PATH = DB_DIR / "messages.db"
 KEEP_DAYS = 30
 MAX_ROWS = 500
-KINDS = {"squad": "组队", "notice": "公告", "live": "开播", "update": "新版本"}
+KINDS = {"squad": "组队", "notice": "公告", "live": "开播", "update": "新版本", "pc": "电脑"}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
