@@ -228,6 +228,19 @@ def checks():
     out["停止记录时日志里写存了几张、压缩和写盘多少毫秒"] = any(line.startswith("素材池：这次记录存了") and "压缩平均" in line
                                                    for line in log)
 
+    # 外面的/改坏的 matches.json（不是对象）：这一局结束的编号照样记下（2026-12-06，以前 TypeError 被吞成一行日志）
+    cap, conn, clock, hud, im, folder, log = make()
+    im.started, im.active, im.saw_game = datetime(2026, 12, 2, 20, 0), True, True
+    play(cap, clock, im, 0.3)
+    key = cap.key
+    (folder / pool_capture.MAP_FILE).write_text("[1, 2, 3]", encoding="utf-8")
+    conn.execute("INSERT INTO matches (match_id) VALUES (43)")
+    cap.round_end()
+    cap.close()
+    mapping = json.loads((folder / pool_capture.MAP_FILE).read_text(encoding="utf-8"))
+    out["matches.json 是坏数据（数组）时：这一局结束的编号照样记下，不抛错"] = (
+        isinstance(mapping, dict) and mapping.get(key, {}).get("id") == 43)
+
     # 后台排满了（击杀扎堆、电脑慢）：这一张不存，不在内存里攒
     cap, conn, clock, hud, im, folder, log = make()
     im.started, im.active, im.saw_game = datetime(2026, 12, 2, 20, 0), True, True

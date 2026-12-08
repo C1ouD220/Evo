@@ -177,7 +177,8 @@ def plan(events, duration, picked, keyframes=None):
     windows = []
     for e in events:
         c, t = picked.get(e.get("kind")), e.get("t")
-        if not c or not c.get("on") or isinstance(t, bool) or not isinstance(t, (int, float)):
+        # NaN（JSON 里可以写 NaN 字面量）不挡的话 max/min 会把它落成整段，整局都算成一次"击杀"
+        if not c or not c.get("on") or isinstance(t, bool) or not isinstance(t, (int, float)) or not math.isfinite(t):
             continue
         start, end = max(0.0, t - c["before"]), min(float(duration), t + c["after"])
         if keyframes:
@@ -361,6 +362,12 @@ def is_edit(meta):
     return is_clip(meta) and meta["highlight"].get("kind") == EDIT_KIND
 
 
+def _sort_number(value):
+    """排序用：不是数（外面的、改坏的 .json 里写成 "0.5"、true、null）都当 0。
+    以前直接拿 from / index 比较，字符串和数字一比就抛 TypeError，录像播放页和保存高光都会 500。"""
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else 0
+
+
 def root(video):
     """录像根文件夹：整局录像在"年-月"文件夹里，它的上一层就是（片段在「highlights」里时也一样）；不在月份文件夹里的
     （测试、手动放的）就把它的文件夹当成根，片段照样放在旁边的「highlights」里。"""
@@ -386,7 +393,8 @@ def existing(video, edits=True):
         meta = read_meta(clip)
         if is_clip(meta) and recorder.group_path(clip, meta) == video and (edits or not is_edit(meta)):
             hl = meta["highlight"]
-            found.append(((1, hl.get("index") or 0) if is_edit(meta) else (0, hl.get("from") or 0), clip.name, clip))
+            key = (1, _sort_number(hl.get("index"))) if is_edit(meta) else (0, _sort_number(hl.get("from")))
+            found.append((key, clip.name, clip))
     return [clip for _, _, clip in sorted(found)]
 
 
