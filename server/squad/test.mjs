@@ -406,7 +406,7 @@ check((await post(`/v1/cars/${cq.json.car.id}/join`, q, { seat: seat("19019") })
     else if (refused === null) refused = r;
   }
   const listed = (await me(flooder)).cars.find((c) => c.id === carId);
-  check(accepted === s.MAX_PENDING_PER_CAR && refused?.status === 429 && refused?.json.error === "too_many_pending"
+  check(accepted === s.MAX_PENDING_PER_CAR && refused?.status === 409 && refused?.json.error === "full"
     && listed.applications.length === s.MAX_PENDING_PER_CAR,
     `一辆车上挂着的申请有上限：收了 ${accepted} 条，第 ${accepted + 1} 条被拒（车主看得到 ${listed.applications.length} 条）`);
 }

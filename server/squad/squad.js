@@ -574,7 +574,10 @@ async function joinCar(env, request, who, me, id, now) {
     if (state.pending.length >= MAX_PENDING) return fail("too_many_pending", 409, { max: MAX_PENDING });
     const queued = (await env.DB.prepare("SELECT COUNT(*) AS n FROM applications WHERE car_id = ? AND state = 'pending'")
       .bind(id).first()).n;
-    if (queued >= MAX_PENDING_PER_CAR) return fail("too_many_pending", 429, { max: MAX_PENDING_PER_CAR });
+    // 车上的申请满了回 full（409），和"座位满了"同一个码（2026-12-06 返工，PR #68 维护者意见）：
+    // 原来回 too_many_pending，Evo 前端把两种原因都显示成「最多同时申请 5 辆车，先撤回一个」，
+    // 玩家撤回自己的申请也没用（真正的原因是车满了）。回 full 前端就显示现成的「车已经满了」，不用加新文案。
+    if (queued >= MAX_PENDING_PER_CAR) return fail("full", 409);
     const app = await env.DB.prepare(
       "INSERT INTO applications (car_id, player, at, positions, identities, oopz, card, mail) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
     ).bind(id, who.player, now, seat.positions, seat.identities, seat.oopz, seat.card, seat.mail).first();
