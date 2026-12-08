@@ -107,6 +107,14 @@
       </a>
     </div>
 
+    {# 多屏全屏（2026-12-08 用户要的，位置也是用户框的："去X看"那一排下面、靠右）：整个多屏一起全屏，格子的摆法不变；
+       全屏时鼠标移到屏幕最右边，右边一栏滑出来，可以换人。每格控制条上的全屏照旧只放大那一格（2026-11-22 用户要的）。只在多屏时有 #}
+    <div class="watch-wall-row" id="watch-wall-row" hidden>
+      <button type="button" class="btn watch-link" id="watch-wall-full">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"></path><path d="M8.5 8.5h7v7h-7zM12 8.5v7M8.5 12h7"></path></svg>多屏全屏
+      </button>
+    </div>
+
     <div class="watch-mates" id="watch-mates" hidden>
       <span class="watch-mates-label" id="watch-mates-label">同队视角</span>
       <span class="watch-mates-list" id="watch-mates-list" role="group" aria-labelledby="watch-mates-label"></span>
@@ -128,6 +136,15 @@
 
   <aside class="watch-side" id="watch-side" aria-labelledby="h-watch-teams">
     <div class="watch-side-head">
+      {# 多屏全屏时才有（2026-12-08 用户要的）：从屏幕右边拉出来的这一栏顶上也能换单屏 / 双屏 / 三屏 / 四屏 / 四宫格。
+         和顶上那一排是同一套按钮（data-layout），选中哪个两边一起变 #}
+      <div class="watch-seg watch-side-layout" role="group" aria-label="同时看几路直播">
+        <button type="button" class="on" aria-pressed="true" data-layout="1">单屏</button>
+        <button type="button" aria-pressed="false" data-layout="2">双屏</button>
+        <button type="button" aria-pressed="false" data-layout="3">三屏</button>
+        <button type="button" aria-pressed="false" data-layout="4">四屏</button>
+        <button type="button" aria-pressed="false" data-layout="4" data-grid="1" title="四格一样大（2×2）">四宫格</button>
+      </div>
       <div class="watch-side-title">
         <h2 id="h-watch-teams">{{ "主播" if solo else "队伍" }}</h2>
         {# 一句完整的话，到了以后读屏软件念一次 #}
@@ -228,8 +245,17 @@
       <button type="button" class="watch-suggest" data-recommend aria-haspopup="dialog">没找到你的爱播？<span>点击这里推荐主播</span></button>
       {% endif %}
     </div>
-    <p class="watch-side-foot">开着这一页时每 60 秒刷新一次谁在播。</p>
+    {# 名单下面原来有一行"开着这一页时每 60 秒刷新一次谁在播。"，2026-12-08 用户要去掉（全屏、不全屏都不写）。
+       全屏时拉出来的这一栏最下面（2026-12-08 用户要的："全屏时候的侧边栏的底部可以有 Evo的logo 和 Evotracker 的字样"）：
+       和这一页最下面那一行（.watch-brand，全屏时看不到）同一个标志、同样的字。只是字、不是链接：全屏时点人别点出浏览器来。平时不显示 #}
+    <div class="watch-side-brand">
+      <svg width="20" height="20" viewBox="0 0 1024 1024" aria-hidden="true"><rect width="1024" height="1024" rx="224" fill="#0F141A"></rect><path d="M256 240L384 240L384 456L664 456L600 568L384 568L384 672L568 672L504 784L256 784Z" fill="#E8ECF1"></path><path d="M384 240L768 240L704 352L384 352Z" fill="#3B9EFF"></path></svg>
+      <span class="watch-brand-name">EVO</span>
+      <span class="watch-side-brand-site">evotracker.cn</span>
+    </div>
   </aside>
+  {# 多屏全屏时屏幕最右边窄窄的一条（看不见）：鼠标碰到它，右边一栏滑出来（2026-12-08 用户要的） #}
+  <div class="watch-edge" id="watch-edge" aria-hidden="true"></div>
 </div>
 {# 平台的扫码登录（现在只有 B站；panel_esports.py 的 /esports/login/…）：二维码是 Evo 的后台向平台要来、自己画的，
    白底（扫码要）。登录信息只存在这台电脑上，不交给这个页面 #}
@@ -442,7 +468,7 @@
     // 选中的那一格（st.focus）有声音，别的格子静音；右边点一位在播的，就放进选中的那一格。st.sel 一直是选中那一格里的人
     // slot：问播放地址、弹幕时带的 s（后台每路一格，同一个 s 开新的一路就停掉上一路）。格子一直用自己那一路，
     // 换成更少的格子、留下的往前挪时也不变（2026-12-08），免得以后新开的格子把它正在放的那一路停掉
-    var stageBox = document.querySelector(".watch-stage-box"), screen = $("watch-screen");
+    var stageBox = document.querySelector(".watch-stage-box"), screen = $("watch-screen"), watchBox = $("watch");
     var cells = [];
     var recent = [];  // 当过选中那一格（主屏、有声音）的格子，最近的在前：换成更少的格子时先留它们
     function multi() { return st.layout > 1; }
@@ -783,6 +809,7 @@
     function renderStage() {
       noteFocus();
       stageBox.className = "watch-stage-box n" + st.layout + (multi() ? " multi" : "") + (st.grid ? " grid" : "");
+      $("watch-wall-row").hidden = !multi();
       cells.forEach(renderCell);
       renderInfo();
     }
@@ -1241,11 +1268,14 @@
         save("evo-watch-muted", video.muted ? "1" : "0");
         showSound();
       });
-      // 全屏：单屏是播放器那一块；多屏时只放大点的这一格（2026-11-22 用户要的，原来是几格一起全屏），
-      // 声音和弹幕也跟到这一格（选中它；三屏、四屏退出全屏以后它就是大屏）
+      // 全屏：多屏时只放大点的这一格（2026-11-22 用户要的，原来是几格一起全屏），
+      // 声音和弹幕也跟到这一格（选中它；三屏、四屏退出全屏以后它就是大屏）。
+      // 单屏是整个看直播区（#watch）全屏，和"多屏全屏"一样：鼠标移到屏幕最右边能拉出名单换人
+      // （2026-12-08 用户要的："单屏全屏的时候应该也可以在通过把鼠标放到右边来实现切换"；原来全屏的是播放器那一块）。
+      // 整个多屏一起全屏的是播放器下面的"多屏全屏"（2026-12-08）；已经全屏时点格子上的全屏是退出全屏
       fullBtn.addEventListener("click", function () {
         if (document.fullscreenElement) { document.exitFullscreen(); return; }
-        var target = multi() ? cell.node : stageBox;
+        var target = multi() ? cell.node : watchBox;
         if (!target.requestFullscreen) return;
         target.requestFullscreen();
         if (multi() && st.focus !== cell.index) focusCell(cell.index);
@@ -1589,6 +1619,34 @@
     document.querySelectorAll("[data-layout]").forEach(function (btn) {
       btn.addEventListener("click", function () { setLayout(parseInt(btn.dataset.layout, 10), !!btn.dataset.grid); });
     });
+    // 多屏全屏（2026-12-08 用户要的）：整个看直播区（#watch）全屏，屏幕上只有多屏那一块，格子照原来的摆法放大
+    // （样式表 .watch:fullscreen）。单屏点控制条上的全屏也是这样全屏（2026-12-08）。
+    // 右边一栏藏在屏幕右边外面：鼠标移到屏幕最右边就滑出来，像平时一样点人换直播；
+    // 鼠标离开这一栏（或者用键盘离开）就收回去，退出全屏时也收好
+    var side = $("watch-side"), sideTimer = 0;
+    function wallFull() { return document.fullscreenElement === watchBox; }
+    function slideSide(on) { clearTimeout(sideTimer); side.classList.toggle("open", on); }
+    $("watch-wall-full").addEventListener("click", function () {
+      if (document.fullscreenElement) { document.exitFullscreen(); return; }
+      if (multi() && watchBox.requestFullscreen) watchBox.requestFullscreen();
+    });
+    $("watch-edge").addEventListener("mouseenter", function () { if (wallFull()) slideSide(true); });
+    side.addEventListener("mouseenter", function () { clearTimeout(sideTimer); });
+    function hideSideSoon() {
+      if (!wallFull() || !side.classList.contains("open")) return;
+      clearTimeout(sideTimer);
+      sideTimer = setTimeout(function () { slideSide(false); }, 300);
+    }
+    side.addEventListener("mouseleave", hideSideSoon);
+    // 两道保险：鼠标从这一栏直接移到嵌进来的平台播放器（B站官方播放器）上时，这一栏有时收不到"离开"：
+    // 鼠标进了播放器那一块就收（这一栏盖在上面，碰到播放器那一块说明已经不在这一栏上），点进嵌入的播放器（页面失去焦点）也收
+    stageBox.addEventListener("mouseover", hideSideSoon);
+    window.addEventListener("blur", function () { if (wallFull()) slideSide(false); });
+    side.addEventListener("focusin", function () { if (wallFull()) slideSide(true); });
+    side.addEventListener("focusout", function (e) {
+      if (wallFull() && !side.contains(e.relatedTarget) && !side.matches(":hover")) slideSide(false);
+    });
+    document.addEventListener("fullscreenchange", function () { if (!wallFull()) slideSide(false); });
     document.querySelectorAll("[data-main-more]").forEach(function (btn) {  // 主舞台里"没开播的 N 路"
       btn.addEventListener("click", function () { st.mainOpen = !st.mainOpen; renderList(); });
     });

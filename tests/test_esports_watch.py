@@ -4,7 +4,7 @@
 - 页面：占满窗口、没有侧边栏，有"← 赛事"；赛事名、阶段；正在进行的写"进行中"，没开始的写什么时候开始；
   三个去平台的按钮、同队视角、延迟的说明、Apex 提示条（先藏着）；没有"上一位 / 下一位"
 - 右边：每支队一栏（按赛程里的顺序，队标的位置是队名第一个字），每位选手一行，写着平台，先都不能点；
-  "全部 N 支 / 有人在播的"；最下面写每 60 秒刷新
+  "全部 N 支 / 有人在播的"；最下面不写每 60 秒刷新（2026-12-08 用户要去掉的）
 - 给脚本的数据：每位选手的直播间地址只按配置拼；只有 B站有嵌入播放器的地址；网址里的 p 是名单里的人才选中；
   名字里的尖括号不会变成网页的一部分
 - 开播状态接口：只查这场赛事名单里的人；50 秒内再问不重查；带上平台开关；头像只要 https 的；
@@ -138,19 +138,54 @@ def main():
         'bar.append(playBtn, reloadBtn, muteBtn, volume, el("span", "grow"));' in raw
         and 'reloadBtn.addEventListener("click", function () { cell.key = null; render(); });' in raw
         and ".watch-stage-box.n4:not(.grid) .watch-cell:not(.focus) :is(.watch-mute-btn, .watch-reload-btn) { display: none; }" in css)
-    out["多屏时点哪一格的全屏，就只放大那一格（并选中它，声音跟过去）；单屏照旧是播放器那一块"] = (
-        "var target = multi() ? cell.node : stageBox;" in raw
+    out["多屏时点哪一格的全屏，就只放大那一格（并选中它，声音跟过去）；单屏是整个看直播区全屏（2026-12-08 起，能从右边拉出名单）"] = (
+        "var target = multi() ? cell.node : watchBox;" in raw
+        and 'var stageBox = document.querySelector(".watch-stage-box"), screen = $("watch-screen"), watchBox = $("watch");' in raw
         and "if (multi() && st.focus !== cell.index) focusCell(cell.index);" in raw
         and ".watch-cell:fullscreen { width: 100vw; height: 100vh; background: #050506; }" in css
         and ".watch-cell:fullscreen .watch-cell-tools, .watch-stage-box.multi .watch-cell:fullscreen::after { display: none; }" in css
-        and ".watch-stage-box:fullscreen" in css and "stageBox.requestFullscreen();  // 多屏时几格一起全屏" not in raw)
+        and ".watch-stage-box:fullscreen {" not in css and "stageBox.requestFullscreen()" not in raw)
+    wall_row = re.search(r'<div class="watch-wall-row" id="watch-wall-row" hidden>.*?</div>', raw, re.S)
+    out["多屏全屏（2026-12-08）：播放器下面那一排按钮下面，只在多屏时有；整块照原来的比例放大、居中"] = (
+        wall_row is not None and 'id="watch-wall-full"' in wall_row.group(0) and "多屏全屏" in wall_row.group(0)
+        and raw.index('id="watch-info"') < raw.index('id="watch-wall-row"') < raw.index('id="watch-mates"')
+        and '$("watch-wall-row").hidden = !multi();' in raw
+        and "if (multi() && watchBox.requestFullscreen) watchBox.requestFullscreen();" in raw
+        and ".watch:fullscreen .watch-main > :not(.watch-stage-box) { display: none; }" in css
+        and ".watch:fullscreen .watch-stage-box.n2 { --wall-w: 32; }" in css and ".watch:fullscreen .watch-stage-box.n3 { --wall-w: 24; }" in css
+        and ".watch:fullscreen .watch-stage-box.n4:not(.grid) { --wall-w: 64; --wall-h: 27; }" in css
+        and ".watch:fullscreen .watch-screen { margin: auto; width: min(100vw, calc(100vh * var(--wall-w) / var(--wall-h)));" in css)
+    out["多屏全屏、单屏全屏时鼠标移到屏幕最右边，右边一栏滑出来（收起过的也能拉出来）；离开、退出全屏就收回去"] = (
+        raw.index("</aside>") < raw.index('<div class="watch-edge" id="watch-edge" aria-hidden="true"></div>') < raw.index('id="login-dialog"')
+        and '$("watch-edge").addEventListener("mouseenter", function () { if (wallFull()) slideSide(true); });' in raw
+        and 'sideTimer = setTimeout(function () { slideSide(false); }, 300);' in raw and 'side.addEventListener("mouseleave", hideSideSoon);' in raw
+        and 'stageBox.addEventListener("mouseover", hideSideSoon);' in raw
+        and 'window.addEventListener("blur", function () { if (wallFull()) slideSide(false); });' in raw
+        and 'side.addEventListener("focusin", function () { if (wallFull()) slideSide(true); });' in raw
+        and 'document.addEventListener("fullscreenchange", function () { if (!wallFull()) slideSide(false); });' in raw
+        and ".watch:fullscreen .watch-edge { display: block;" in css and ".watch:fullscreen .watch-side.open { transform: none;" in css
+        and "transform: translateX(100%)" in css and ".watch.side-off:not(:fullscreen) .watch-side { display: none; }" in css)
+    side_seg = re.search(r'<div class="watch-seg watch-side-layout" role="group" aria-label="同时看几路直播">.*?</div>', raw, re.S)
+    out["拉出来的那一栏顶上也能换单屏 / 双屏 / 三屏 / 四屏 / 四宫格（只在多屏全屏时有，和顶上那一排同一套 data-layout）"] = (
+        side_seg is not None and raw.index('id="watch-side"') < side_seg.start() < raw.index('id="h-watch-teams"')
+        and [(m, on) for m, on in re.findall(r'aria-pressed="(true|false)" data-layout="(\d)"', side_seg.group(0))]
+        == [("true", "1"), ("false", "2"), ("false", "3"), ("false", "4"), ("false", "4")]
+        and text(side_seg.group(0)).split() == ["单屏", "双屏", "三屏", "四屏", "四宫格"]
+        and 'document.querySelectorAll("[data-layout]").forEach(function (btn) {' in raw
+        and ".watch-seg.watch-side-layout { display: none; }" in css and ".watch:fullscreen .watch-seg.watch-side-layout { display: flex; }" in css
+        and ".watch:fullscreen .watch-stage-box.n1 .watch-chips:not([hidden]) { display: flex; }" in css)
+    side_brand = re.search(r'<div class="watch-side-brand">.*?</div>', raw, re.S)
+    out["全屏时拉出来的那一栏最下面有 Evo 的标志和 evotracker.cn（只是字、不是链接；平时不显示）"] = (
+        side_brand is not None and raw.index('id="watch-none"') < side_brand.start() < raw.index("</aside>")
+        and text(side_brand.group(0)) == "EVO evotracker.cn" and 'fill="#3B9EFF"' in side_brand.group(0) and "<a " not in side_brand.group(0)
+        and ".watch-side-brand { display: none; }" in css and ".watch:fullscreen .watch-side-brand { display: flex;" in css)
     out["顶上那一行最右边能收起 / 展开右边那一栏，记在这台电脑上，画出来之前就收好；收起了播放器变大但不高过窗口"] = (
         '<button type="button" class="watch-side-toggle" id="watch-side-toggle" aria-controls="watch-side" aria-expanded="true" title="收起右边的队伍栏"' in raw
         and '<aside class="watch-side" id="watch-side"' in raw
         and 'if (localStorage.getItem("evo-watch-side") === "0") document.currentScript.parentNode.classList.add("side-off");' in raw
         and 'save("evo-watch-side", on ? "1" : "0");' in raw
-        and ".watch.side-off .watch-side { display: none; }" in css
-        and ".watch.side-off .watch-stage-box:not(:fullscreen) { align-self: center; --stage-h: max(270px, calc(100vh - 110px)); }" in css)
+        and ".watch.side-off:not(:fullscreen) .watch-side { display: none; }" in css
+        and ".watch.side-off:not(:fullscreen) .watch-stage-box:not(:fullscreen) { align-self: center; --stage-h: max(270px, calc(100vh - 110px)); }" in css)
     out["多屏只有选中的那一格有声音（四屏的大屏也是）"] = (
         "cell.video.muted = off || (multi() && cell.index !== st.focus);" in raw)
     out["换成更少的格子（2026-12-08）：先留最近当过主屏（有声音）的格子，现在有声音的那一格最先；空格子最后；留下的不挪、接着播"] = (
@@ -195,9 +230,9 @@ def main():
     out["每位选手一行，写着平台，查到在播之前都不能点"] = (
         len(buttons) == 9 and all(" disabled" in b and 'aria-pressed="false"' in b for b in buttons)
         and text(boxes[1]).count("斗鱼") == 2 and text(boxes[1]).count("虎牙") == 1 and "kite</script>" in text(boxes[1]))
-    out["\"全部 N 支 / 有人在播的\"、在播人数的位置、最下面写每 60 秒刷新"] = (
+    out["\"全部 N 支 / 有人在播的\"、在播人数的位置；最下面不写每 60 秒刷新（2026-12-08 用户要去掉的，全屏、不全屏都不写）"] = (
         "全部 4 支" in text(side) and "有人在播的" in text(side) and 'id="watch-count"' in side
-        and "开着这一页时每 60 秒刷新一次谁在播。" in text(side))
+        and "60 秒" not in text(side) and "watch-side-foot" not in raw)
 
     data = page_data(raw)
     by_id = {p["id"]: p for p in data.get("players", [])}
@@ -374,7 +409,7 @@ def main():
         and side.count("<details") == 1 and 'id="watch-fav" data-fav' in side  # 只有"我关注的"那一组能折叠
         and 'data-solo' in side and len(rows) == 3 and all(" disabled" in row for row in rows)
         and [text(row).split()[-2] for row in rows] == ["斗鱼", "虎牙", "B站"] and "<i>二主播</i>" not in side
-        and text(side).startswith("主播 正在看谁在播… 全部 3 位 在播的") and "现在没有主播在播。" in side)
+        and text(side).startswith("单屏 双屏 三屏 四屏 四宫格 主播 正在看谁在播… 全部 3 位 在播的") and "现在没有主播在播。" in side)  # 前五个只在多屏全屏时显示
     out["给脚本的数据：是主播名单（solo）、页面上称呼\"主播\"、问状态的地址是主播的；网址里的 p 是名单里的主播才选中；能播的平台带着问播放地址的接口"] = (
         info.get("solo") is True and info.get("noun") == "主播" and info.get("status_url") == "/esports/streamers/status"
         and info.get("selected") == "huya-902" and [p["id"] for p in info["players"]] == [s["id"] for s in STREAMERS]

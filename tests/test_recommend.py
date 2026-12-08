@@ -191,7 +191,7 @@ def page_checks(folder):
     out["主播的看直播页：名单最下面一行\"没找到你的爱播？点击这里推荐主播\"，打开同一个弹窗"] = (
         re.search(r'<button type="button" class="watch-suggest" data-recommend[^>]*>没找到你的爱播？<span>点击这里推荐主播</span></button>', solo)
         is not None and 'id="rec-dialog"' in solo
-        and solo.index('id="watch-none"') < solo.index('class="watch-suggest"') < solo.index('class="watch-side-foot"'))
+        and solo.index('id="watch-none"') < solo.index('class="watch-suggest"') < solo.index('class="watch-side-brand"'))
     event = client.get("/esports/e1/watch").get_data(as_text=True)
     out["赛事的看直播页没有这一行和弹窗"] = "watch-suggest" not in event and 'id="rec-dialog"' not in event
     out["打开页面不联网（统计服务器没收到请求）"] = not Handler.requests

@@ -1952,14 +1952,14 @@ progress.switch-spinner:indeterminate::slider-fill { display: none; background: 
 .watch-side-toggle .i-open, .watch.side-off .watch-side-toggle .i-close { display: none; }
 .watch.side-off .watch-side-toggle .i-open { display: block; }
 /* 右边一栏收起了：左边占满，播放器那一块跟着变大，但不高过窗口（减去标题栏和顶上那一行，下面的名字那一行往下滚才看得到），居中。
-   单屏平时给下面那几行留了 300 像素，收起了就不留（想看大的画面才收起）。全屏时不管这些 */
+   单屏平时给下面那几行留了 300 像素，收起了就不留（想看大的画面才收起）。全屏时不管这些（多屏全屏时右边一栏照样能从屏幕右边拉出来） */
 .watch.side-off { grid-template-columns: minmax(0, 1fr); }
-.watch.side-off .watch-side { display: none; }
-.watch.side-off .watch-stage-box:not(:fullscreen) { align-self: center; --stage-h: max(270px, calc(100vh - 110px)); }
-.watch.side-off .watch-stage-box.n1:not(:fullscreen), .watch.side-off .watch-stage-box.n4.grid:not(:fullscreen) { max-width: calc(var(--stage-h) * 16 / 9); }
-.watch.side-off .watch-stage-box.n2:not(:fullscreen) { max-width: calc(var(--stage-h) * 32 / 9); }
-.watch.side-off .watch-stage-box.n3:not(:fullscreen) { max-width: calc(var(--stage-h) * 8 / 3); }
-.watch.side-off .watch-stage-box.n4:not(.grid):not(:fullscreen) { max-width: calc(var(--stage-h) * 64 / 27); }
+.watch.side-off:not(:fullscreen) .watch-side { display: none; }
+.watch.side-off:not(:fullscreen) .watch-stage-box:not(:fullscreen) { align-self: center; --stage-h: max(270px, calc(100vh - 110px)); }
+.watch.side-off:not(:fullscreen) .watch-stage-box.n1:not(:fullscreen), .watch.side-off:not(:fullscreen) .watch-stage-box.n4.grid:not(:fullscreen) { max-width: calc(var(--stage-h) * 16 / 9); }
+.watch.side-off:not(:fullscreen) .watch-stage-box.n2:not(:fullscreen) { max-width: calc(var(--stage-h) * 32 / 9); }
+.watch.side-off:not(:fullscreen) .watch-stage-box.n3:not(:fullscreen) { max-width: calc(var(--stage-h) * 8 / 3); }
+.watch.side-off:not(:fullscreen) .watch-stage-box.n4:not(.grid):not(:fullscreen) { max-width: calc(var(--stage-h) * 64 / 27); }
 .watch-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
 .watch-chips { position: absolute; top: 12px; left: 12px; z-index: 1; display: flex; align-items: center; gap: 8px; pointer-events: none; }
 .watch-chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 4px; font-size: 12px; background: rgb(8 9 12 / 0.72); color: #ECEEF2;
@@ -2027,16 +2027,13 @@ progress.switch-spinner:indeterminate::slider-fill { display: none; background: 
 .watch-quality-item.on { background: rgb(236 238 242 / 0.16); font-weight: 600; }
 .watch-quality-item.on::after { content: "✓"; margin-left: auto; padding-left: 12px; }
 .watch-quality-note { margin: 4px 4px 2px; font-size: 12px; line-height: 1.5; color: #B4BAC6; white-space: normal; }
-/* 全屏（播放器那一块占满窗口）。2026-11-17 用户在 Evo 窗口里试：全屏以后控制条和左上角的标记看不见、但点得到。
+/* 全屏为什么这样画（2026-11-17 用户在 Evo 窗口里试：全屏以后控制条和左上角的标记看不见、但点得到）：
    画面上下有黑边，控制条和标记正好都在黑边里：Windows 上的浏览器内核会把"全屏、带黑边的视频"连黑边一起直接交给显卡画，
    盖住了黑边位置上别的东西（推断的，Claude 这边没重现出来）。所以全屏时：
    - 播放器缩成居中的 16:9 一块，控制条和标记都压在画面上，不放在黑边里
-   - 黑边不用纯黑（#050506，看起来一样）、视频不完全不透明（0.999）：都是为了不让它走"直接交给显卡"那条路 */
-.watch-stage-box:fullscreen { max-width: none; width: 100vw; height: 100vh; aspect-ratio: auto; border-radius: 0; background: #050506; }
-.watch-stage-box.n1:fullscreen .watch-cell-screen { display: flex; align-items: center; justify-content: center; }
-.watch-stage-box.n1:fullscreen .watch-player { position: relative; inset: auto; flex: none; width: min(100vw, calc(100vh * 16 / 9)); height: min(100vh, calc(100vw * 9 / 16)); }
-.watch-stage-box:fullscreen .watch-video { opacity: 0.999; }
-.watch-stage-box.n1:fullscreen .watch-chips { top: calc((100vh - min(100vh, 100vw * 9 / 16)) / 2 + 12px); left: calc((100vw - min(100vw, 100vh * 16 / 9)) / 2 + 12px); }
+   - 黑边不用纯黑（#050506，看起来一样）、视频不完全不透明（0.999）：都是为了不让它走"直接交给显卡"那条路
+   单屏的全屏原来是播放器那一块（.watch-stage-box:fullscreen），2026-12-08 起和多屏全屏一样是整个看直播区（下面的 .watch:fullscreen），
+   为了能从屏幕右边拉出名单换人 */
 /* 多屏时点某一格的全屏：只这一格占满屏幕（2026-11-22 用户要的，原来是几格一起全屏）。和单屏全屏一样：
    画面缩成居中的 16:9 一块，控制条和标记压在画面上，黑边不用纯黑、视频不完全不透明（原因见上面）。
    这一格右上角的两个小按钮、选中的红框不显示 */
@@ -2046,6 +2043,39 @@ progress.switch-spinner:indeterminate::slider-fill { display: none; background: 
 .watch-cell:fullscreen .watch-video { opacity: 0.999; }
 .watch-cell:fullscreen .watch-chips { top: calc((100vh - min(100vh, 100vw * 9 / 16)) / 2 + 12px); left: calc((100vw - min(100vw, 100vh * 16 / 9)) / 2 + 12px); }
 .watch-cell:fullscreen .watch-cell-tools, .watch-stage-box.multi .watch-cell:fullscreen::after { display: none; }
+/* 多屏全屏（2026-12-08 用户要的，播放器下面的"多屏全屏"；单屏点控制条上的全屏也走这里）：全屏的是整个看直播区（#watch），屏幕上只有多屏那一块，
+   格子的摆法、选中的红框、右上角的按钮都和平时一样。整块照原来的比例（双屏 32:9、三屏 24:9、四屏 64:27、四宫格 16:9）
+   尽量放大、居中，每格还是 16:9，控制条压在画面上、不在黑边里（原因见上面单屏全屏）。
+   右边一栏（主播 / 队伍名单）藏在屏幕右边外面：鼠标移到屏幕最右边（.watch-edge）滑出来盖在画面上，点人换直播和平时一样，
+   鼠标离开就收回去（用户要的；脚本加减 .open） */
+.watch:fullscreen { display: block; overflow: hidden; background: #050506; }  /* 藏在右边外面的那一栏不撑出滚动条 */
+.watch:fullscreen .watch-main { position: absolute; inset: 0; padding: 0; overflow: hidden; }
+.watch:fullscreen .watch-main > :not(.watch-stage-box) { display: none; }
+.watch:fullscreen .watch-stage-box { position: absolute; inset: 0; max-width: none; width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; background: #050506;
+  --wall-w: 16; --wall-h: 9; }
+.watch:fullscreen .watch-stage-box.n2 { --wall-w: 32; }
+.watch:fullscreen .watch-stage-box.n3 { --wall-w: 24; }
+.watch:fullscreen .watch-stage-box.n4:not(.grid) { --wall-w: 64; --wall-h: 27; }
+.watch:fullscreen .watch-screen { margin: auto; width: min(100vw, calc(100vh * var(--wall-w) / var(--wall-h))); height: min(100vh, calc(100vw * var(--wall-h) / var(--wall-w))); }
+.watch:fullscreen .watch-video { opacity: 0.999; }
+.watch-edge { display: none; }
+.watch:fullscreen .watch-edge { display: block; position: absolute; top: 0; right: 0; bottom: 0; z-index: 5; width: 8px; }
+.watch:fullscreen .watch-side { position: absolute; top: 0; right: 0; bottom: 0; z-index: 6; width: 320px; max-width: 85vw; transform: translateX(100%); transition: transform 0.2s ease; }
+.watch:fullscreen .watch-side.open { transform: none; box-shadow: -12px 0 32px rgb(0 0 0 / 0.45); }
+@media (prefers-reduced-motion: reduce) { .watch:fullscreen .watch-side { transition: none; } }
+/* 拉出来的这一栏顶上的单屏 / 双屏 / 三屏 / 四屏 / 四宫格（用户要的）：只在多屏全屏时有，五个平分一行。
+   全屏时下面的名字那一行看不到，切到单屏时画面左上角照样标着名字和平台（不藏平台） */
+.watch-seg.watch-side-layout { display: none; }
+/* 全屏时拉出来的这一栏最下面：Evo 的标志和 evotracker.cn（2026-12-08 用户要的；和 .watch-brand 同一个标志、同样的字体） */
+.watch-side-brand { display: none; }
+.watch:fullscreen .watch-side-brand { display: flex; align-items: center; gap: 8px; padding: 12px 16px 14px; border-top: 1px solid var(--border); color: var(--text); }
+.watch-side-brand svg { flex: none; border-radius: 5px; box-shadow: 0 0 0 1px var(--border); }
+.watch-side-brand-site { margin-left: 2px; font-family: "Chakra Petch", "Microsoft YaHei UI", sans-serif; font-size: 13px; color: var(--muted); }
+.watch:fullscreen .watch-seg.watch-side-layout { display: flex; }
+.watch:fullscreen .watch-side-layout button { padding: 0 6px; white-space: nowrap; }
+.watch:fullscreen .watch-stage-box.n1 .watch-chips:not([hidden]) { display: flex; }
+.watch-wall-row { display: flex; justify-content: flex-end; }
+.watch-wall-row[hidden] { display: none; }
 
 .watch-info { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
 .watch-avatar { width: 44px; height: 44px; font-size: 17px; }
@@ -2153,7 +2183,6 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .watch-p-time { flex: none; min-width: 42px; text-align: right; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .watch-empty { margin: 0; padding: 8px 10px; font-size: 12px; color: var(--muted); }
 .watch-empty[hidden] { display: none; }
-.watch-side-foot { margin: 0; padding: 12px 16px 14px; border-top: 1px solid var(--border); font-size: 12px; line-height: 1.6; color: var(--muted); }
 /* 主播名单最下面一行"没找到你的爱播？点击这里推荐主播"（2026-12-08） */
 .watch-suggest { font: inherit; flex: none; width: 100%; margin-top: 8px; padding: 10px; border: 1px dashed var(--dashed); border-radius: 8px;
   background: transparent; color: var(--muted); font-size: 12px; line-height: 1.6; text-align: center; cursor: pointer; transition: border-color .15s, color .15s; }
