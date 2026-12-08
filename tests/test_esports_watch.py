@@ -112,7 +112,7 @@ def main():
         == [("true", "1"), ("false", "2"), ("false", "3"), ("false", "4"), ("false", "4")]
         and head.count('data-grid="1"') == 1 and 'data-layout="4" data-grid="1" title="四格一样大（2×2）">四宫格</button>' in head
         and '<div class="watch-stage-box n1">' in raw and 'id="watch-screen"></div>' in raw and "function makeCell(index)" in raw
-        and 'p.play + "?s=" + cell.index' in raw and 'data-filter="all"' in raw and '"[data-filter]"' in raw)
+        and 'p.play + "?s=" + cell.slot' in raw and 'data-filter="all"' in raw and '"[data-filter]"' in raw)
     css = (Path(panel_app.__file__).parent.parent / "panel" / "static" / "style.css").read_text(encoding="utf-8")
     out["三屏（一大两小）、四屏（一大三小）：选中的那一格是大屏（只换样式里的位置，格子不动）；点小格子控制条上的按钮不换"] = (
         ".watch-stage-box.n3 .watch-cell.focus { grid-column: 1; grid-row: 1 / span 2; }" in css
@@ -153,6 +153,18 @@ def main():
         and ".watch.side-off .watch-stage-box:not(:fullscreen) { align-self: center; --stage-h: max(270px, calc(100vh - 110px)); }" in css)
     out["多屏只有选中的那一格有声音（四屏的大屏也是）"] = (
         "cell.video.muted = off || (multi() && cell.index !== st.focus);" in raw)
+    out["换成更少的格子（2026-12-08）：先留最近当过主屏（有声音）的格子，现在有声音的那一格最先；空格子最后；留下的不挪、接着播"] = (
+        "var recent = [];" in raw and "function noteFocus() {" in raw
+        and "if (now) recent = [now].concat(recent.filter(function (cell) { return cell !== now && cells.indexOf(cell) >= 0; }));" in raw
+        and "return (cell.id ? 0 : 2000) + (r >= 0 ? r : 1000 + cell.index);" in raw
+        and "var keep = cells.slice().sort(function (a, b) { return rank(a) - rank(b); }).slice(0, count);" in raw
+        and "if (keep.indexOf(cell) < 0) { stopCell(cell); cell.node.remove(); }" in raw
+        and "st.focus = cells.indexOf(keep.indexOf(was) >= 0 ? was : keep[0]);" in raw
+        and "cells.pop()" not in raw)
+    out["每一格占着后台固定的一路中转（?s=，不跟着排第几变）：格子挪了位置也不会和别的格子抢同一路"] = (
+        "var cell = { index: index, slot: freeSlot(), id: null," in raw
+        and "if (!cells.some(function (cell) { return cell.slot === s; })) return s;" in raw
+        and 'fetch(p.danmaku + "?s=" + cell.slot,' in raw and '"?s=" + cell.index' not in raw)
     soon = client.get("/esports/soon/watch").get_data(as_text=True)
     start = NOW + timedelta(days=1)
     soon_head = re.findall(r'<div class="watch-head">.*?</div>', soon, re.S)[0]

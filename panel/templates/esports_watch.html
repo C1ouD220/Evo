@@ -437,14 +437,28 @@
     // 3 格、4 格是一个大的 + 右边一列小的（三屏 2026-11-20；四屏 2026-11-21 从 2×2 改成一大三小，赛管提的）：
     // 选中的那一格是大的（只换样式，不动格子本身，画面不会重新加载）。
     // 4 格还有一种"四宫格"（st.grid，2×2 四格一样大：原来的四屏，2026-11-21 用户要留着），没有大屏
-    // 格子：{index, id: 这一格放的是谁, key: 现在显示的是什么, player, seq, video, showSound, node, body, chips, dot, text, pick, close}
+    // 格子：{index: 现在排第几, slot: 后台的第几路中转, id: 这一格放的是谁, key: 现在显示的是什么, player, seq, video, showSound,
+    //       node, body, chips, dot, text, pick, close}
     // 选中的那一格（st.focus）有声音，别的格子静音；右边点一位在播的，就放进选中的那一格。st.sel 一直是选中那一格里的人
+    // slot：问播放地址、弹幕时带的 s（后台每路一格，同一个 s 开新的一路就停掉上一路）。格子一直用自己那一路，
+    // 换成更少的格子、留下的往前挪时也不变（2026-12-08），免得以后新开的格子把它正在放的那一路停掉
     var stageBox = document.querySelector(".watch-stage-box"), screen = $("watch-screen");
     var cells = [];
+    var recent = [];  // 当过选中那一格（主屏、有声音）的格子，最近的在前：换成更少的格子时先留它们
     function multi() { return st.layout > 1; }
     function big() { return st.layout === 3 || (st.layout === 4 && !st.grid); }  // 三屏、四屏：有一个大屏，点小格子就把它换到大屏
+    function freeSlot() {
+      for (var s = 0; s < 4; s++) {
+        if (!cells.some(function (cell) { return cell.slot === s; })) return s;
+      }
+      return 0;
+    }
+    function noteFocus() {
+      var now = cells[st.focus];
+      if (now) recent = [now].concat(recent.filter(function (cell) { return cell !== now && cells.indexOf(cell) >= 0; }));
+    }
     function makeCell(index) {
-      var cell = { index: index, id: null, key: null, player: null, seq: 0, video: null, showSound: null };
+      var cell = { index: index, slot: freeSlot(), id: null, key: null, player: null, seq: 0, video: null, showSound: null };
       cell.node = el("div", "watch-cell");
       // 画面左上角的平台和房间号（用户定的底线：不藏平台）。2026-11-21 用户要的：去掉"直播中"三个字；
       // 单屏时平台和房间号写在播放器下面主播名字那一块（renderInfo），画面上不再标（样式表里藏起来）。
@@ -542,14 +556,29 @@
         cells.push(cell);
         screen.appendChild(cell.node);
       }
-      while (cells.length > count) {
-        var gone = cells.pop();
-        stopCell(gone);
-        gone.node.remove();
+      // 换成更少的格子（2026-12-08 用户要的："优先保留最近切换到主屏的窗口，比如从三屏切换到单屏，肯定是要切换到目前有声音的那个屏幕"）：
+      // 先留放着人的格子，按最近当过主屏的先后（现在有声音的那一格最先）；没当过主屏的按原来的先后；空格子最后。
+      // 留下的照原来的先后排、不挪动（挪了嵌入的平台播放器会重新加载），画面接着播；别的停掉
+      if (cells.length > count) {
+        noteFocus();
+        var rank = function (cell) {
+          var r = recent.indexOf(cell);
+          return (cell.id ? 0 : 2000) + (r >= 0 ? r : 1000 + cell.index);
+        };
+        var keep = cells.slice().sort(function (a, b) { return rank(a) - rank(b); }).slice(0, count);
+        var was = cells[st.focus];
+        cells.forEach(function (cell) {
+          if (keep.indexOf(cell) < 0) { stopCell(cell); cell.node.remove(); }
+        });
+        cells = cells.filter(function (cell) { return keep.indexOf(cell) >= 0; });
+        cells.forEach(function (cell, i) { cell.index = i; });
+        recent = recent.filter(function (cell) { return cells.indexOf(cell) >= 0; });
+        st.focus = cells.indexOf(keep.indexOf(was) >= 0 ? was : keep[0]);  // 选中的那一格留下了就还是它
+        st.sel = cells[st.focus].id;
+        try { history.replaceState(null, "", st.sel ? "?p=" + encodeURIComponent(st.sel) : location.pathname); } catch (e) {}
       }
       st.layout = count;
       st.grid = count === 4 && !!grid;
-      if (st.focus >= count) { st.focus = 0; st.sel = cells[0].id; }
       document.querySelectorAll("[data-layout]").forEach(function (btn) {
         var on = btn.dataset.layout === String(count) && !!btn.dataset.grid === st.grid;
         btn.classList.toggle("on", on);
@@ -752,6 +781,7 @@
     }
 
     function renderStage() {
+      noteFocus();
       stageBox.className = "watch-stage-box n" + st.layout + (multi() ? " multi" : "") + (st.grid ? " grid" : "");
       cells.forEach(renderCell);
       renderInfo();
@@ -1013,7 +1043,7 @@
           chat.retry = setTimeout(function () { connect(found); }, 2000 * chat.tries);
         };
       }
-      fetch(p.danmaku + "?s=" + cell.index, { cache: "no-store" }).then(function (r) { return r.json(); })
+      fetch(p.danmaku + "?s=" + cell.slot, { cache: "no-store" }).then(function (r) { return r.json(); })
         .then(function (found) {
           if (found.ok && (found.platform === "douyu" || found.platform === "twitch" || found.feed || (found.platform === "bilibili" && found.urls && found.urls.length))) connect(found);
         })
@@ -1303,7 +1333,7 @@
         if (!window.mpegts || !mpegts.getFeatureList().mseLivePlayback) throw new Error("这个窗口放不了这种视频");
         var wanted = wantedQuality(p.platform);
         // s：第几格（后台每格一路中转，这一格开新的一路才停它上一路）
-        return fetch(p.play + "?s=" + cell.index + (wanted ? "&q=" + encodeURIComponent(wanted) : "") + "&t=" + encodeURIComponent(data.token), { cache: "no-store" }).then(function (r) { return r.json(); });
+        return fetch(p.play + "?s=" + cell.slot + (wanted ? "&q=" + encodeURIComponent(wanted) : "") + "&t=" + encodeURIComponent(data.token), { cache: "no-store" }).then(function (r) { return r.json(); });
       }).then(function (info) {
         if (seq !== cell.seq) return;
         if (!info.ok) {
