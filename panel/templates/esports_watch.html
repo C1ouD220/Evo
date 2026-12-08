@@ -309,6 +309,53 @@
 
     function info(id) { return st.status ? st.status[id] : null; }
     function isLive(id) { var s = info(id); return !!s && s.state === "live"; }
+    // ---------- 名单按名字排（2026-12-08 用户要的："按照队伍/选手的首字母排序……如果是中文id，就按照中文的拼音的首字母排序"） ----------
+    // 英文字母不分大小写；汉字换成拼音的首字母，和英文名排在一起（"毛毛"排在 M 里）；数字、符号开头的排在 Z 后面；
+    // 首字母一样的再比后面的字。拼音首字母靠浏览器自带的中文排序规则（拼音序）：规则里每个字母打头的地方有一个记号
+    // （"\uFDD0" + 大写字母），汉字和这些记号比一下就知道是哪个字母，不另带拼音表。多音字按那套规则认的读音（"长"算 Z）。
+    // 浏览器没有这套规则时，汉字开头的名字当成符号，排在后面
+    var zhSort = window.Intl && Intl.Collator ? new Intl.Collator("zh-Hans-CN", { sensitivity: "base" }) : null;
+    var PINYIN_INITIALS = "abcdefghjklmnopqrstwxyz";  // 拼音没有 i、u、v 打头的
+    function pinyinInitial(ch) {
+      if (!zhSort) return "";
+      for (var i = PINYIN_INITIALS.length - 1; i >= 0; i--) {
+        if (zhSort.compare(ch, "\uFDD0" + PINYIN_INITIALS[i].toUpperCase()) >= 0) return PINYIN_INITIALS[i];
+      }
+      return "";
+    }
+    if (pinyinInitial("吧") !== "b" || pinyinInitial("在") !== "z") zhSort = null;  // 规则对不上就不用
+    var sortKeys = {};
+    function sortKey(name) {
+      if (sortKeys[name] === undefined) {
+        var key = "";
+        for (var i = 0; i < name.length; i++) {
+          var ch = name.charAt(i).toLowerCase();
+          key += /[\u3400-\u9fff\uf900-\ufaff]/.test(ch) ? pinyinInitial(ch) || "~" : ch;
+        }
+        sortKeys[name] = (/^[a-z]/.test(key) ? "0" : "1") + key;  // 字母开头的在前
+      }
+      return sortKeys[name];
+    }
+    function byName(a, b) {
+      var ka = sortKey(a), kb = sortKey(b);
+      if (ka !== kb) return ka < kb ? -1 : 1;
+      return zhSort ? zhSort.compare(a, b) : a < b ? -1 : a > b ? 1 : 0;
+    }
+    function nameOf(id) { return byId[id] ? byId[id].name : ""; }
+    // 一栏里的几行（主播名单、每支队）：在播的在前，再按名字（2026-12-08 起；原来在播的后面照名单的顺序）。
+    // 顺序没变就不动，动了把键盘选中的按钮的焦点还回去
+    function sortRows(list, rows) {
+      var focused = document.activeElement;
+      rows.forEach(function (row, i) { if (!row.dataset.order) row.dataset.order = String(i); });
+      var order = rows.slice().sort(function (a, b) {
+        return (isLive(a.dataset.row) ? 0 : 1) - (isLive(b.dataset.row) ? 0 : 1)
+          || byName(nameOf(a.dataset.row), nameOf(b.dataset.row)) || a.dataset.order - b.dataset.order;
+      });
+      if (order.some(function (row, i) { return row !== rows[i]; })) {
+        order.forEach(function (row) { list.appendChild(row); });
+        if (focused && list.contains(focused)) focused.focus();
+      }
+    }
     function canEmbed(p) { return !!p.embed && st.platforms[p.platform] !== false; }  // 平台官方的嵌入播放器，平台开关也开着
     // Evo 自己的播放器：平台开关开着、刚才没播砸；要登录的平台（B站）还得登录了。
     // 登录是可选的平台（斗鱼，data.login[平台].window）不登录也照样播，登录了才有原画
@@ -371,21 +418,13 @@
         });
         var main = box.hasAttribute("data-main"), fav = box.hasAttribute("data-fav");  // "我关注的"一组是抄上来的，不重复数
         if (!main && !fav) liveTotal += n;
+        var list = box.querySelector(".watch-players"), rows = Array.prototype.slice.call(list.querySelectorAll(":scope > .watch-p-row"));
         if (box.hasAttribute("data-solo")) {
-          // 主播名单：在播的排到前面（别的照名单的顺序）；"在播的"只留在播的那几位。一行 = 选人的按钮 + 星星（data-row 是这位的 id）
-          var list = box.querySelector(".watch-players"), focused = document.activeElement;
-          var order = Array.prototype.slice.call(list.children).map(function (row) {
-            if (!row.dataset.order) row.dataset.order = String(Array.prototype.indexOf.call(list.children, row));
-            row.hidden = st.filter === "live" && !!st.status && !isLive(row.dataset.row);
-            return row;
-          }).sort(function (a, b) {
-            return (isLive(a.dataset.row) ? 0 : 1) - (isLive(b.dataset.row) ? 0 : 1) || a.dataset.order - b.dataset.order;
-          });
-          if (order.some(function (row, i) { return row !== list.children[i]; })) {
-            order.forEach(function (row) { list.appendChild(row); });
-            if (focused && list.contains(focused)) focused.focus();
-          }
+          // 主播名单：在播的在前、再按名字（sortRows）；"在播的"只留在播的那几位。一行 = 选人的按钮 + 星星（data-row 是这位的 id）
+          rows.forEach(function (row) { row.hidden = st.filter === "live" && !!st.status && !isLive(row.dataset.row); });
+          sortRows(list, rows);
         } else {
+          if (!main && !fav) sortRows(list, rows);  // 每支队里的选手也一样（主舞台的几路照下面自己的排法）
           var tag = box.querySelector("[data-team-live]");
           tag.textContent = "";
           tag.classList.toggle("on", n > 0);
@@ -442,7 +481,8 @@
     // 名单最上面"我关注的"一组：把名单里关注的那几行抄一份上来（主舞台的直播间不算）；关注、取消以后重画
     function renderFav() {
       var list = $("watch-fav-list"), rows = [];
-      window.evoFollow.state.ids.forEach(function (id) {
+      // 按名字排（2026-12-08 用户要的，和下面的名单一样认拼音首字母；原来是关注的先后）
+      window.evoFollow.state.ids.slice().sort(function (a, b) { return byName(nameOf(a), nameOf(b)); }).forEach(function (id) {
         var p = byId[id];
         var from = p && !p.main ? document.querySelector('#watch-list > :not(#watch-fav) .watch-p-row[data-row="' + CSS.escape(id) + '"]') : null;
         if (!from) return;
@@ -1699,6 +1739,11 @@
       $("watch-failed").hidden = false;
       setTimeout(function () { $("watch-failed-retry").hidden = false; renderFailed(); }, 8000);
     });
+    // 赛事的看直播页：队伍按队名排（2026-12-08 用户要的，原来照赛程里的顺序；服务器画的还是赛程的顺序）。
+    // 主舞台那一栏照旧在最前面；队伍的先后不随开播变
+    Array.prototype.slice.call(document.querySelectorAll("#watch-list > details[data-team]:not([data-main])")).sort(function (a, b) {
+      return byName(a.querySelector(".watch-team-name").textContent.trim(), b.querySelector(".watch-team-name").textContent.trim());
+    }).forEach(function (box) { $("watch-list").insertBefore(box, $("watch-none")); });
     renderFav();
     cells.push(makeCell(0));
     screen.appendChild(cells[0].node);

@@ -3,7 +3,7 @@
 
 - 页面：占满窗口、没有侧边栏，有"← 赛事"；赛事名、阶段；正在进行的写"进行中"，没开始的写什么时候开始；
   三个去平台的按钮、同队视角、延迟的说明、Apex 提示条（先藏着）；没有"上一位 / 下一位"
-- 右边：每支队一栏（按赛程里的顺序，队标的位置是队名第一个字），每位选手一行，写着平台，先都不能点；
+- 右边：每支队一栏（服务器按赛程里的顺序画，页面上的脚本再按队名排；队标的位置是队名第一个字），每位选手一行，写着平台，先都不能点；
   "全部 N 支 / 有人在播的"；最下面不写每 60 秒刷新（2026-12-08 用户要去掉的）
 - 给脚本的数据：每位选手的直播间地址只按配置拼；只有 B站有嵌入播放器的地址；网址里的 p 是名单里的人才选中；
   名字里的尖括号不会变成网页的一部分
@@ -224,9 +224,21 @@ def main():
     logos = [text(re.findall(r'<span class="watch-team-logo"[^>]*>(.*?)</span>', box, re.S)[0]) for box in boxes]
     buttons = re.findall(r'<button type="button" class="watch-p"[^>]*>', raw)
     side = re.findall(r'<aside class="watch-side".*?</aside>', raw, re.S)[0]
-    out["右边每支队一栏，按赛程里的顺序，队标的位置是队名第一个字；没有选手的队也在"] = (
+    out["右边每支队一栏，服务器按赛程里的顺序画（脚本再按队名排），队标的位置是队名第一个字；没有选手的队也在"] = (
         names == ["丙队", "甲队", "<b>乙队</b>", "没有人的队"] and logos == ["丙", "甲", "<", "没"]
         and "名单里还没有这支队的选手" in text(boxes[3]))
+    out["名单按名字排（2026-12-08）：英文不分大小写、汉字认拼音首字母，数字符号开头的在后面；队伍按队名（主舞台照旧最前），"
+        "每支队、主播名单里在播的在前再按名字，\"我关注的\"一组也按名字"] = (
+        'var zhSort = window.Intl && Intl.Collator ? new Intl.Collator("zh-Hans-CN", { sensitivity: "base" }) : null;' in raw
+        and 'if (zhSort.compare(ch, "\\uFDD0" + PINYIN_INITIALS[i].toUpperCase()) >= 0) return PINYIN_INITIALS[i];' in raw
+        and 'var PINYIN_INITIALS = "abcdefghjklmnopqrstwxyz";' in raw
+        and 'if (pinyinInitial("吧") !== "b" || pinyinInitial("在") !== "z") zhSort = null;' in raw
+        and 'sortKeys[name] = (/^[a-z]/.test(key) ? "0" : "1") + key;' in raw
+        and "|| byName(nameOf(a.dataset.row), nameOf(b.dataset.row)) || a.dataset.order - b.dataset.order;" in raw
+        and "if (!main && !fav) sortRows(list, rows);" in raw and raw.count("sortRows(list, rows);") == 2
+        and 'window.evoFollow.state.ids.slice().sort(function (a, b) { return byName(nameOf(a), nameOf(b)); })' in raw
+        and 'document.querySelectorAll("#watch-list > details[data-team]:not([data-main])")).sort(' in raw
+        and '}).forEach(function (box) { $("watch-list").insertBefore(box, $("watch-none")); });' in raw)
     out["每位选手一行，写着平台，查到在播之前都不能点"] = (
         len(buttons) == 9 and all(" disabled" in b and 'aria-pressed="false"' in b for b in buttons)
         and text(boxes[1]).count("斗鱼") == 2 and text(boxes[1]).count("虎牙") == 1 and "kite</script>" in text(boxes[1]))
