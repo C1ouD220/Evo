@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_legend.html" import legend_icon %}
+{% from "_esports_follow.html" import star_icon %}
 {% block title %}录像 · Evo{% endblock %}
 
 {# "录像"页（panel_recordings.py，2026-11-20 用户要求）：整局录像的列表，点开在 recordings_watch.html 里放。
@@ -10,22 +11,36 @@
    （"事件识别"是用户改定的），"在设置里选用OBS方案"链到设置页的录制策略、"反馈页"链到反馈页，下面一个"去设置里打开录像" #}
 
 {% block content %}
+{% set favorite_filter = '1' if favorites_only else none %}
 <section class="card list-card rec-list" id="rec-list" aria-labelledby="h-rec">
   <div class="card-head">
     <h2 id="h-rec">录像{% if items %} <span class="num muted">{{ items | length }}</span>{% endif %}</h2>
     <div class="rec-head-side">
-      {% if items %}<span class="note">共 <span class="num">{{ total }}</span> · 上限 <span class="num">{{ limit }}</span>，超过从最旧的删起</span>
-      <button type="button" class="btn" id="rec-select-btn" aria-controls="rec-bulk-bar" hidden>批量删除</button>{% endif %}
+      {% if has_recordings %}<span class="note">共 <span class="num">{{ total }}</span> · 收藏 <span class="num">{{ favorite_used }}</span> · 上限 <span class="num">{{ limit }}</span>，超过从最旧的删起，收藏的不删</span>{% endif %}
+      {% if has_recordings or favorites_only %}
+      <div class="seg" role="group" aria-label="录像筛选">
+        <a href="{{ url_for('recordings.page') }}"{% if not favorites_only %} class="on" aria-current="page"{% endif %}>全部</a>
+        <a href="{{ url_for('recordings.page', favorites='1') }}"{% if favorites_only %} class="on" aria-current="page"{% endif %}>只看收藏</a>
+      </div>
+      {% endif %}
+      {% if items %}<button type="button" class="btn" id="rec-select-btn" aria-controls="rec-bulk-bar" hidden>批量删除</button>{% endif %}
       <form method="post" action="{{ url_for('recordings.show') }}">
         <input type="hidden" name="token" value="{{ token }}">
+        {% if favorites_only %}<input type="hidden" name="next" value="{{ url_for('recordings.page', favorites='1') }}">{% endif %}
         <button type="submit" class="btn">打开文件夹</button>
       </form>
     </div>
   </div>
 
+  {% if protected_at_limit and enabled %}{# 录像关着时不录新的、也不会自动清理，设置页的"硬盘上限"也不显示：不提醒 #}
+  <p class="banner-warn rec-limit-note" id="rec-protected-warning"><span class="grow">收藏和快速剪辑共占 <span class="num">{{ protected_used }}</span>，{% if protected_over %}已达到上限{% else %}再录一局（约 <span class="num">{{ match_size }}</span>）就超过上限{% endif %}。新录的未收藏录像也可能被自动清理。可<a class="banner-link" href="{{ url_for('settings') }}#rec-limit">调高硬盘上限</a>或取消收藏。</span></p>
+  {% endif %}
+
   {% if not items %}
   <div class="empty-card rec-empty">
-    {% if enabled %}
+    {% if favorites_only %}
+    <p>还没有收藏的录像。到「全部」点录像上的星标即可收藏。</p>
+    {% elif enabled %}
     <p>还没有录像。打完一局，这里就会出现这一局从开局到结束的录像。</p>
     {% else %}
     <div class="rec-intro">
@@ -47,7 +62,7 @@
                  data-size="{{ r.group_size }}" data-clips="{{ r.clips | length - r.edit_count }}" data-edits="{{ r.edit_count }}"
                  aria-label="{{ r.title }}，{{ r.subtitle }}，{{ r.group_size_text }}">
         </label>
-        <a class="rec-thumb" href="{{ url_for('recordings.watch', v=r.id) }}" tabindex="-1" aria-hidden="true">
+        <a class="rec-thumb" href="{{ url_for('recordings.watch', v=r.id, favorites=favorite_filter) }}" tabindex="-1" aria-hidden="true">
           <img src="{{ url_for('recordings.thumb', v=r.id) }}" alt="" width="480" height="270" loading="lazy"
                onerror="this.classList.add('missing')">
           <span class="rec-play" aria-hidden="true">
@@ -58,7 +73,7 @@
         </a>
         <div class="rec-body">
           <h3 class="rec-title" id="rt-{{ loop.index }}">
-            <a href="{{ url_for('recordings.watch', v=r.id) }}"><span class="legend-label">{{ legend_icon(r.legend_icon) }}{{ r.title }}</span><span class="sr-only">，{{ r.subtitle }}，{{ '只有高光，共' if r.only_clips else '时长' }} {{ r.clock }}，{{ r.group_size_text }}{{ '，画面是黑的' if r.black }}</span></a>
+            <a href="{{ url_for('recordings.watch', v=r.id, favorites=favorite_filter) }}"><span class="legend-label">{{ legend_icon(r.legend_icon) }}{{ r.title }}</span><span class="sr-only">，{{ r.subtitle }}，{{ '只有高光，共' if r.only_clips else '时长' }} {{ r.clock }}，{{ r.group_size_text }}{{ '，画面是黑的' if r.black }}</span></a>
           </h3>
           <p class="rec-sub">{% if r.subtitle %}{{ r.subtitle }} · {% endif %}<span class="num rec-size">{{ r.group_size_text }}</span></p>
           <div class="rec-stats">
@@ -73,6 +88,14 @@
             {% else %}<span class="rec-events-count">{{ r.events | length }} 个事件</span>{% endif %}
           </div>
         </div>
+        {% if r.favorite is not none %}<form method="post" action="{{ url_for('recordings.favorite') }}" class="rec-favorite">
+          <input type="hidden" name="token" value="{{ token }}">
+          <input type="hidden" name="g" value="{{ r.group }}">
+          {% if favorites_only %}<input type="hidden" name="favorites" value="1">{% endif %}
+          <button type="submit" class="fav-star" name="favorite" value="{{ '0' if r.favorite else '1' }}"
+                  aria-pressed="{{ 'true' if r.favorite else 'false' }}" aria-label="收藏录像：{{ r.title }}，{{ r.subtitle }}"
+                  title="{{ '取消收藏' if r.favorite else '收藏录像' }}">{{ star_icon() }}</button>
+        </form>{% endif %}
       </article>
     </li>
     {% endfor %}
@@ -93,6 +116,7 @@
 <dialog class="dialog" id="rec-bulk-dialog" aria-labelledby="h-rec-bulk" aria-describedby="rec-bulk-desc">
   <form method="post" action="{{ url_for('recordings.delete_many') }}" id="rec-bulk-form">
     <input type="hidden" name="token" value="{{ token }}">
+    {% if favorites_only %}<input type="hidden" name="favorites" value="1">{% endif %}
     <h2 id="h-rec-bulk" tabindex="-1" autofocus>删除录像？</h2>
     <p id="rec-bulk-desc" class="dialog-desc"></p>
     <div class="dialog-actions">

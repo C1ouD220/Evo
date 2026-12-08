@@ -365,6 +365,104 @@ def clip_checks(client, token, base, conn):
     return out
 
 
+def favorite_checks(client, token, base):
+    base = base / "favorites"
+    full = make_recording(base, NOW, "收藏整局", 60)
+    clip = make_clip(full, "击杀1", 1, 1, 5, 15, folder=base / "highlights")
+    clip_start = NOW - timedelta(days=35)
+    clip_source = base / f"{clip_start:%Y-%m}" / f"{clip_start:%Y-%m-%d_%H%M%S}_只有高光.mp4"
+    only_clip = make_clip(clip_source, "击杀1", 1, 1, 5, 15, started=clip_start, folder=base / "highlights")
+    ordinary = make_recording(base, NOW - timedelta(hours=2), "旧录像", 60, sidecar=False)
+    edit = make_clip(ordinary, "剪辑1", 1, 1, 0, 10, started=NOW - timedelta(hours=2))
+    edit_meta = edit.with_suffix(".json")
+    meta = json.loads(edit_meta.read_text(encoding="utf-8"))
+    meta["highlight"]["kind"] = "edit"
+    recorder.write_sidecar(edit, meta)
+    for video, mb in ((full, 4), (clip, 2), (only_clip, 1), (ordinary, 3), (edit, 2)):
+        with video.open("r+b") as f:
+            f.truncate(mb * 2 ** 20)
+    group = f"{full.parent.name}/{full.stem}"
+    clip_group = f"{clip_source.parent.name}/{clip_source.stem}"
+    ordinary_group = f"{ordinary.parent.name}/{ordinary.stem}"
+
+    def post(gid, value="1", **fields):
+        return client.post("/recordings/favorite", data={"g": gid, "favorite": value, **fields})
+
+    def shown():
+        raw = client.get("/recordings?favorites=1").get_data(as_text=True)
+        return [html.unescape(g) for g in re.findall(r'<li data-group="([^"]+)"', raw)]
+
+    out = {}
+    with mock.patch.object(panel_recordings, "folder", return_value=base):
+        denied = post(group)
+        bad_value = post(group, "yes", token=token)
+        missing = post("../outside", token=token)
+        out["录像收藏：没有口令、非法状态或无效路径均不能收藏"] = (
+            denied.status_code == 403 and bad_value.status_code == 400
+            and missing.status_code == 302 and shown() == [])
+        star = post(group, token=token)
+        retry = post(group, token=token)
+        post(clip_group, token=token)
+        post(ordinary_group, token=token)
+        out["录像收藏：按对局筛选，整局、只有高光和没有 .json 的旧录像都能收藏，重试不反转状态"] = (
+            star.status_code == retry.status_code == 302 and shown() == [group, ordinary_group, clip_group])
+        with mock.patch.object(recorder, "is_favorite", side_effect=PermissionError):
+            unavailable = client.get("/recordings")
+        out["录像收藏：收藏状态读不到时仍能查看录像，并写明原因"] = (
+            unavailable.status_code == 200 and "收藏状态读不到" in unavailable.get_data(as_text=True))
+        r = post(ordinary_group, "0", token=token, favorites="1")
+        out["录像收藏：取消后留在收藏筛选，录像文件仍存在"] = (
+            r.headers.get("Location") == "/recordings?favorites=1" and shown() == [group, clip_group] and ordinary.exists())
+        was_enabled = app_settings.get("recording_enabled")
+        app_settings.set_value("recording_enabled", True)  # 录像开着才有"硬盘上限"那一行和两条提醒
+        with (mock.patch.object(panel_recordings, "limit_gb", return_value=9 / 1024),
+              mock.patch.object(panel_recordings, "_ffmpeg", return_value=Path("ffmpeg.exe"))):
+            listed = text(client.get("/recordings?favorites=1").get_data(as_text=True))
+            settings = text(client.get("/settings").get_data(as_text=True))
+        out["录像收藏：筛选时仍显示全部用量，收藏和快速剪辑占满上限时两页都提醒"] = (
+            "共 12 MB" in listed and "收藏 7 MB" in listed and "超过从最旧的删起" in listed
+            and "收藏和快速剪辑共占 9 MB" in listed and "收藏和快速剪辑共占 9 MB" in settings)
+
+        def near_limit(limit_mb):  # 收藏和剪辑约 9 MB，一局按 2 MB 估
+            with (mock.patch.object(panel_recordings, "limit_gb", return_value=limit_mb / 1024),
+                  mock.patch.object(panel_recordings, "one_match_bytes", return_value=2 * 2 ** 20),
+                  mock.patch.object(panel_recordings, "_ffmpeg", return_value=Path("ffmpeg.exe"))):
+                return (text(client.get("/recordings").get_data(as_text=True)),
+                        text(client.get("/settings").get_data(as_text=True)))
+        near_list, near_settings = near_limit(10)
+        room_list, room_settings = near_limit(12)
+        out["录像收藏：收藏和剪辑没到上限、但放不下新录的一局时，两页也提醒；放得下时不提醒"] = (
+            all("再录一局（约 2 MB" in page and "就超过上限" in page and "已达到上限" not in page
+                for page in (near_list, near_settings))
+            and "收藏和快速剪辑共占" not in room_list and "收藏和快速剪辑共占" not in room_settings)
+        app_settings.set_value("recording_enabled", False)
+        with (mock.patch.object(panel_recordings, "limit_gb", return_value=9 / 1024),
+              mock.patch.object(panel_recordings, "_ffmpeg", return_value=Path("ffmpeg.exe"))):
+            off_list = text(client.get("/recordings").get_data(as_text=True))
+            off_settings = client.get("/settings").get_data(as_text=True)
+        app_settings.set_value("recording_enabled", was_enabled)
+        out["录像收藏：录像关着时设置页不显示硬盘上限，两页都不提醒（不录新的，也不会自动清理）"] = (
+            'id="rec-limit-form"' not in off_settings and 'id="h-video"' in off_settings
+            and "收藏和快速剪辑共占" not in off_list and "收藏和快速剪辑共占" not in text(off_settings)
+            and "共 12 MB" in off_list)
+        with recorder.library_lock(full):
+            busy = client.post("/recordings/delete", data={"v": group, "token": token}, follow_redirects=True)
+        out["录像目录锁被占用时，手动删除提示目录可能正忙，录像仍在"] = (
+            busy.status_code == 200 and "录像目录可能正忙" in busy.get_data(as_text=True) and full.exists())
+        client.post("/recordings/delete", data={"v": group, "token": token})
+        out["录像收藏：手动删整局后仍保护同局片段，有片段的收藏卡继续显示"] = (
+            not full.exists() and clip.exists() and group in shown())
+        damaged = make_clip(full, "助攻1", 1, 1, 5, 15, folder=base / "highlights")
+        damaged.with_suffix(".json").write_text("{", encoding="utf-8")
+        client.post("/recordings/delete-many", data={"g": [group, clip_group], "token": token})
+        out["录像收藏：最后一个可识别的片段手动删除后，损坏旁注的同组高光仍受保护"] = (
+            not clip.exists() and damaged.exists() and recorder.kept(damaged))
+        client.post("/recordings/delete", data={"v": f"highlights/{damaged.stem}", "token": token})
+        out["录像收藏：手动删整张卡后移除收藏记录，普通录像保留"] = (
+            not damaged.exists() and not only_clip.exists() and ordinary.exists() and not list(base.glob("*/*.favorite")))
+    return out
+
+
 def clip_folder_checks(client, token, base):
     """新的高光片段存在录像根目录的「highlights」文件夹里（2026-12-06 用户定的：不和整局混在月份文件夹里）：
     列表上和整局是一张卡片、个数和占用大小都算得上，播放页列得出来、能放、有缩略图、能删；整局留在原来的月份文件夹、
@@ -1539,6 +1637,7 @@ def checks(extra=None):
     out.update(clip_folder_checks(client, token, base))
     out.update(show_checks(client, token, base))
     out.update(bulk_delete_checks(client, token, base))
+    out.update(favorite_checks(client, token, base))
 
     r = client.post("/recordings/delete", data={"v": rid})
     still = new.exists()

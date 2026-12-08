@@ -2195,6 +2195,9 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .rec-black-note svg { flex: none; margin-top: 2px; }
 .rec-black-note p { margin: 0; line-height: 1.6; }
 .rec-black-note .banner-link { padding: 0 2px; }
+/* 收藏和快速剪辑快占满硬盘上限的提醒（录像页列表上面、设置页"硬盘上限"下面）：也只是说明，同上不描边，句中的链接不留大内边距 */
+.rec-limit-note:hover { border-color: var(--warn-border); }
+.rec-limit-note .banner-link { padding: 0 2px; }
 .rec-body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 6px; }
 .rec-title { margin: 0; font-size: 15px; font-weight: 600; }
 .rec-title a { color: var(--text); text-decoration: none; }
@@ -2208,6 +2211,10 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
    左上角一个勾选框（原来左上角的"未完成""只有高光"往右让），勾上的卡片描一圈强调色。底下一条停在窗口底部，写已选几局、共多大 */
 #rec-select-btn[hidden] { display: none; }  /* .btn 的 display 会盖过 hidden */
 .rec-card { position: relative; }
+.rec-favorite { position: absolute; top: 8px; right: 8px; z-index: 1; }
+.rec-favorite .fav-star { width: 44px; height: 44px; background: var(--card); border: 1px solid var(--border); }
+.rec-favorite .fav-star:hover:not(:disabled) { background: var(--inset); }
+.rec-list.selecting .rec-favorite { display: none; }
 .rec-select { display: none; }
 .rec-list.selecting .rec-select { display: block; position: absolute; inset: 0; z-index: 2; cursor: pointer; }
 .rec-list.selecting .rec-grid { user-select: none; }  /* 按住 Shift 点不选中文字（选中了文字，点 label 不会勾上） */

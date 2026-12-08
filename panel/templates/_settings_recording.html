@@ -356,13 +356,16 @@
     <input type="hidden" name="token" value="{{ token }}">
     <div class="setting-text">
       <label class="setting-name" for="rec-limit">硬盘上限</label>
-      <div class="setting-desc" id="rec-limit-desc">当前有 <span class="num">{{ rec.count }}</span> 个录像，共 <span class="num">{{ rec.used }}</span>{% if rec.free %}，{{ rec.free }}{% endif %}。超过上限时，录完一局从最旧的删起</div>
+      <div class="setting-desc" id="rec-limit-desc">当前有 <span class="num">{{ rec.count }}</span> 个录像，共 <span class="num">{{ rec.used }}</span>，收藏占用 <span class="num">{{ rec.favorite_used }}</span>{% if rec.free %}，{{ rec.free }}{% endif %}。超过上限时，录完一局从最旧的删起，跳过收藏和快速剪辑</div>
+      {% if rec.protected_at_limit %}
+      <p class="banner-warn rec-limit-note" id="rec-limit-warning"><span class="grow">收藏和快速剪辑共占 <span class="num">{{ rec.protected_used }}</span>，{% if rec.protected_over %}已达到上限{% else %}再录一局（约 <span class="num">{{ rec.match_size }}</span>）就超过上限{% endif %}。新录的未收藏录像也可能被自动清理。可调高上限，或<a class="banner-link" href="{{ url_for('recordings.page', favorites='1') }}">去录像页取消收藏</a>。</span></p>
+      {% endif %}
       {{ note(rec, "limit") }}
       <div class="setting-desc autosave-status" id="rec-limit-status" data-autosave-status role="status" aria-live="polite"></div>
     </div>
     <div class="setting-actions inline rec-limit">
       <input type="number" id="rec-limit" name="gb" value="{{ rec.limit }}" min="{{ rec.limit_range[0] }}" max="{{ rec.limit_range[1] }}"
-             step="any" inputmode="decimal" required aria-describedby="rec-limit-desc rec-limit-status">
+             step="any" inputmode="decimal" required aria-describedby="rec-limit-desc rec-limit-status{{ ' rec-limit-warning' if rec.protected_at_limit }}">
       <span class="rec-unit" aria-hidden="true">GB</span>
       <noscript><button type="submit" class="btn">保存</button></noscript>
     </div>

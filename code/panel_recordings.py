@@ -182,15 +182,9 @@ def _started(video, meta):
 
 def load(video):
     """一个录像的信息（字典）。"""
-    meta = {}
-    sidecar = video.with_suffix(".json")
-    if sidecar.exists():
-        try:
-            meta = json.loads(sidecar.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            meta = {}
-        if not isinstance(meta, dict):  # 旁边是外面的/改坏的 .json（[1,2,3]、"abc"、true）：以前接着 .get 让录像页整页 500
-            meta = {}
+    meta = highlights.read_meta(video)
+    if not isinstance(meta, dict):
+        meta = {}
     started = _started(video, meta)
     duration = meta.get("duration") or recorder.mp4_duration(video) or 0
     events = []
@@ -218,12 +212,8 @@ def load(video):
                 "edit": edit,
                 "range": f"{len(pieces)} 段" if edit else f"{clock(start)}–{clock(stop)}",
                 "kinds": list(dict.fromkeys(e["css"] for e in events))}
-    group = f"{video.parent.name}/{video.stem}"
-    if hl and hl.get("of"):
-        # 哪一局：新的片段存在「highlights」文件夹里，整局在月份文件夹里，按片段的文件夹归组会分成两张卡片；
-        # 看 .json 的 of_dir（2026-12-06 以前的片段没有这一项，和整局放在一起，就用它自己的文件夹）
-        of_dir = hl.get("of_dir")
-        group = f"{of_dir if isinstance(of_dir, str) and of_dir else video.parent.name}/{Path(hl['of']).stem}"
+    full = recorder.group_path(video, meta)
+    group = f"{full.parent.name}/{full.stem}"
     return {
         "id": f"{video.parent.name}/{video.stem}", "path": video, "started": started,
         "end": started + timedelta(seconds=(meta.get("first_frame") or 0) + span),
@@ -289,7 +279,13 @@ def entries():
     """全部录像，从新到旧。以前录的旁边还没隐藏的 .json、.jpg 顺便藏起来（反馈版 #12，2026-12-01 用户定的）。"""
     videos = _videos(folder())
     recorder.hide_sidecars(videos)
-    return sorted((load(v) for v in videos), key=lambda r: r["started"], reverse=True)
+    items = []
+    for video in videos:
+        try:
+            items.append(load(video))
+        except FileNotFoundError:
+            continue  # 后台可能在列出文件后清掉这一局
+    return sorted(items, key=lambda r: r["started"], reverse=True)
 
 
 def _db():
@@ -356,10 +352,10 @@ def resolve(rid):
     return video if video is not None and video.is_file() else None
 
 
-def group_files(gid):
+def group_files(group):
     """列表上一张卡片（一局；id 是整局录像的 id，整局删了也照样是它）的全部录像：整局（还在的话）和它的高光片段、快速剪辑。
-    id 不对、什么都没有时返回 []。"""
-    full = _inside(gid)
+    接受卡片 id 或调用方已校验的整局路径。"""
+    full = group if isinstance(group, Path) else _inside(group)
     if full is None:
         return []
     return ([full] if full.is_file() else []) + highlights.existing(full)
@@ -384,11 +380,61 @@ def _decorate(r):
 @bp.route("/recordings")
 def page():
     items = attach_matches(entries())
-    cards = [_decorate(r) for r in groups(items)]
+    favorites_only = _favorites_filter() is not None
+    cards = []
+    unreadable = False
+    for card in groups(items):
+        try:
+            card["favorite"] = recorder.is_favorite(_full_path(card))
+        except OSError:
+            card["favorite"] = None
+            unreadable = True
+        if card["favorite"] or not favorites_only:
+            cards.append(_decorate(card))
+    if unreadable:
+        flash("部分录像的收藏状态读不到，请重试。", "error")
     total = sum(r["size"] for r in items)
-    limit = float(app_settings.get("recording_limit_gb", DEFAULT_LIMIT_GB))
+    limit = limit_gb()
     return render_template("recordings.html", items=cards, total=size_text(total), limit=f"{limit:g} GB",
-                           enabled=bool(app_settings.get("recording_enabled")))
+                           enabled=bool(app_settings.get("recording_enabled")),
+                           favorites_only=favorites_only, has_recordings=bool(items),
+                           **_protected_space((item["path"] for item in items), limit, one_match_bytes()))
+
+
+def _protected_space(videos, limit, match):
+    """收藏和快速剪辑占了多少。它们清理时不删，所以再加上新录的一局（match，字节）就超过上限时，新录的那局录完会被删：
+    这时就提醒（protected_at_limit），不等收藏和剪辑自己占满上限（2026-12-08 审 #84）。"""
+    favorite, protected = recorder.protected_usage(videos)
+    cap = limit * 2 ** 30
+    return {"favorite_used": size_text(favorite), "protected_used": size_text(protected), "match_size": size_text(match),
+            "protected_at_limit": protected > 0 and protected + match >= cap, "protected_over": protected >= cap}
+
+
+def _favorites_filter():
+    return "1" if request.values.get("favorites") == "1" else None
+
+
+@bp.post("/recordings/favorite")
+def favorite():
+    state = request.form.get("favorite")
+    if state not in ("0", "1"):
+        abort(400)
+    full = _inside(request.form.get("g"))
+    back = url_for("recordings.page", favorites=_favorites_filter())
+    try:
+        if full is not None and full.parent.parent.is_dir():
+            with recorder.library_lock(full):
+                if recorder.group_path(full, highlights.read_meta(full)) == full and group_files(full):
+                    if state == "1":
+                        full.parent.mkdir(exist_ok=True)
+                    recorder.set_favorite(full, state == "1")
+                    return redirect(back)
+    except OSError as e:
+        log.warning("录像：收藏状态保存失败：%s", e)
+        flash("没能保存收藏状态，录像目录可能正忙，请稍后重试。", "error")
+    else:
+        flash("找不到这局录像（可能已经删掉了）。", "error")
+    return redirect(back)
 
 
 def _full_path(item):
@@ -401,13 +447,14 @@ def watch():
     video = resolve(request.args.get("v"))
     if video is None:
         flash("找不到这个录像（可能已经删掉了）。", "error")
-        return redirect(url_for("recordings.page"))
+        return redirect(url_for("recordings.page", favorites=_favorites_filter()))
     item = _decorate(attach_matches([load(video)])[0])
     start = request.args.get("t", type=float)
     full = _full_path(item)
     clips = [load(c) for c in highlights.existing(full)]
     note = session.pop(CLIP_NOTE_KEY, None)
     return render_template("recordings_watch.html", item=item, lead=EVENT_LEAD,
+                           favorites_only=_favorites_filter() is not None,
                            start=start if start is not None and 0 <= start < item["duration"] else None,
                            clips=clips, full_id=item["group"] if full.is_file() else None,
                            clip_total=clock(sum(c["duration"] for c in clips)),
@@ -438,11 +485,11 @@ def save_clips():
     path = resolve(rid)
     if path is None:
         flash("找不到这个录像（可能已经删掉了）。", "error")
-        return redirect(url_for("recordings.page"))
+        return redirect(url_for("recordings.page", favorites=_favorites_filter()))
 
     def done(text, error=False):
         session[CLIP_NOTE_KEY] = {"text": text, "error": error}
-        return redirect(url_for("recordings.watch", v=rid) + "#h-clips")
+        return redirect(url_for("recordings.watch", v=rid, favorites=_favorites_filter()) + "#h-clips")
     if highlights.existing(path, edits=False):  # 自己剪过（快速剪辑）不算存过高光
         return done("这一局已经存过高光了", error=True)
     try:
@@ -475,7 +522,8 @@ def save_edit():
     count = len(pieces)
     session[CLIP_NOTE_KEY] = {"text": f"剪好了：{count} 段接成一个视频（{clock(seconds)}，{size_text(out.stat().st_size)}）。"
                                       "剪辑的不会因为硬盘超过上限被自动删掉", "error": False}
-    return jsonify({"ok": True, "url": url_for("recordings.watch", v=f"{out.parent.name}/{out.stem}")})
+    return jsonify({"ok": True, "url": url_for("recordings.watch", v=f"{out.parent.name}/{out.stem}",
+                                              favorites=_favorites_filter())})
 
 
 @bp.route("/recordings/video")
@@ -501,24 +549,44 @@ def thumb():
     return send_file(jpg, mimetype="image/jpeg", max_age=0)
 
 
+def _delete_video(video):
+    video.unlink()
+    for extra in (video.with_suffix(".json"), video.with_suffix(".jpg")):
+        try:
+            extra.unlink(missing_ok=True)
+        except OSError:
+            pass  # 只剩一个小文件：列表只看 MP4
+
+
+def _clear_empty_favorite(full):
+    try:
+        inferred, _ = recorder.filename_group(full)
+        for group in dict.fromkeys((full, inferred)):
+            if recorder.is_favorite(group) and not group.is_file() and not highlights.has_group_clip(group):
+                recorder.set_favorite(group, False)
+    except OSError as e:
+        log.warning("录像：没能移除已删除录像的收藏标记：%s", e)
+
+
 @bp.post("/recordings/delete")
 def delete():
     path = resolve(request.form.get("v"))
     if path is None:
         flash("找不到这个录像（可能已经删掉了）。", "error")
-        return redirect(url_for("recordings.page"))
+        return redirect(url_for("recordings.page", favorites=_favorites_filter()))
     try:
-        path.unlink()
+        with recorder.library_lock(path):
+            full = recorder.group_path(path, highlights.read_meta(path))
+            _delete_video(path)
+            _clear_empty_favorite(full)
     except OSError:
-        flash("删不掉：这个录像可能正在播放，关掉播放器再删。", "error")
-        return redirect(url_for("recordings.watch", v=request.form.get("v")))
-    for extra in (path.with_suffix(".json"), path.with_suffix(".jpg")):
-        extra.unlink(missing_ok=True)
+        flash("删不掉：录像目录可能正忙，也可能是文件正在播放。请稍后重试，正在播放时请先关闭播放器。", "error")
+        return redirect(url_for("recordings.watch", v=request.form.get("v"), favorites=_favorites_filter()))
     flash(f"删掉了 {path.name}", "ok")
     back = request.form.get("back")  # 删一段高光：回到整局（或者这一局别的片段）那一页（录像的 id）
     if back and resolve(back):
-        return redirect(url_for("recordings.watch", v=back) + "#h-clips")
-    return redirect(url_for("recordings.page"))
+        return redirect(url_for("recordings.watch", v=back, favorites=_favorites_filter()) + "#h-clips")
+    return redirect(url_for("recordings.page", favorites=_favorites_filter()))
 
 
 @bp.post("/recordings/delete-many")
@@ -528,36 +596,40 @@ def delete_many():
     有文件删不掉（正被别的程序占用）的那一局算没删完，剩下的照删。"""
     done = failed = freed = 0
     for gid in dict.fromkeys(request.form.getlist("g")):
-        videos = group_files(gid)
-        if not videos:
+        full = _inside(gid)
+        if full is None or not full.parent.parent.is_dir():
             continue
         whole = True
-        for video in videos:
-            try:
-                size = video.stat().st_size
-                video.unlink()
-            except FileNotFoundError:
-                continue
-            except OSError:
-                whole = False
-                continue
-            freed += size
-            for extra in (video.with_suffix(".json"), video.with_suffix(".jpg")):
-                try:
-                    extra.unlink(missing_ok=True)
-                except OSError:
-                    pass  # 只剩一个小文件：列表上不会再出现这一局（列表只看 MP4）
+        try:
+            with recorder.library_lock(full):
+                videos = group_files(full)
+                if not videos:
+                    continue
+                for video in videos:
+                    try:
+                        size = video.stat().st_size
+                        _delete_video(video)
+                    except FileNotFoundError:
+                        continue
+                    except OSError:
+                        whole = False
+                        continue
+                    freed += size
+                if whole:
+                    _clear_empty_favorite(full)
+        except OSError:
+            whole = False
         done += whole
         failed += not whole
     if done or failed:
         log.info("录像：批量删除 %d 局，%d 局有文件删不掉，腾出 %s", done, failed, size_text(freed))
     if failed:
-        flash(f"删掉了 {done} 局录像（共 {size_text(freed)}）；{failed} 局有文件删不掉（可能正被别的程序占用），还留着。", "error")
+        flash(f"删掉了 {done} 局录像（共 {size_text(freed)}）；{failed} 局有文件删不掉（录像目录可能正忙，或文件被占用），还留着。", "error")
     elif done:
         flash(f"删掉了 {done} 局录像，腾出 {size_text(freed)}", "ok")
     else:
         flash("没有删掉录像：选的录像可能已经删掉了。", "error")
-    return redirect(url_for("recordings.page"))
+    return redirect(url_for("recordings.page", favorites=_favorites_filter()))
 
 
 def _select_in_explorer(path):
@@ -686,11 +758,31 @@ def limit_gb():
         return float(DEFAULT_LIMIT_GB)
 
 
+def match_bytes(rate):
+    """按这个码率（bps）录一局（MATCH_MINUTES 分钟）大约多少字节。"""
+    return rate / 8 * MATCH_MINUTES * 60
+
+
+def one_match_bytes(rules=None, native=None):
+    """按设置里现在的画质估一局多大（和设置页"一局约 X"同一个算法）。收藏和快速剪辑再加上这一局就超过上限时，
+    新录的那局录完会马上被清理，录像页、设置页提前提醒（_protected_space）。估不出来时当 0：退回"收藏和剪辑 ≥ 上限"才提醒。"""
+    try:
+        rules = rules or recorder.load_rules()
+        opts = current_options(rules)
+        if native is None:
+            from panel_app import screen_size  # panel_app 导入本文件，放在这里才不会互相导入
+            native = screen_size() or (1920, 1080)
+        width, height = rules["sizes"][opts["size"]] or native
+        return match_bytes(recorder.bitrate(rules, width, height, opts["fps"], opts["codec"], opts["quality"], opts["kbps"]))
+    except (OSError, KeyError, TypeError, ValueError):
+        return 0
+
+
 def estimate(rules, native, size, fps, quality, codec, limit, kbps=None):
     """这样设大约多大：码率、一局（MATCH_MINUTES 分钟）多少 GB、上限能存几局。自定义码率时不管分辨率、帧数、编码格式。"""
     width, height = rules["sizes"][size] or native
     rate = recorder.bitrate(rules, width, height, fps, codec, quality, kbps)
-    per_match = rate / 8 * MATCH_MINUTES * 60
+    per_match = match_bytes(rate)
     keep = int(limit * 2 ** 30 // per_match)
     head = f"按 {rate // 1000} kbps 算" if quality == recorder.CUSTOM else f"按 {width} × {height} 算约 {rate / 1e6:.1f} Mbps"
     return (f"{head}，一局（{MATCH_MINUTES} 分钟）约 {size_text(per_match)}；"
@@ -770,6 +862,7 @@ def settings_view():
     base = folder()
     videos = _videos(base)
     used = sum(v.stat().st_size for v in videos)
+    protected_space = _protected_space(videos, limit, one_match_bytes(rules, native))
     note = session.pop(NOTE_KEY, None)
     picked = highlights.choices(settings, rules)
     keep = highlights.keep_rules(settings)
@@ -825,6 +918,7 @@ def settings_view():
                                   else f"{opts['size']}|{opts['fps']}|{opts['quality']}|{opts['codec']}"),
         "limit": f"{limit:g}", "limit_range": LIMIT_RANGE,
         "count": len(videos), "used": size_text(used), "free": _free_text(base),
+        **protected_space,
         "folder": str(base), "custom_folder": bool(app_settings.get("recording_dir")),
         "note": note if isinstance(note, dict) else None,
     }
@@ -1204,7 +1298,7 @@ def save_limit():
     used = sum(v.stat().st_size for v in _videos(folder()))
     # 画质下面那一行"硬盘上限 30 GB 约能存 38 局"按上限算：改了就存时页面重新打开一次（reload）
     if used > gb * 2 ** 30:  # 现在不删（和平时一样，录完一局才删）：先说清楚
-        return _done("limit", f"保存了。现在的录像共 {size_text(used)}，超过了上限：录完下一局时会从最旧的删起", reload=True)
+        return _done("limit", f"保存了。现在的录像共 {size_text(used)}，超过了上限：录完下一局时会从最旧的删起，跳过已收藏的录像和快速剪辑", reload=True)
     return _done("limit", "保存了", reload=True)
 
 
