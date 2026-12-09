@@ -36,12 +36,36 @@ export class FakeBucket {
     const current = this.objects.get(key);
     const want = options.onlyIf?.etagMatches;
     if (want && (!current || current.etag !== want)) return null;
+    const forbid = options.onlyIf?.etagDoesNotMatch;
+    if (forbid === "*" && current) return null;
+    if (forbid && forbid !== "*" && current && current.etag === forbid) return null;
     const etag = `e${++this.version}`;
     const bytes = typeof body === "string" ? new TextEncoder().encode(body)
       : new Uint8Array(body instanceof ArrayBuffer ? body : body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength));
-    this.objects.set(key, { body: typeof body === "string" ? body : new TextDecoder().decode(bytes), bytes, etag, options });
+    this.objects.set(key, {
+      body: typeof body === "string" ? body : new TextDecoder().decode(bytes),
+      bytes,
+      etag,
+      options,
+      customMetadata: options.customMetadata ?? {},
+      uploaded: new Date(),
+    });
     this.puts++;
     return { etag };
+  }
+  async list({ prefix = "", limit = 1000 } = {}) {
+    const objects = [];
+    for (const [key, o] of this.objects) {
+      if (prefix && !key.startsWith(prefix)) continue;
+      objects.push({ key, etag: o.etag, size: o.bytes.byteLength, customMetadata: o.customMetadata, uploaded: o.uploaded });
+      if (objects.length >= limit) break;
+    }
+    return { objects, truncated: false };
+  }
+  async delete(keys) {
+    for (const k of Array.isArray(keys) ? keys : [keys]) {
+      this.objects.delete(k);
+    }
   }
   json(key, fallback = "{}") { return JSON.parse(this.objects.get(key)?.body ?? fallback); }
 }

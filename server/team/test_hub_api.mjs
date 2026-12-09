@@ -182,6 +182,25 @@ const FULL_MAINTAINER = { login: "bob-maint", name: "Bob Maintainer", role: "mai
   const rReplayAfterTtl = await callHub({ path: "/api/hub/overview", actor: OWNER, nonce: replayNonce });
   check("nonce accepted again after 120s TTL", rReplayAfterTtl.status === 200);
 
+  // Cross-isolate replay protection: fresh module instance (empty in-memory Map) sharing the same R2 bucket
+  const { hubApi: isolate2Handle } = await import("./hub_api.js?isolate=2");
+  const crossNonce = "cross-isolate-nonce-0001";
+  const rIso1 = await callHub({ method: "POST", path: "/api/hub/pool/purge-evo", actor: OWNER, body: {}, nonce: crossNonce });
+  const evoAfterIso1 = poolStub.evo;
+  const reqIso2 = await signHub({ method: "POST", path: "/api/hub/pool/purge-evo", actor: OWNER, body: {}, nonce: crossNonce });
+  const resIso2 = await isolate2Handle(reqIso2, env, new URL(reqIso2.url), now);
+  const bodyIso2 = await resIso2.json();
+  check("cross-isolate replay blocked via R2 atomic put (pool/purge-evo runs once)",
+    rIso1.status === 200 && resIso2.status === 401 && bodyIso2?.error === "nonce_replayed" && poolStub.evo === evoAfterIso1);
+  // Restore poolStub.evo so downstream pool tests see original count
+  poolStub.evo = 500;
+
+  // Lazy cleanup sweeps expired _hub_nonces/* entries from R2 after cleanup interval
+  now += 6 * 60 * 1000;
+  await callHub({ path: "/api/hub/overview", actor: OWNER, nonce: "cleanup-trigger-nonce-01" });
+  check("expired R2 nonces cleaned up lazily",
+    !env.DATA.objects.has(`_hub_nonces/${crossNonce}`) && !env.DATA.objects.has(`_hub_nonces/${replayNonce}`));
+
   const rBadActor1 = await callHub({ path: "/api/hub/overview", actor: "not-valid-b64!" });
   const rBadActor2 = await callHub({ path: "/api/hub/overview", actor: { login: "", name: "X", role: "owner", scopes: [] } });
   const rBadActor3 = await callHub({ path: "/api/hub/overview", actor: { login: "u", name: "U", role: "superuser", scopes: [] } });

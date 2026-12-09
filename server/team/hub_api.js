@@ -37,11 +37,14 @@ const ROLES = new Set(["owner", "maintainer", "writer", "viewer", "none"]);
 const NONCE_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const HEX64_RE = /^[0-9a-f]{64}$/;
 const NONCE_TTL_MS = 120 * 1000;
+const NONCE_PREFIX = "_hub_nonces/";
+const NONCE_CLEANUP_INTERVAL_MS = 5 * 60 * 1000;
 const MAX_BODY_BYTES = 256 * 1024;
 const BEIJING_MS = 8 * 3600 * 1000;
 const DAY_MS = 24 * 3600 * 1000;
 
 const seenNonces = new Map();
+let lastNonceCleanup = 0;
 
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -53,6 +56,50 @@ function json(body, status = 200) {
 function pruneNonces(now) {
   for (const [k, exp] of seenNonces) {
     if (exp <= now) seenNonces.delete(k);
+  }
+}
+
+async function claimNonceInR2(bucket, nonce, now) {
+  const key = `${NONCE_PREFIX}${nonce}`;
+  const exp = now + NONCE_TTL_MS;
+  const opts = { onlyIf: { etagDoesNotMatch: "*" }, customMetadata: { exp: String(exp) } };
+  const created = await bucket.put(key, String(exp), opts);
+  if (created !== null) return true;
+
+  // Existing object: only reclaim if its TTL has already expired (CAS on etag to stay atomic).
+  const existing = await bucket.get(key);
+  if (!existing) {
+    return (await bucket.put(key, String(exp), opts)) !== null;
+  }
+  const existingExp = Number.parseInt((await existing.text()).trim(), 10);
+  if (!Number.isFinite(existingExp) || existingExp > now) {
+    return false;
+  }
+  const reclaimed = await bucket.put(key, String(exp), {
+    onlyIf: { etagMatches: existing.etag },
+    customMetadata: { exp: String(exp) },
+  });
+  return reclaimed !== null;
+}
+
+async function maybeCleanupExpiredNonces(bucket, now) {
+  if (typeof bucket?.list !== "function" || typeof bucket?.delete !== "function") return;
+  if (lastNonceCleanup && now - lastNonceCleanup < NONCE_CLEANUP_INTERVAL_MS) return;
+  lastNonceCleanup = now;
+  try {
+    const listed = await bucket.list({ prefix: NONCE_PREFIX, include: ["customMetadata"], limit: 200 });
+    const expired = [];
+    for (const obj of listed?.objects ?? []) {
+      const exp = Number.parseInt(obj.customMetadata?.exp ?? "", 10);
+      if (Number.isFinite(exp)) {
+        if (exp <= now) expired.push(obj.key);
+      } else if (obj.uploaded instanceof Date && obj.uploaded.getTime() + NONCE_TTL_MS <= now) {
+        expired.push(obj.key);
+      }
+    }
+    if (expired.length) await bucket.delete(expired);
+  } catch (err) {
+    console.error("[hub_api] nonce cleanup failed:", err);
   }
 }
 
@@ -144,11 +191,6 @@ async function verifyRequest(request, env, url, now) {
   if (!NONCE_RE.test(nonce)) {
     return { error: json({ ok: false, error: "bad_nonce" }, 401) };
   }
-  if (seenNonces.size > 1000) pruneNonces(now);
-  const existingExp = seenNonces.get(nonce);
-  if (existingExp !== undefined && existingExp > now) {
-    return { error: json({ ok: false, error: "nonce_replayed" }, 401) };
-  }
 
   const actorB64 = request.headers.get("X-Hub-Actor") ?? "";
   const actor = parseActor(actorB64);
@@ -182,7 +224,18 @@ async function verifyRequest(request, env, url, now) {
     return { error: json({ ok: false, error: "bad_signature" }, 401) };
   }
 
+  if (seenNonces.size > 1000) pruneNonces(now);
+  const existingExp = seenNonces.get(nonce);
+  if (existingExp !== undefined && existingExp > now) {
+    return { error: json({ ok: false, error: "nonce_replayed" }, 401) };
+  }
+
+  if (!(await claimNonceInR2(env.DATA, nonce, now))) {
+    seenNonces.set(nonce, now + NONCE_TTL_MS);
+    return { error: json({ ok: false, error: "nonce_replayed" }, 401) };
+  }
   seenNonces.set(nonce, now + NONCE_TTL_MS);
+  await maybeCleanupExpiredNonces(env.DATA, now);
   return { actor, rawBody };
 }
 
@@ -1079,6 +1132,7 @@ export async function hubApi(request, env, url, now = Date.now()) {
     return json({ ok: false, error: "not_found" }, 404);
   } catch (err) {
     if (err instanceof Refuse) return json({ ok: false, error: err.message }, 400);
+    console.error("[hub_api] unexpected error:", err);
     return json({ ok: false, error: "internal_error" }, 500);
   }
 }
