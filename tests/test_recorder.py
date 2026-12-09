@@ -5,6 +5,7 @@
 - 算码率、设置（画质、声音、自定义码率）、起文件名、超过上限删最旧的（快速剪辑的不删；_ 开头的临时文件夹不算录像）：不用 ffmpeg
 - 跑 ffmpeg：限视频线程、降优先级、开省电限速（优先复用 handle）、限并发；超时、错误文本照旧
 - 接进记录程序（match_recording.py）：开关默认关；一局开始开录、事件（倒地、被扶起、成盒、被复活、冠军、击倒对手、击杀）、
+  成盒观战时不记中间那一行的"击倒"（成盒那一刻起不记，被复活以后恢复；should_watch_knock）、
   右上角变了的时刻、结束再录 3 秒、同一局不重开、靶场不留、录不了只说一次
 - 剪高光（highlights.py）：默认勾哪些、前后几秒，算片段（重叠的合成一段、开头挪到关键帧），按事件起名；
   片段存在录像根目录的「highlights」文件夹里（2026-12-06，老的还在整局旁边，两处都找得到、video_files 也列得到）；
@@ -671,6 +672,86 @@ def match_checks(tmp):
     kinds = [e["kind"] for e in rec.events if e["kind"] in ("knock", "assist_knock")]
     out[f"击倒对手：同一行显示着只算一次，隔一会儿又出现算下一次；左边有'助攻，'记助攻击倒，第二帧才看出来也改过来（{kinds}）"] = (
         kinds == ["knock", "assist_knock", "assist_knock"])
+    m.close()
+
+    # 成盒（死亡）以后观战：中间那一行的"击倒"是被观战的人的（队友，或全队被淘汰后的杀手），不能记成自己的
+    # （2026-12-02、12-06 的 4 个真实录像，11-10 本机录像）；成盒那一刻起不记，被复活以后恢复
+    def knocker():
+        m, im = make(), FakeInMatch()
+        cur = [None, False]  # 这一张截图中间那一行"击倒"的位置、左边有没有"助攻"
+        im.hud.knock = lambda frame: cur[0]
+        im.hud.knock_assist = lambda frame, x: cur[1]
+        im.hud.cfg = {"knock": {"rearm_seconds": 0.6, "moved": 20}}
+        step(m, "match_start", im)
+        im.started, im.active, im.state = 41, True, "存活"
+        rec = FakeRecording.made[0]
+
+        def shoot(x, state=None, assist=False):
+            if state is not None:
+                im.state = state
+            cur[0], cur[1] = x, assist
+            clock[0] += 0.3
+            m.update(None, im, frame="一张截图")
+
+        return m, im, rec, shoot
+
+    m, im, rec, shoot = knocker()
+    shoot(300)  # 成盒之前自己击倒：记
+    shoot(None)
+    shoot(340, "倒地")  # 倒地时也照记
+    shoot(None)
+    shoot(None, "成盒")  # 成盒
+    for _ in range(4):
+        shoot(None)
+    shoot(420)  # 成盒 1.5 秒以后：观战队友打倒了人，中间那一行还在报"击倒"——不记
+    shoot(460)
+    kinds = [k for k in (e["kind"] for e in rec.events) if k in ("knock", "assist_knock")]
+    out[f"成盒观战：成盒以后观战时的'击倒'不当成自己的（成盒前 2 次照记，成盒后 0 次；{kinds}）"] = (
+        kinds == ["knock", "knock"])
+    m.close()
+
+    # 全队被淘汰、观战杀手的第一张（认出"观战"标签、成盒的那一张）就挂着杀手的"击倒"（11-10 本机录像 21:46 那局 817.8 秒）：
+    # 不记；被复活以后恢复记
+    m, im, rec, shoot = knocker()
+    shoot(300)  # 成盒之前
+    shoot(360, "成盒")  # 成盒的那一张：中间那一行是被观战的人的
+    shoot(360)
+    for _ in range(4):
+        shoot(None)
+    shoot(None, "存活")  # 被复活（respawned）
+    shoot(480)  # 复活以后再记
+    kinds = [k for k in (e["kind"] for e in rec.events) if k in ("knock", "assist_knock")]
+    out[f"成盒观战：成盒那一张起就不记（观战杀手的第一张挂着杀手的'击倒'），被复活以后恢复记（{kinds}）"] = (
+        kinds == ["knock", "knock"])
+    m.close()
+
+    # 被复活时队友那一行还挂在画面中间（2026-12-06 06:13 那局 339.4 秒：成盒期间队友打倒了人，1 秒多以后复活）：
+    # 成盒观战那几秒一直记住了"那一行还在"，下一张不能当成新的一次记下来
+    m, im, rec, shoot = knocker()
+    shoot(300)  # 成盒之前自己击倒
+    shoot(None, "成盒")
+    for _ in range(6):
+        shoot(None)  # 成盒 1.8 秒：尾巴过了
+    for _ in range(2):
+        shoot(340)  # 队友打倒了人，中间那一行挂出来（不记）
+    shoot(340, "存活")  # 被复活：那一行还没消失
+    shoot(340)  # 下一张还是那一行
+    kinds = [k for k in (e["kind"] for e in rec.events) if k in ("knock", "assist_knock")]
+    out[f"成盒观战：被复活时队友那一行还挂着，不当成新的一次（{kinds}；只该有成盒前那一次）"] = kinds == ["knock"]
+    m.close()
+
+    # 被复活时还挂着的那一行是队友的"助攻，击倒"：不能拿它把成盒前自己那一次"击倒"改成助攻击倒（_track_knock 清掉 knock_event）
+    m, im, rec, shoot = knocker()
+    shoot(300)  # 成盒之前自己击倒（普通"击倒"）
+    shoot(None, "成盒")
+    for _ in range(6):
+        shoot(None)
+    for _ in range(2):
+        shoot(340, assist=True)  # 观战的队友那一行："助攻，击倒"（不记）
+    shoot(340, "存活", assist=True)  # 被复活：那一行还没消失
+    shoot(340, assist=True)
+    kinds = [k for k in (e["kind"] for e in rec.events) if k in ("knock", "assist_knock")]
+    out[f"成盒观战：被复活时挂着队友的'助攻，击倒'，成盒前自己那次还是击倒（{kinds}）"] = kinds == ["knock"]
     m.close()
 
     # 录不了：一局最多试两次（横幅、看到自己的界面），日志里只说一次，下一局再试
@@ -1570,6 +1651,15 @@ def knock_checks():
     return out
 
 
+def spectate_knock_checks():
+    """成盒（死亡）以后观战时，画面中间那一行的"击倒"是被观战的人的，不能记成自己的（should_watch_knock，
+    2026-12-02、12-06 的 4 个真实录像，11-10 本机录像）：只在存活 / 倒地时看，成盒以后不看。"""
+    import match_recording as mr
+    return {"成盒观战时看'击倒'：存活、倒地时看，成盒以后不看": (
+        mr.should_watch_knock(mr.STATE_ALIVE) is True and mr.should_watch_knock(mr.STATE_KNOCKED) is True
+        and mr.should_watch_knock(mr.STATE_DEAD) is False)}
+
+
 def window_checks():
     """开一个测试窗口：按进程号找到它（不打开那个进程）。内置 OBS 认这个窗口的事在 test_obs_engine。"""
     base = getattr(sys, "_base_executable", sys.executable)  # 虚拟环境的 python.exe 会再开一个真正的 Python：窗口在那个进程里
@@ -1811,6 +1901,7 @@ def main():
         checks.update(backlog_checks(tmp))
         checks.update(sidecar_checks(tmp))
         checks.update(knock_checks())
+        checks.update(spectate_knock_checks())
         ffmpeg = recorder.find_ffmpeg()
         if not ffmpeg:
             print("  （电脑上没有 ffmpeg：跳过真的录的那些）")
