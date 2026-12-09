@@ -1,7 +1,9 @@
-"""设置页「发送日志」：把 Evo 的日志打成压缩包，玩家点了才发给开发者；发不出去时存到桌面（2026-11-29 用户决定）。
+"""设置页「发送日志」/「导出日志文件」：把 Evo 的日志打成压缩包，玩家点了才发给开发者（2026-11-29 用户决定）。
 
 - 什么时候发：只在玩家点「发送日志」、在弹窗里确认以后（面板的 /settings/send-logs），不在后台自动发。
   打包、上传在托盘进程里（面板就跑在托盘进程里），记录子进程不联网
+- 只存到本地（「导出日志文件」，/settings/save-logs，2026-12-10 用户要的）：同一个 build_zip 打包，存到桌面、
+  在资源管理器里选中，不上传；文件名 EVOLogs-日期.zip（本地日期，纯 ASCII），同一天再导出是 -2、-3…，不覆盖。
 - 发什么（压缩包，build_zip）：
   - evo_logs/：logs\\evo.log 和轮换下来的 evo.log.1 等，照原样（用户定的：玩家和队友的游戏名、ID 照原样发，弹窗里写明），
     只把路径里的 Windows 用户名换成 ***（C:\\Users\\张三\\… → C:\\Users\\***\\…）
@@ -14,8 +16,8 @@
   - feedback.txt：玩家在弹窗里写的问题描述（可以不写）
 - 发到哪：统计服务器的 POST /v1/logs（server/stats/logs.js），存进不公开的 R2 存储桶，30 天自动删除。
   服务器回一个 6 位短码，玩家把它发到 QQ 群；开发者用 python tools/fetch_logs.py 短码 下载
-- 发不出去（有的国内网络连不上 evotracker.cn，见 docs/底座.md）：弹窗里给「保存到桌面」（save_to_desktop），玩家自己发到 QQ 群
-- 每次都写一行日志："发送日志：发出去了，短码 …" / "没发出去（原因）" / "存到了桌面"
+- 发不出去（有的国内网络连不上 evotracker.cn，见 docs/底座.md）：弹窗里给「导出日志文件」（save_to_desktop），玩家自己发到 QQ 群
+- 每次都写一行日志："发送日志：发出去了，短码 …" / "没发出去（原因）" / "导出日志：存到了桌面（EVOLogs-…）"
 
 自己试：python code/send_logs.py            → 打包到临时文件夹，打印里面有什么（不上传）
         python code/send_logs.py --send     → 真的发出去（EVO_STATS_URL 可以换成本机的测试服务器）
@@ -325,13 +327,14 @@ def desktop_dir():
 
 
 def save_to_desktop(data, folder=None):
-    """压缩包存到桌面，返回路径（名字带时间，不覆盖以前存的）。"""
+    """压缩包存到桌面，返回路径：EVOLogs-20261210.zip（本地日期，纯 ASCII，方便上传到 QQ/论坛）。
+    同一天再存是 EVOLogs-20261210-2.zip、-3…，不覆盖以前存的。"""
     folder = Path(folder or desktop_dir())
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    path = folder / f"Evo日志_{stamp}.zip"
+    stem = f"EVOLogs-{datetime.now():%Y%m%d}"
+    path = folder / f"{stem}.zip"
     n = 2
     while path.exists():
-        path = folder / f"Evo日志_{stamp}_{n}.zip"
+        path = folder / f"{stem}-{n}.zip"
         n += 1
     path.write_bytes(data)
     return path
@@ -362,15 +365,16 @@ def send(note=""):
 
 
 def save(note=""):
-    """打包存到桌面：返回 {"ok": True, "path": 路径}；存不了返回 {"ok": False, "error": 原因}。"""
+    """打包存到桌面（「导出日志文件」，不上传）：返回 {"ok": True, "path": 路径}；存不了返回 {"ok": False, "error": 原因}。"""
     try:
         data, files = build_zip(note)
         path = save_to_desktop(data)
     except OSError as e:
-        log.info("发送日志：存到桌面没成功（%s）", e)
+        log.info("导出日志：存到桌面没成功（%s）", e)
         return {"ok": False, "error": f"存不了（{e.strerror or e}）"}
-    log.info("发送日志：存到了桌面（%d 个日志文件，压缩包 %d KB）", len(files), max(1, round(len(data) / 1024)))
-    return {"ok": True, "path": str(path)}
+    log.info("导出日志：存到了桌面（%s，%d 个日志文件，压缩包 %d KB）",
+             path.name, len(files), max(1, round(len(data) / 1024)))
+    return {"ok": True, "path": str(path), "name": path.name}
 
 
 def main():
@@ -382,7 +386,7 @@ def main():
     parser.add_argument("--note", default="", help="问题描述")
     args = parser.parse_args()
     data, files = build_zip(args.note)
-    out = Path(tempfile.gettempdir()) / "Evo日志_预览.zip"
+    out = Path(tempfile.gettempdir()) / "EVOLogs-预览.zip"
     out.write_bytes(data)
     print(f"压缩包 {len(data) // 1024} KB，存在 {out}")
     with zipfile.ZipFile(out) as zf:
