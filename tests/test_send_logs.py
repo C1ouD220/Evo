@@ -1,13 +1,13 @@
-"""设置页「发送日志」（send_logs.py、面板的 /settings/send-logs、/settings/save-logs）。不用截图，不联网：统计服务器由本机的小服务器冒充。
+"""设置页「发送日志」/「导出日志文件」（send_logs.py、面板的 /settings/send-logs、/settings/save-logs）。不用截图，不联网：统计服务器由本机的小服务器冒充。
 
 - 打包：带上 evo.log 和轮换下来的几个（新的在前），路径里的 Windows 用户名换成 ***；info.txt / info.json 有版本、系统、
   显卡、显示器、Apex 视频设置、几项设置（Mirror酱 的 CDK、匿名编号、设备编号、关注的主播不带；OBS 的连接密码这类键名像密码的项，
   嵌套的也算，只留设没设）；写了问题描述才有 feedback.txt；太大时从最旧的日志开始丢
 - 发出去：POST /v1/logs，类型是 application/zip、带版本号，内容就是压缩包；回短码。发得太频繁（429）、太大（413）、
   服务器出错、连不上、回答格式不对都说成给玩家看的一句话
-- 存到桌面：名字带时间，不覆盖以前存的
-- 面板：设置页有按钮和弹窗，打开设置页不发任何请求；没带口令拒绝；发出去回短码、写一行日志；连不上回原因；
-  保存到桌面以后在资源管理器里选中它
+- 导出日志文件：只打包存到桌面，名字 EVOLogs-日期.zip（本地日期），同一天第二次是 -2、-3…，不覆盖以前存的、不上传
+- 面板：设置页「关于 Evo」有「发送日志」和「导出日志文件」两个入口（同一个分组），打开设置页不发任何请求；没带口令拒绝；
+  发出去回短码、写一行日志；连不上回原因；导出以后在资源管理器里选中它
 - 统计服务器那边（server/stats/logs.js）的测试是 node server/stats/test_logs.mjs，下载脚本 tools/fetch_logs.py 这里只测短码的写法
 
 运行：python tests/test_send_logs.py
@@ -22,6 +22,7 @@ import sys
 import tempfile
 import threading
 import zipfile
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -131,6 +132,7 @@ def pack_checks(info):
     out["压缩包里：4 个日志、info.txt、info.json、feedback.txt"] = names == {
         "evo_logs/evo.log", "evo_logs/evo.log.1", "evo_logs/evo.log.2", "evo_logs/evo.log.3",
         "info.txt", "info.json", "feedback.txt"}
+    out["压缩包里有 evo_logs/evo.log、info.json、info.txt"] = {"evo_logs/evo.log", "info.json", "info.txt"} <= names
     log_text = zf.read("evo_logs/evo.log").decode("utf-8")
     out["日志里的用户名换掉了，游戏名照原样（用户定的）"] = (
         "张三" not in log_text and "Bob Smith" not in log_text and "李四" not in log_text
@@ -269,15 +271,22 @@ def upload_checks(base):
 
 def desktop_checks():
     folder = Path(tempfile.mkdtemp(prefix="evo-desktop-"))
+    stamp = datetime.now().strftime("%Y%m%d")
     first = send_logs.save_to_desktop(b"PK1", folder)
     second = send_logs.save_to_desktop(b"PK2", folder)
-    return {"存到桌面：名字带时间，同一秒再存不覆盖": (
-        first.name.startswith("Evo日志_") and first.suffix == ".zip" and first != second
-        and first.read_bytes() == b"PK1" and second.read_bytes() == b"PK2")}
+    third = send_logs.save_to_desktop(b"PK3", folder)
+    return {
+        f"导出到桌面：名字是 EVOLogs-{stamp}.zip（本地日期，纯 ASCII）": (
+            first.name == f"EVOLogs-{stamp}.zip" and first.suffix == ".zip" and first.parent == folder
+            and first.read_bytes() == b"PK1"),
+        "同一天第二次导出是 -2、第三次 -3，不覆盖以前导出的": (
+            second.name == f"EVOLogs-{stamp}-2.zip" and third.name == f"EVOLogs-{stamp}-3.zip"
+            and second.read_bytes() == b"PK2" and third.read_bytes() == b"PK3"),
+    }
 
 
 def panel_checks(base):
-    """设置页的「发送日志」。这台电脑上可能有内置 OBS 的日志（dist/obs）：这一段不带它们，只看 Evo 的 4 个（OBS 的在 pack_checks 里查）。"""
+    """设置页「发送日志」/「导出日志文件」。这台电脑上可能有内置 OBS 的日志（dist/obs）：这一段不带它们，只看 Evo 的 4 个（OBS 的在 pack_checks 里查）。"""
     real_obs = send_logs.obs_log_files
     send_logs.obs_log_files = lambda folder=None: []
     try:
@@ -292,8 +301,11 @@ def _panel_checks(base):
     client, token = panel_app.app.test_client(), panel_app.app.config["TOKEN"]
     Handler.requests.clear()
     page = client.get("/settings").get_data(as_text=True)
-    out["设置页「关于 Evo」不再显示「发送日志」入口（2026-12-04 去掉，后端接口留给反馈页）"] = (
-        'id="send-logs-open"' not in page and 'id="send-logs"' not in page)
+    out["设置页「关于 Evo」有「发送日志」和「导出日志文件」两个入口，写在同一个分组里"] = (
+        page.count('id="send-logs-open"') == 1 and page.count('id="export-logs-open"') == 1
+        and 'id="send-logs"' in page
+        and page.index('id="send-logs-open"') < page.index('id="export-logs-open"')
+        and "只保存到桌面" in page and "不会上传" in page and "换一个短码" in page)
     out["打开设置页不发任何请求"] = not Handler.requests
     out["没带口令：拒绝"] = client.post("/settings/send-logs", data={"note": "x"}).status_code == 403
 
@@ -332,9 +344,11 @@ def _panel_checks(base):
     finally:
         send_logs.desktop_dir, send_logs.reveal = real_desktop, real_reveal
     saved = Path(reply.get("path", ""))
-    out["保存到桌面：存好、在资源管理器里选中它"] = (
+    out["导出日志文件：存好、在资源管理器里选中它、名字是 EVOLogs-日期.zip"] = (
         reply.get("ok") is True and saved.parent == folder and saved.is_file() and revealed == [str(saved)]
+        and saved.name == f"EVOLogs-{datetime.now():%Y%m%d}.zip"
         and "feedback.txt" in zipfile.ZipFile(saved).namelist())
+    out["必须有 main()"] = callable(send_logs.main)
     return out
 
 
@@ -346,7 +360,7 @@ def fetch_checks():
 
 
 def main():
-    print("发送日志（打包、用户名换掉、几项设置、发出去、各种出错、存到桌面、设置页的按钮和接口、下载脚本的短码）")
+    print("发送日志 / 导出日志（打包、用户名换掉、几项设置、发出去、各种出错、导出到桌面、设置页的按钮和接口、下载脚本的短码）")
     server, base = start_server()
     url = telemetry.STATS_URL
     telemetry.STATS_URL = base  # 绝不连到真正的统计服务器
