@@ -55,6 +55,7 @@ import { addStreamer, deleteStreamer, saveStreamer, streamers } from "./streamer
 import { VIEWS as RECOMMEND_VIEWS, recommendCounts, recommendList, recommendRow, setRecommend } from "./recommend.js";
 import { recommendOk, recommendPage, streamersPage } from "./pages_streamers.js";
 import { createPoolKey, poolApi, poolKeys, revokePoolKey } from "./poolkeys.js";
+import { hubApi } from "./hub_api.js";
 import { poolPage } from "./pages_pool.js";
 import { MAX_NOTICES, fromForm as noticeForm, live as liveNotices, publishNotice, withdrawNotice } from "./notices.js";
 import { noticesPage } from "./pages_notices.js";
@@ -188,6 +189,7 @@ export async function handle(request, env, now = Date.now()) {
   if (path === "/favicon.ico") return new Response(null, { status: 204, headers: SECURITY });
   // 素材下载接口（12-04）：拿「素材」页发的下载钥匙调（不认 Cookie），只能 GET，见 poolkeys.js
   if (path.startsWith("/api/pool/")) return poolApi(request, env, url, now);
+  if (path.startsWith("/api/hub/")) return hubApi(request, env, url, now);
   if (method !== "GET" && method !== "POST") return respond("", { status: 405 });
   if (method === "POST" && !sameOrigin(request)) {
     return respond(messagePage("没有保存", "这次提交不是从本站的页面发出的，没有保存。请回到页面重新点一次。"), { status: 403 });
