@@ -148,9 +148,9 @@ async function signHub({ method = "GET", path, actor, body = undefined, ts = Mat
   return new Request(url.toString(), { method, headers: reqHeaders, body: fetchBody });
 }
 
-async function callHub(opts, customEnv = env) {
+async function callHub(opts, customEnv = env, ctx = undefined) {
   const req = await signHub(opts);
-  const res = await handle(req, customEnv, now);
+  const res = await handle(req, customEnv, now, ctx);
   const buf = await res.arrayBuffer();
   let json = null;
   try { json = JSON.parse(new TextDecoder().decode(buf)); } catch { /* binary */ }
@@ -439,4 +439,58 @@ const FULL_MAINTAINER = { login: "bob-maint", name: "Bob Maintainer", role: "mai
 
   const rPurgeOwner = await callHub({ method: "POST", path: "/api/hub/pool/purge-evo", actor: OWNER, body: {} });
   check("200 on pool/purge-evo for owner", rPurgeOwner.status === 200 && rPurgeOwner.json?.deleted === 200 && rPurgeOwner.json?.left === 300);
+}
+
+// ---------- 9. Nonce Cleanup Pagination & waitUntil ----------
+{
+  now += 6 * 60 * 1000;
+  const activeKeys = [];
+  for (let i = 0; i < 220; i++) {
+    const key = `_hub_nonces/0000-active-${String(i).padStart(3, "0")}`;
+    activeKeys.push(key);
+    await env.DATA.put(key, String(now + 60 * 1000), { customMetadata: { exp: String(now + 60 * 1000) } });
+  }
+  const expiredKeys = [
+    "_hub_nonces/zzz-expired-001",
+    "_hub_nonces/zzz-expired-002",
+    "_hub_nonces/zzz-expired-003",
+  ];
+  for (const key of expiredKeys) {
+    await env.DATA.put(key, String(now - 1000), { customMetadata: { exp: String(now - 1000) } });
+  }
+
+  const rPaginated = await callHub({ path: "/api/hub/overview", actor: OWNER, nonce: "paginated-cleanup-nonce-01" });
+  const remainingExpired = expiredKeys.filter((k) => env.DATA.objects.has(k));
+  const keptActive = env.DATA.objects.has(activeKeys[0]) && env.DATA.objects.has(activeKeys[219]);
+  check(
+    `paginated nonce cleanup removes expired keys past page 1 (status=${rPaginated.status}, remainingExpired=${remainingExpired.length}, keptActive=${keptActive})`,
+    rPaginated.status === 200 && remainingExpired.length === 0 && keptActive,
+  );
+  await env.DATA.delete(activeKeys);
+
+  now += 6 * 60 * 1000;
+  const wuExpiredKey = "_hub_nonces/waituntil-expired-001";
+  await env.DATA.put(wuExpiredKey, String(now - 1000), { customMetadata: { exp: String(now - 1000) } });
+  const waitUntilPromises = [];
+  const delayedBucket = {
+    get: (...args) => env.DATA.get(...args),
+    put: (...args) => env.DATA.put(...args),
+    delete: (...args) => env.DATA.delete(...args),
+    async list(opts) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return env.DATA.list(opts);
+    },
+  };
+  const rWaitUntil = await callHub(
+    { path: "/api/hub/overview", actor: OWNER, nonce: "waituntil-cleanup-nonce-01" },
+    { ...env, DATA: delayedBucket },
+    { waitUntil(p) { waitUntilPromises.push(p); } },
+  );
+  const stillPresentOnReturn = env.DATA.objects.has(wuExpiredKey);
+  await Promise.all(waitUntilPromises);
+  const deletedAfterWaitUntil = !env.DATA.objects.has(wuExpiredKey);
+  check(
+    `nonce cleanup offloaded to ctx.waitUntil without blocking response (status=${rWaitUntil.status}, registered=${waitUntilPromises.length}, stillPresentOnReturn=${stillPresentOnReturn}, deletedAfterWaitUntil=${deletedAfterWaitUntil})`,
+    rWaitUntil.status === 200 && waitUntilPromises.length === 1 && stillPresentOnReturn && deletedAfterWaitUntil,
+  );
 }

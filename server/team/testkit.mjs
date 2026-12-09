@@ -53,14 +53,21 @@ export class FakeBucket {
     this.puts++;
     return { etag };
   }
-  async list({ prefix = "", limit = 1000 } = {}) {
-    const objects = [];
-    for (const [key, o] of this.objects) {
+  async list({ prefix = "", limit = 1000, cursor } = {}) {
+    const matching = [];
+    for (const key of this.objects.keys()) {
       if (prefix && !key.startsWith(prefix)) continue;
-      objects.push({ key, etag: o.etag, size: o.bytes.byteLength, customMetadata: o.customMetadata, uploaded: o.uploaded });
-      if (objects.length >= limit) break;
+      if (cursor && key <= cursor) continue;
+      matching.push(key);
     }
-    return { objects, truncated: false };
+    matching.sort();
+    const slice = matching.slice(0, limit);
+    const objects = slice.map((key) => {
+      const o = this.objects.get(key);
+      return { key, etag: o.etag, size: o.bytes.byteLength, customMetadata: o.customMetadata, uploaded: o.uploaded };
+    });
+    const truncated = matching.length > limit;
+    return truncated ? { objects, truncated: true, cursor: slice[slice.length - 1] } : { objects, truncated: false };
   }
   async delete(keys) {
     for (const k of Array.isArray(keys) ? keys : [keys]) {

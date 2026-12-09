@@ -39,12 +39,15 @@ const HEX64_RE = /^[0-9a-f]{64}$/;
 const NONCE_TTL_MS = 120 * 1000;
 const NONCE_PREFIX = "_hub_nonces/";
 const NONCE_CLEANUP_INTERVAL_MS = 5 * 60 * 1000;
+const NONCE_CLEANUP_PAGE_LIMIT = 200;
+const NONCE_CLEANUP_MAX_PAGES = 5;
 const MAX_BODY_BYTES = 256 * 1024;
 const BEIJING_MS = 8 * 3600 * 1000;
 const DAY_MS = 24 * 3600 * 1000;
 
 const seenNonces = new Map();
 let lastNonceCleanup = 0;
+let nonceCleanupCursor = undefined;
 
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -87,18 +90,30 @@ async function maybeCleanupExpiredNonces(bucket, now) {
   if (lastNonceCleanup && now - lastNonceCleanup < NONCE_CLEANUP_INTERVAL_MS) return;
   lastNonceCleanup = now;
   try {
-    const listed = await bucket.list({ prefix: NONCE_PREFIX, include: ["customMetadata"], limit: 200 });
-    const expired = [];
-    for (const obj of listed?.objects ?? []) {
-      const exp = Number.parseInt(obj.customMetadata?.exp ?? "", 10);
-      if (Number.isFinite(exp)) {
-        if (exp <= now) expired.push(obj.key);
-      } else if (obj.uploaded instanceof Date && obj.uploaded.getTime() + NONCE_TTL_MS <= now) {
-        expired.push(obj.key);
+    let cursor = nonceCleanupCursor;
+    for (let page = 0; page < NONCE_CLEANUP_MAX_PAGES; page++) {
+      const opts = { prefix: NONCE_PREFIX, include: ["customMetadata"], limit: NONCE_CLEANUP_PAGE_LIMIT };
+      if (cursor) opts.cursor = cursor;
+      const listed = await bucket.list(opts);
+      const expired = [];
+      for (const obj of listed?.objects ?? []) {
+        const exp = Number.parseInt(obj.customMetadata?.exp ?? "", 10);
+        if (Number.isFinite(exp)) {
+          if (exp <= now) expired.push(obj.key);
+        } else if (obj.uploaded instanceof Date && obj.uploaded.getTime() + NONCE_TTL_MS <= now) {
+          expired.push(obj.key);
+        }
       }
+      if (expired.length) await bucket.delete(expired);
+      if (!listed?.truncated || !listed?.cursor) {
+        cursor = undefined;
+        break;
+      }
+      cursor = listed.cursor;
     }
-    if (expired.length) await bucket.delete(expired);
+    nonceCleanupCursor = cursor;
   } catch (err) {
+    nonceCleanupCursor = undefined;
     console.error("[hub_api] nonce cleanup failed:", err);
   }
 }
@@ -172,7 +187,7 @@ function virtualMe(actor) {
   };
 }
 
-async function verifyRequest(request, env, url, now) {
+async function verifyRequest(request, env, url, now, ctx = null) {
   const secret = env.HUB_SIGNING_SECRET;
   if (typeof secret !== "string" || secret.length < 32) {
     return { error: json({ ok: false, error: "hub_not_configured" }, 503) };
@@ -235,7 +250,11 @@ async function verifyRequest(request, env, url, now) {
     return { error: json({ ok: false, error: "nonce_replayed" }, 401) };
   }
   seenNonces.set(nonce, now + NONCE_TTL_MS);
-  await maybeCleanupExpiredNonces(env.DATA, now);
+  if (typeof ctx?.waitUntil === "function") {
+    ctx.waitUntil(maybeCleanupExpiredNonces(env.DATA, now));
+  } else {
+    await maybeCleanupExpiredNonces(env.DATA, now);
+  }
   return { actor, rawBody };
 }
 
@@ -386,9 +405,9 @@ async function handleStats(bucket, url, now) {
   });
 }
 
-export async function hubApi(request, env, url, now = Date.now()) {
+export async function hubApi(request, env, url, now = Date.now(), ctx = null) {
   try {
-    const auth = await verifyRequest(request, env, url, now);
+    const auth = await verifyRequest(request, env, url, now, ctx);
     if (auth.error) return auth.error;
     const { actor, rawBody } = auth;
     const me = virtualMe(actor);
