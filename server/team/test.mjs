@@ -107,5 +107,7 @@ if (args[0] === "--build") {
   await import("./test_notices.mjs");
   console.log(String.fromCharCode(10) + "主播名单、主播推荐（12-08）");
   await import("./test_streamers.mjs");
+  console.log(String.fromCharCode(10) + "Signed Hub API");
+  await import("./test_hub_api.mjs");
   process.exit(summary());
 }

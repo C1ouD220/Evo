@@ -55,6 +55,7 @@ import { addStreamer, deleteStreamer, saveStreamer, streamers } from "./streamer
 import { VIEWS as RECOMMEND_VIEWS, recommendCounts, recommendList, recommendRow, setRecommend } from "./recommend.js";
 import { recommendOk, recommendPage, streamersPage } from "./pages_streamers.js";
 import { createPoolKey, poolApi, poolKeys, revokePoolKey } from "./poolkeys.js";
+import { hubApi } from "./hub_api.js";
 import { poolPage } from "./pages_pool.js";
 import { MAX_NOTICES, fromForm as noticeForm, live as liveNotices, publishNotice, withdrawNotice } from "./notices.js";
 import { noticesPage } from "./pages_notices.js";
@@ -172,7 +173,7 @@ function okText(params) {
   return OK[params.get("ok")] ?? "";
 }
 
-export async function handle(request, env, now = Date.now()) {
+export async function handle(request, env, now = Date.now(), ctx = null) {
   const url = new URL(request.url);
   const path = url.pathname;
   const method = request.method;
@@ -180,7 +181,7 @@ export async function handle(request, env, now = Date.now()) {
 
   // HEAD（测速、看网站通不通的工具常用）：照 GET 走一遍，只回响应头
   if (method === "HEAD") {
-    const response = await handle(new Request(request, { method: "GET" }), env, now);
+    const response = await handle(new Request(request, { method: "GET" }), env, now, ctx);
     return new Response(null, { status: response.status, headers: response.headers });
   }
   if (path === "/robots.txt") return respond("User-agent: *\nDisallow: /\n", { type: "text/plain; charset=utf-8" });
@@ -188,6 +189,7 @@ export async function handle(request, env, now = Date.now()) {
   if (path === "/favicon.ico") return new Response(null, { status: 204, headers: SECURITY });
   // 素材下载接口（12-04）：拿「素材」页发的下载钥匙调（不认 Cookie），只能 GET，见 poolkeys.js
   if (path.startsWith("/api/pool/")) return poolApi(request, env, url, now);
+  if (path.startsWith("/api/hub/")) return hubApi(request, env, url, now, ctx);
   if (method !== "GET" && method !== "POST") return respond("", { status: 405 });
   if (method === "POST" && !sameOrigin(request)) {
     return respond(messagePage("没有保存", "这次提交不是从本站的页面发出的，没有保存。请回到页面重新点一次。"), { status: 403 });
@@ -1017,9 +1019,9 @@ export default {
     if (new Date(now).getUTCMinutes() % 3 === 0) jobs.push(rollup(env, now));
     ctx.waitUntil(Promise.allSettled(jobs));
   },
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     try {
-      return await handle(request, env);
+      return await handle(request, env, Date.now(), ctx);
     } catch (error) {
       if (error instanceof Refuse) return respond(messagePage("没有保存", error.message), { status: 400 });
       return respond(layout({ title: "出错了", narrow: true, body: `<section class="card stack"><h1>服务器出错了</h1>
