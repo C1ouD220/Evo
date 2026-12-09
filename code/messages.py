@@ -1,10 +1,11 @@
-"""消息中心（2026-12-05 用户定的，组队大厅二期）：侧边栏一个铃铛、显示未读数，点进去是消息页（panel_messages.py）。
-组队的消息（squad_watch.py）、开发者公告（notice_check）、关注的主播开播（follow_alerts）、新版本提示、
+"""消息中心（2026-12-05 用户定的）：侧边栏一个铃铛、显示未读数，点进去是消息页（panel_messages.py）。
+开发者公告（notice_check）、关注的主播开播（follow_alerts）、新版本提示、
 对局中内存或显存快用完了（system_load.FullAlert，2026-12-07）都记一条，保留 30 天。
+（最早是给组队大厅做的；组队大厅 2026-12-10 下线，以前的组队消息由 squad_leftovers.py 删掉）
 
 - 存在数据文件夹 data/messages.db（SQLite：托盘、面板两个进程都会写，SQLite 自己管同时写）。只在本机，不上传
 - 每条：种类（KINDS）、标题、正文（都是 Evo 自己写的固定说法，不放别人写的字；公告正文是开发者写的）、可以点去的页面（Evo 里的地址）、
-  key（同一件事只记一次：如 "squad:a:编号:消息编号"、"notice:公告编号"）、读没读
+  key（同一件事只记一次：如 "notice:公告编号"、"update:版本号"）、读没读
 - 托盘通知、游戏里的提示音照旧（各自的模块管）；这里只是"之后还能翻到"
 
 自己试：python code/messages.py → 打印最近的消息（只读）
@@ -19,7 +20,7 @@ from paths import DB_DIR
 PATH = DB_DIR / "messages.db"
 KEEP_DAYS = 30
 MAX_ROWS = 500
-KINDS = {"squad": "组队", "notice": "公告", "live": "开播", "update": "新版本", "pc": "电脑"}
+KINDS = {"notice": "公告", "live": "开播", "update": "新版本", "pc": "电脑"}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -1,11 +1,11 @@
-"""Evo 窗口的「消息」页面（消息中心，2026-12-05 用户定的，组队大厅二期；记录在 messages.py，页面 panel/templates/messages.html）。
+"""Evo 窗口的「消息」页面（消息中心，2026-12-05 用户定的；记录在 messages.py，页面 panel/templates/messages.html）。
 
 - 侧边栏一个铃铛（_side.html：展开时在标志右边、收起时在最下面），上面是没读的条数（panel_app 的 template_globals 给 unread_messages；
   页面开着时每 30 秒问一次 /messages/unread 更新，只读本机文件、不联网）
-- GET  /messages?kind=squad|notice|live|update|pc：最近 30 天的消息，新的在前；按种类筛。打开就算读过（这一页上没读的照样标出来）
+- GET  /messages?kind=notice|live|update|pc：最近 30 天的消息，新的在前；按种类筛。打开就算读过（这一页上没读的照样标出来）
 - POST /messages/clear：清空（要口令，页面上先确认）
 - GET  /messages/unread：{"unread": 没读的条数}（只是一个数，不要口令）
-可以点的地址：Evo 里的页面（/squad 等）在窗口里打开；公告的链接是开发者写的网址，在浏览器里打开。
+可以点的地址：Evo 里的页面（/settings 等）在窗口里打开；公告的链接是开发者写的网址，在浏览器里打开。
 """
 
 import time
@@ -17,7 +17,7 @@ import messages
 
 bp = Blueprint("messages", __name__)
 
-LINK_TEXT = {"squad": "去组队页", "live": "去电竞页", "update": "去更新", "notice": "详情", "pc": "去录像设置"}
+LINK_TEXT = {"live": "去电竞页", "update": "去更新", "notice": "详情", "pc": "去录像设置"}
 
 
 def when_text(at, now=None):

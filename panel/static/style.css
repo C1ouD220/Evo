@@ -218,7 +218,7 @@ body:has(.side) { padding-left: var(--side-w); }
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .side-collapsed .nav { gap: 2px; }
 .side-collapsed .nav a { justify-content: center; min-height: 44px; padding: 0; }
-.side-collapsed .side-foot { gap: 3px; padding-top: 10px; }  /* 2026-12-05 从 6 改成 3：多了「组队」和铃铛，默认窗口（1280×860，Evo 窗口里减去 34 的标题栏）收起时照样一屏放下 */
+.side-collapsed .side-foot { gap: 3px; padding-top: 10px; }  /* 2026-12-05 从 6 改成 3：多了「组队」和铃铛，默认窗口（1280×860，Evo 窗口里减去 34 的标题栏）收起时照样一屏放下；12-10「组队」拿掉了，照旧 3 */
 .side-collapsed .side-toggle { justify-content: center; padding: 0; }
 .side-collapsed .side-toggle svg { transform: scaleX(-1); }  /* « 变成 » */
 /* 只有图标的地方，鼠标指上去、用键盘移过去时在右边显示名字（base.html 的脚本放到那一项旁边）。
@@ -3237,8 +3237,8 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .range-pick-note { margin: 0; color: var(--muted); font-size: 12px; }
 .range-pick-pop .btn { align-self: flex-end; }
 
-/* ---------- 消息页（消息中心，messages.html，2026-12-05 组队大厅二期）----------
-   一条一张卡片：左边种类的图标，中间种类、"新"、标题、时间和一句话，右边"去组队页"之类的按钮。没读的左边一道蓝边（不只靠颜色：还写着"新"） */
+/* ---------- 消息页（消息中心，messages.html，2026-12-05）----------
+   一条一张卡片：左边种类的图标，中间种类、"新"、标题、时间和一句话，右边"去更新"之类的按钮。没读的左边一道蓝边（不只靠颜色：还写着"新"） */
 .msg-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px 24px; }
 .msg-head-text { display: flex; flex-direction: column; gap: 6px; }
 .msg-h1 { margin: 0; font-size: 18px; font-weight: 600; }
@@ -3268,24 +3268,4 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 @container page (max-width: 560px) {
   .msg-item { flex-wrap: wrap; }
   .msg-go { margin-left: 50px; }
-}
-
-/* ---------- 总览页"给队友评分"的卡片（overview.html，2026-12-05 组队大厅三期）----------
-   发车以后挂在"待确认"下面：左上一个星星图标（蓝色，同 --info），一辆车一行（哪辆车、哪天以前能评，"不评了"和"去评分"） */
-.sq-rate-card { display: flex; flex-direction: column; gap: 12px; padding: 16px 20px; }
-.sq-rate-card-head { display: flex; align-items: flex-start; gap: 12px; }
-.sq-rate-card-head h2 { margin: 0 0 2px; font-size: 16px; font-weight: 600; }
-.sq-rate-card-head p { margin: 0; line-height: 1.6; }
-.sq-rate-card-icon { flex: none; display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 8px;
-  background: var(--info-bg); border: 1px solid var(--info-border); color: var(--info-text); }
-.sq-rate-card-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.sq-rate-card-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 6px; background: var(--inset); }
-.sq-rate-card-text { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
-.sq-rate-card-row .btn { flex: none; white-space: nowrap; }
-.sq-rate-card-status { margin: 0; color: var(--muted); }
-.sq-rate-card-status:empty { display: none; }
-.sq-rate-card-status.is-error { color: var(--bad); }
-@container page (max-width: 560px) {
-  .sq-rate-card-row { flex-wrap: wrap; }
-  .sq-rate-card-text { flex-basis: 100%; }
 }

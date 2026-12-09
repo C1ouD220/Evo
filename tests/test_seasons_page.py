@@ -82,7 +82,7 @@ def main():
     nav = re.findall(r'<nav class="nav".*?</nav>', home, re.S)[0]
     raw = client.get("/seasons").get_data(as_text=True)
     out["侧边栏里没有\"赛季\"（2026-12-03 并进数据页），数据页最上面有「赛季」标签进来"] = (
-        text(nav).split() == ["总览", "战绩", "录像", "数据", "电竞", "工具", "组队", "反馈", "设置"]
+        text(nav).split() == ["总览", "战绩", "录像", "数据", "电竞", "工具", "反馈", "设置"]
         and '<a href="/seasons" class="">赛季</a>' in client.get("/stats").get_data(as_text=True)
         and '<a href="/seasons" class="on" aria-current="page">赛季</a>' in raw)
     page = text(raw)

@@ -38,7 +38,8 @@
 | Evo 账户、云备份 | [docs/底座.md](docs/底座.md)「Evo 账户和云备份」、[docs/面板.md](docs/面板.md)「账户页和侧边栏的账户块」 |
 | 云同步（把战绩传给小程序） | 代码在 `code/cloud_sync.py`、`code/panel_cloud.py`、`code/cloud_relay.py`；小程序在它自己的仓库 |
 | 录像 | [docs/录像.md](docs/录像.md) |
-| 组队大厅、消息中心 | [docs/组队大厅.md](docs/组队大厅.md) |
+| 消息中心 | [docs/面板.md](docs/面板.md)「消息页和侧边栏的铃铛」 |
+| 组队大厅（已下线，以后关服务器） | [docs/组队大厅.md](docs/组队大厅.md) |
 | 决定跑哪些测试 | [docs/测试SOP.md](docs/测试SOP.md) |
 | 审 PR | [docs/PR_review.md](docs/PR_review.md) |
 | 发版配图、宣传图 | [release/做图流程.md](release/做图流程.md) |

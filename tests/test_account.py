@@ -513,7 +513,7 @@ def panel_checks():
     out["30 天里再改（比如别的窗口）：回 400 和原因（写哪天能再改）"] = (
         again.status_code == 400 and again.get_json()["text"] == f"昵称 30 天只能改一次，{when} 以后才能再改")
     dialog = re.search(r'id="delete-dialog".*?</dialog>', page, re.S)
-    out["注销确认框：也说会删掉组队大厅的车、申请、评分和鸽子"] = "你在组队大厅的车、申请、评分和鸽子" in dialog.group(0)
+    out["注销确认框：不再写组队大厅（2026-12-10 下线）"] = "组队" not in dialog.group(0)
 
     client.post("/account/logout", data={"token": token}, headers=fetch)
     home = client.get("/").get_data(as_text=True)

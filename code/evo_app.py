@@ -168,7 +168,7 @@ def start_update_checker(log, notify, stop, first_delay=UPDATE_FIRST_DELAY):
                     # 点过"以后再说"的版本、已经提醒过的版本都不再弹通知
                     if update_check.available() and app_settings.get("update_notified") != version:
                         notify(f"发现 Evo 新版本 {version}，打开 Evo 查看更新内容。", "Evo 有新版本")
-                        import messages  # 消息中心也记一条（2026-12-05，组队大厅二期）
+                        import messages  # 消息中心也记一条（2026-12-05）
 
                         messages.add("update", f"Evo 新版本 {version}", "打开 Evo 查看更新内容、一键更新。", link="/settings",
                                      key=f"update:{version}")
@@ -219,7 +219,7 @@ def start_notice_checker(log, notify, stop, game_running, first_delay=NOTICE_FIR
                             text = f"公告：现在有 {len(result['notices'])} 条（{ids}）" if ids else "公告：现在没有公告"
                             if result.get("via") == "relay":
                                 text += "（evotracker.cn 连不上，经国内备用线路读的）"
-                            import messages  # 公告也记进消息中心（2026-12-05，组队大厅二期），每条只记一次
+                            import messages  # 公告也记进消息中心（2026-12-05），每条只记一次
 
                             for n in notice_check.visible():
                                 messages.add("notice", "重要公告" if n["level"] == "important" else "公告", n["text"],
@@ -902,9 +902,6 @@ def main():
             start_follow_checker(log, icon.notify, stop_update_checker,  # 关注的主播开播通知：玩家打开了才联网
                                  lambda: game_running(recorder.game_names),
                                  FOLLOW_FIRST_DELAY_BACKGROUND if args.background else FOLLOW_FIRST_DELAY)
-            import squad_watch  # 组队大厅：在车上、有申请在等时每 30 秒问一次新消息（不在车上不联网），Apex 开着只响一声
-
-            squad_watch.start(log, icon.notify, stop_update_checker, lambda: game_running(recorder.game_names))
             start_telemetry(log, stop_update_checker,  # 用户同意了才发匿名统计
                             STATS_FIRST_DELAY_BACKGROUND if args.background else STATS_FIRST_DELAY)
             try:  # 绑定了微信小程序才联网，定时上传战绩（cloud_sync.py）。打包时可以去掉它
@@ -920,9 +917,11 @@ def main():
 
             match_sync.start(log, stop_update_checker)
             import pool_leftovers  # 0.8.1–0.8.4 素材池自动上传没传的截图：删掉（Evo 不再自动上传，2026-12-08）
+            import squad_leftovers  # 0.8.3–0.8.5 组队大厅留下的几个小文件、设置、消息：删掉（组队大厅下线了，2026-12-10）
 
             def clean_then_move():  # 先删完再看要不要自动搬数据文件夹，免得搬到一半文件没了
                 pool_leftovers.clean(log)
+                squad_leftovers.clean(log)
                 data_move.watch_auto_move(log, stop_update_checker)  # 数据还在 C 盘旧的默认位置：Apex 没开时自动搬到程序旁边
 
             threading.Thread(target=clean_then_move, name="pool-leftovers", daemon=True).start()

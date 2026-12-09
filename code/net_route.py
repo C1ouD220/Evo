@@ -44,7 +44,6 @@ HK_HOSTS = {
     "account.evotracker.cn": "account.cnevo.cn",
     "pool.evotracker.cn": "pool.cnevo.cn",
     "community.evotracker.cn": "community.cnevo.cn",
-    "squad.evotracker.cn": "squad.cnevo.cn",  # 组队大厅（2026-12-05，squad.py）
     "stats.evotracker.cn": "stats.cnevo.cn",
     "dl.evotracker.cn": "dl.cnevo.cn",
 }

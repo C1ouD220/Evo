@@ -73,35 +73,6 @@
 </a>
 {% endif %}
 
-{# 给队友评分（组队大厅三期，2026-12-05 用户定的：不弹窗，发车以后总览页挂一张卡片，评完、点"不评了"或 3 天后消失；可以不评）。
-   读本机的 squad_rate.json（panel_squad.rate_cards，不联网），没有对局时也显示。"去评分"到组队页的评分区（squad.js 打开时滚过去），
-   "不评了"告诉组队大厅（POST /squad/skip/车）以后收起这一行；组队页打开时按服务器说的重记一遍（评完的拿掉） #}
-{% if squad_rate %}
-<section class="card sq-rate-card" aria-labelledby="h-sq-rate-card" data-sq-rate-card>
-  <div class="sq-rate-card-head">
-    <span class="sq-rate-card-icon" aria-hidden="true">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9Z"></path></svg>
-    </span>
-    <div>
-      <h2 id="h-sq-rate-card">给刚才的队友评个分</h2>
-    </div>
-  </div>
-  <ul class="sq-rate-card-list">
-    {% for c in squad_rate %}
-    <li class="sq-rate-card-row" data-sq-rate-row>
-      <div class="sq-rate-card-text">
-        <span class="strong">{{ c.text }}</span>
-        <span class="muted small"><span class="num">{{ c.until }}</span> 以前能评</span>
-      </div>
-      <button type="button" class="btn" data-sq-skip="{{ c.id }}">不评了</button>
-      <a class="btn btn-primary" href="{{ url_for('squad.page') }}#sq-rate">去评分</a>
-    </li>
-    {% endfor %}
-  </ul>
-  <p class="sq-rate-card-status small" role="status" aria-live="polite"></p>
-</section>
-{% endif %}
-
 {% if not total %}
 <div class="card empty-card">
   Evo 当前还没有任何对局记录。
@@ -304,44 +275,6 @@
     document.addEventListener('visibilitychange', check);
   })();
 </script>
-{% if squad_rate %}
-<script>
-  // 给队友评分的卡片："不评了"告诉组队大厅（POST /squad/skip/车，要口令），成功了收起这一行，都收完了整张卡片收起；
-  // 没成功（连不上等）写在卡片里，按钮还能再点
-  (function () {
-    var card = document.querySelector("[data-sq-rate-card]");
-    var status = card.querySelector(".sq-rate-card-status");
-    var skipUrl = "{{ url_for('squad.skip', car_id=0) }}".replace(/0$/, "");
-    card.addEventListener("click", function (e) {
-      var b = e.target.closest("[data-sq-skip]");
-      if (!b || b.disabled) return;
-      b.disabled = true;
-      b.setAttribute("aria-busy", "true");
-      status.classList.remove("is-error");
-      var body = new FormData();
-      body.append("token", "{{ token }}");
-      fetch(skipUrl + b.dataset.sqSkip, { method: "POST", body: body })
-        .then(function (r) { return r.json(); })
-        .catch(function () { return { ok: false, error: "连不上 Evo 的面板" }; })
-        .then(function (r) {
-          b.removeAttribute("aria-busy");
-          if (!r.ok) {
-            b.disabled = false;
-            status.classList.add("is-error");
-            status.textContent = "没成功：" + (r.error || "连不上组队大厅") + "，可以再点一次";
-            return;
-          }
-          b.closest("[data-sq-rate-row]").remove();
-          status.textContent = "好的，这辆车不评了";
-          if (!card.querySelector("[data-sq-rate-row]")) {
-            card.querySelector(".sq-rate-card-list").remove();
-            setTimeout(function () { card.remove(); }, 2500);
-          }
-        });
-    });
-  })();
-</script>
-{% endif %}
 {% if predator and not predator.ask %}
 <script>
   // 猎杀线（_predator.html）：页面打开时还没下载过、或者离上次超过 30 分钟（data-fetch）马上下载（POST /predator/refresh），

@@ -22,7 +22,7 @@
           <div class="setting-desc acct-hero-mail">{{ me.masked }}<button type="button" class="btn-text" id="email-open" aria-haspopup="dialog">换邮箱…</button></div>
         </div>
       </div>
-      {# 昵称 2026-12-05 起 30 天只能改一次（组队大厅会公开昵称，用户定的；注册时那个不算一次）：不再"改了就存"，
+      {# 昵称 2026-12-05 起 30 天只能改一次（用户定的：方案分享、素材池署名时会公开昵称；注册时那个不算一次）：不再"改了就存"，
          点"保存"先弹确认（#nick-dialog）；还没到时间时输入框不能改，写哪天能再改（nick_wait，上次问服务器时记下的） #}
       <form method="post" action="{{ url_for('account.nickname') }}" class="setting name-row acct-nick" id="nick-form" novalidate>
         <input type="hidden" name="token" value="{{ token }}">
@@ -358,7 +358,6 @@
       <li>已同步到手机的云端战绩</li>
       <li>你传到 Evo 素材池的截图和数据</li>
       <li>你分享的启动项方案，和你点过的赞、踩</li>
-      <li>你在组队大厅的车、申请、评分和鸽子</li>
     </ul>
     <p>这台电脑上的战绩不受影响，这台电脑也会退出登录。</p>
     <div class="setting-desc acct-status" id="delete-status" role="status" aria-live="polite"></div>

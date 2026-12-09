@@ -247,44 +247,6 @@ def play(name):
     return enabled() and preview(name)
 
 
-# 组队大厅的提示音（2026-12-05，squad_watch.py）：Apex 开着时有人申请、开打前 15 分钟、发车 / 申请通过，只响一声（不弹通知）。
-# 先用 Evo 自己合成的（tools/make_sounds.py → assets/sounds/evo/squad_*.wav）；声音包里有同名文件（如以后录的人声）就用声音包的。
-# 和对局提示音共用开关、音量；不在设置页的"自己的文件"里（那里只有对局的三声）
-SQUAD_SOUNDS = {"squad_apply": "有人申请上车", "squad_soon": "开打前 15 分钟", "squad_go": "发车了 / 申请通过了"}
-SQUAD_FALLBACK = "evo"
-
-
-def squad_source(name, choice=None):
-    choice = choice or pack()
-    mine = path(name, choice) if choice != CUSTOM else None
-    return mine if mine is not None and mine.is_file() else path(name, SQUAD_FALLBACK)
-
-
-def play_squad(name):
-    """组队的一声：设置里开着才响。响了返回 True。"""
-    if name not in SQUAD_SOUNDS:
-        raise ValueError(f"没有这个提示音：{name}")
-    if not enabled():
-        return False
-    if _output is not None:
-        _output(name)
-        return True
-    src = squad_source(name)
-    if not src.is_file():
-        return False
-    target = src
-    if volume() < VOLUME_MAX:
-        try:
-            target = _quieter(name, src, volume())
-        except (OSError, EOFError, wave.Error):
-            target = src
-    try:
-        winsound.PlaySound(str(target), winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
-    except RuntimeError:
-        return False
-    return True
-
-
 def preview(name):
     """按现在选的声音包和音量响一声，不管开关（设置页的"试听"）。找不到文件、放不出来（如电脑没有声卡）返回 False。"""
     if name not in SOUNDS:
