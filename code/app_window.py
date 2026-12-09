@@ -44,6 +44,7 @@ WM_NCDESTROY = 0x0082
 WM_NCCALCSIZE = 0x0083
 SWP_FRAME = 0x0020 | 0x0001 | 0x0002 | 0x0004 | 0x0010  # FRAMECHANGED，不动大小、位置、前后、焦点
 SW_RESTORE = 9
+FLASHW_STOP = 0
 FRAME_SUBCLASS_ID = 61
 
 _user32 = ctypes.WinDLL("user32")
@@ -58,6 +59,7 @@ _user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, cty
 _user32.IsIconic.argtypes = [wintypes.HWND]
 _user32.IsZoomed.argtypes = [wintypes.HWND]
 _user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+_user32.SetForegroundWindow.argtypes = [wintypes.HWND]
 _user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
 _user32.MonitorFromWindow.restype = wintypes.HANDLE
 _user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
@@ -78,6 +80,14 @@ class _NcCalcSizeParams(ctypes.Structure):
 class _MonitorInfo(ctypes.Structure):
     _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT),
                 ("dwFlags", wintypes.DWORD)]
+
+
+class _FlashInfo(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.UINT), ("hwnd", wintypes.HWND), ("dwFlags", wintypes.DWORD),
+                ("uCount", wintypes.UINT), ("dwTimeout", wintypes.DWORD)]
+
+
+_user32.FlashWindowEx.argtypes = [ctypes.POINTER(_FlashInfo)]
 
 
 class WindowApi:
@@ -249,11 +259,12 @@ class WindowApi:
             hwnd = form.Handle.ToInt64()
             if _user32.IsIconic(hwnd):
                 _user32.ShowWindow(hwnd, SW_RESTORE)  # Windows 会恢复成最小化前的普通或最大化状态
-            else:
+            elif not form.Visible:
                 form.Show()
-            form.TopMost = True  # 先置顶再取消，才能从别的程序后面跳到最前
-            form.TopMost = False
-            form.Activate()
+            if not _user32.SetForegroundWindow(hwnd):
+                # 用户已经切走或 Windows 拒绝激活时，清掉系统留下的任务栏提示。
+                info = _FlashInfo(ctypes.sizeof(_FlashInfo), hwnd, FLASHW_STOP)
+                _user32.FlashWindowEx(ctypes.byref(info))
 
         self._on_ui(go)
 

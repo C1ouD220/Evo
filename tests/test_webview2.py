@@ -150,6 +150,15 @@ def tray_checks():
     later = watch([("no-webview2", "用户选了先不装")], has_later=True)[3]
     ok_logs, ok_browser, ok_closed, ok_again = watch([("installed", "WebView2 装好了（版本 155）")])
     err_logs, err_browser, _, _ = watch([("error", "Traceback ...")])
+    panel = evo_app.PanelServer(lambda _msg: None)
+    panel._window = mock.Mock(pid=123)
+    panel._window.is_alive.return_value = True
+    panel._focus = mock.Mock()
+    calls = mock.Mock()
+    calls.attach_mock(panel._focus, "focus")
+    with mock.patch.object(panel, "_start_server", return_value="URL"), \
+         mock.patch.object(evo_app, "_user32", calls):
+        restored = panel.open()
     return {
         "没装上：用浏览器打开面板，日志写着没有 WebView2": no_browser[:1] == ["URL"] and "没有 WebView2" in no_logs[0],
         "没装上：不算用户关了窗口（不弹“Evo 还在托盘里”的通知）": no_closed == [],
@@ -158,6 +167,8 @@ def tray_checks():
         "装好了：记进日志；窗口关掉时照常算用户关了窗口，不打开浏览器":
         ok_logs == ["WebView2 装好了（版本 155）"] and ok_browser == [] and ok_closed == [True] and ok_again == "窗口",
         "窗口打不开（别的错误）：还是用浏览器": err_browser == ["URL"] and "打不开" in err_logs[0],
+        "用户再次打开 Evo：先授权给现有面板进程，再发送还原信号":
+        restored == "URL" and calls.mock_calls == [mock.call.AllowSetForegroundWindow(123), mock.call.focus.set()],
     }
 
 

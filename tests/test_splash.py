@@ -20,7 +20,7 @@ from unittest import mock
 
 from fake_game import ROOT, report  # 要在项目代码之前导入（设置临时数据文件夹）
 
-from PIL import Image, ImageChops, ImageDraw, ImageFont  # noqa: E402
+from PIL import Image, ImageChops, ImageFont  # noqa: E402
 
 import app_window  # noqa: E402
 import splash  # noqa: E402
@@ -272,11 +272,45 @@ def focus_checks():
     return {"启动时已有托盘信号，也要等窗口显示后才开始监听": order == ["显示窗口", "监听托盘"]}
 
 
+def restore_checks():
+    api = app_window.WindowApi()
+    form = mock.Mock(Visible=True)
+    topmost = mock.PropertyMock(return_value=False)
+    type(form).TopMost = topmost
+    form.Handle.ToInt64.return_value = 42
+    api._window = mock.Mock(native=form)
+
+    def open_window(*, minimized, allowed):
+        win32 = mock.Mock()
+        win32.IsIconic.return_value = minimized
+        win32.SetForegroundWindow.return_value = allowed
+        with mock.patch.object(api, "_on_ui", side_effect=lambda callback: callback()), \
+             mock.patch.object(app_window, "_user32", win32):
+            api._bring_to_front()
+        return win32
+
+    restored = open_window(minimized=True, allowed=True)
+    visible = open_window(minimized=False, allowed=True)
+    denied = open_window(minimized=True, allowed=False)
+    flash = denied.FlashWindowEx.call_args
+    return {
+        "最小化时先用 SW_RESTORE 还原原来的状态，再请 Windows 激活窗口":
+        restored.mock_calls == [mock.call.IsIconic(42), mock.call.ShowWindow(42, app_window.SW_RESTORE),
+                                mock.call.SetForegroundWindow(42)],
+        "窗口已显示时只请求激活": visible.mock_calls == [mock.call.IsIconic(42), mock.call.SetForegroundWindow(42)]
+        and not form.Show.called and not form.Activate.called,
+        "托盘唤回时不临时置顶": not topmost.called,
+        "Windows 拒绝激活时停止任务栏闪烁": flash is not None
+        and flash.args[0]._obj.hwnd == 42 and flash.args[0]._obj.dwFlags == app_window.FLASHW_STOP,
+    }
+
+
 def main():
     print("Evo 窗口的启动画面：网页出来之前不是一块黑")
     checks = {}
     for part in (style_checks, theme_checks, layout_checks, font_checks, draw_checks, api_checks, focus_checks):
         checks.update(part())
+    checks.update(restore_checks())
     return report(checks)
 
 
