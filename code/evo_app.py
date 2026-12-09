@@ -115,6 +115,8 @@ _k32.CreateEventW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, win
 _k32.OpenEventW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
 _k32.SetEvent.argtypes = _k32.CloseHandle.argtypes = [ctypes.c_void_p]
 _k32.WaitForSingleObject.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+_user32 = ctypes.WinDLL("user32")
+_user32.AllowSetForegroundWindow.argtypes = [wintypes.DWORD]
 
 
 def ask_running_evo_to_show():
@@ -122,6 +124,8 @@ def ask_running_evo_to_show():
     handle = _k32.OpenEventW(0x0002, False, SHOW_EVENT_NAME)  # EVENT_MODIFY_STATE
     if not handle:
         return False
+    # 双击启动的进程有前台权限，但命名事件不带托盘或窗口的进程号。
+    _user32.AllowSetForegroundWindow(-1)  # ASFW_ANY：许可在用户下一次操作时失效
     _k32.SetEvent(handle)
     _k32.CloseHandle(handle)
     return True
@@ -601,6 +605,8 @@ class PanelServer:
             if url is None or not window:
                 return url
             if self._window is not None and self._window.is_alive():
+                # Windows 把托盘点击的前台权限给了当前进程，面板在另一个进程里。
+                _user32.AllowSetForegroundWindow(self._window.pid)
                 self._focus.set()  # 已经开着：调到最前面
                 return url
             import notice_center  # 新开窗口（不是调到前面）：窗口画的第一页弹公告卡片（2026-12-07 用户定的）

@@ -413,7 +413,7 @@ def window_checks(out):
     try:
         server.open(window=False)
         tray_only = notice_center.take_open_request()
-        server._window = type("Alive", (), {"is_alive": lambda self: True})()
+        server._window = type("Alive", (), {"is_alive": lambda self: True, "pid": os.getpid()})()
         server._focus = threading.Event()
         server.open()
         front = notice_center.take_open_request()
