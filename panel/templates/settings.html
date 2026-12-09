@@ -621,6 +621,21 @@
         反馈版
       </a>
       <div class="setting-desc">遇到问题、想要的功能发在反馈版，大家都能看到、能顶。想聊天、急事也可以<a class="text-link" href="{{ feedback_url }}" target="_blank" rel="noopener noreferrer">加 QQ 群 ↗</a> <span class="num">{{ feedback_group }}</span></div>
+      {# 日志（2026-12-10 用户要的）：两个入口放一起。「发送日志」弹窗里可写问题描述、上传换短码（send_logs.send，/settings/send-logs）；
+         「导出日志文件」只打包存到桌面、不上传（send_logs.save，/settings/save-logs），文件名 EVOLogs-日期.zip。
+         都只在玩家点了以后才打包，不在后台自动做 #}
+      <div class="logs-actions">
+        <button type="button" class="btn" id="send-logs-open" aria-haspopup="dialog">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 18v-6"/><path d="m9 15 3-3 3 3"/></svg>
+          发送日志
+        </button>
+        <button type="button" class="btn" id="export-logs-open" aria-describedby="export-logs-desc export-logs-status">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 11v6"/><path d="m9 14 3 3 3-3"/></svg>
+          <span data-export-label>导出日志文件</span>
+        </button>
+      </div>
+      <div class="setting-desc" id="export-logs-desc">导出日志文件只保存到桌面（<span class="num">EVOLogs-日期.zip</span>），不会上传；发送日志会上传到服务器，换一个短码发给开发者。</div>
+      <p class="logs-status" id="export-logs-status" role="status" aria-live="polite"></p>
     </div>
     {# 支持我（2026-10-28 用户要求）：连着三个弹窗，前两个劝一劝（文字是用户写的原文），第三个才是开发者的微信收款码。
        每个都能"关闭"（Esc、点外面也行）。收款码是 panel/static/support/wechat-pay.jpg，不联网 #}
@@ -774,6 +789,58 @@
     </div>
   </div>
 </dialog>
+
+{# 发送日志（send_logs.py）：一步一步换内容（data-logs-step）：问 → 正在发送 → 发出去了（短码）/ 没发出去（可以导出日志文件）→ 导出好了。
+   导出日志文件也在这个弹窗里复用同一个接口（/settings/save-logs、send_logs.save），不另做一套打包 #}
+<dialog class="dialog support-dialog logs-dialog" id="send-logs" aria-labelledby="h-send-logs">
+  <div class="support-body">
+    <h2 id="h-send-logs" tabindex="-1">发送日志</h2>
+    <div data-logs-step="ask">
+      <p class="support-text">把 Evo 的运行记录发给开发者，方便查问题。发送后会得到一个短码，把它发到 QQ 群告诉开发者就行。</p>
+      <div class="logs-what">
+        <p><span class="logs-what-label">会发送</span>Evo 的运行记录（里面有你和队友的游戏名、识别结果、出错信息）、Evo 版本、系统和显卡、屏幕分辨率、Apex 的视频设置，以及 Evo 里识别、录像、更新相关的设置；开过录像的话，还有录像用的内置 OBS 的运行记录（里面有显卡、声音设备的名字）。</p>
+        <p><span class="logs-what-label">不发送</span>截图、录像、你的战绩数据库；路径里的 Windows 用户名会换成 ***。日志保存 30 天后自动删除。</p>
+      </div>
+      <p class="setting-desc">只想保存到本地、不上传的话，关掉这个弹窗点「导出日志文件」。</p>
+      <label class="logs-note-label" for="send-logs-note">遇到了什么问题？<span class="muted">（可以不写）</span></label>
+      <textarea id="send-logs-note" class="logs-note" rows="3" maxlength="2000" placeholder="比如：昨晚 10 点那局排位没记下来"></textarea>
+      <div class="dialog-actions">
+        <button type="button" class="btn-text" data-logs-close>取消</button>
+        <button type="button" class="btn btn-primary" data-logs-send>发送</button>
+      </div>
+    </div>
+    <div data-logs-step="busy" hidden>
+      <p class="support-text logs-busy" role="status"><span class="logs-spinner" aria-hidden="true"></span>正在打包、发送…</p>
+    </div>
+    <div data-logs-step="done" hidden>
+      <p class="support-text">发送成功！把下面的短码发到 QQ 群 <span class="num">{{ feedback_group }}</span>，再说说遇到了什么问题：</p>
+      <div class="logs-code-row">
+        <output class="num logs-code" id="send-logs-code" aria-label="短码"></output>
+        <button type="button" class="btn" data-logs-copy>复制</button>
+      </div>
+      <p class="logs-copied" role="status" aria-live="polite"></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn" data-logs-close>关闭</button>
+      </div>
+    </div>
+    <div data-logs-step="fail" hidden>
+      <p class="support-text logs-error" role="alert"></p>
+      <p class="support-text">可以先导出日志文件，再把压缩包发到 QQ 群 <span class="num">{{ feedback_group }}</span>。</p>
+      <div class="dialog-actions">
+        <button type="button" class="btn-text" data-logs-close>关闭</button>
+        <button type="button" class="btn" data-logs-send>再试一次</button>
+        <button type="button" class="btn btn-primary" data-logs-save>导出日志文件</button>
+      </div>
+    </div>
+    <div data-logs-step="saved" hidden>
+      <p class="support-text">已导出日志文件：<span class="logs-path"></span></p>
+      <p class="support-text">已经在资源管理器里选中了它（文件名 <span class="num">EVOLogs-日期.zip</span>，同一天再导出是 <span class="num">-2</span>、<span class="num">-3</span>…），把它发到 QQ 群 <span class="num">{{ feedback_group }}</span> 就行。这个文件没有上传。</p>
+      <div class="dialog-actions">
+        <button type="button" class="btn" data-logs-close>关闭</button>
+      </div>
+    </div>
+  </div>
+</dialog>
 {% endblock %}
 
 {% block scripts %}
@@ -878,6 +945,126 @@
       dialog.addEventListener("close", function () {
         if (!steps.some(function (d) { return d.open; })) opener.focus();
       });
+    });
+  })();
+
+  // 发送日志：点"发送"才打包上传（/settings/send-logs）；发出去了显示短码（可以复制），没发出去给"导出日志文件"（/settings/save-logs）。
+  // 导出日志文件：设置页的按钮直接导出（打包存桌面、在资源管理器里选中，不上传）；弹窗里发送没发出去时也走同一个接口。
+  // 正在发送时 Esc、点外面都不关；关掉以后回到第一步，焦点回到"发送日志"按钮
+  (function () {
+    var opener = document.getElementById("send-logs-open"), dialog = document.getElementById("send-logs");
+    if (!opener || !dialog) return;
+    var title = document.getElementById("h-send-logs"), note = document.getElementById("send-logs-note");
+    var codeEl = document.getElementById("send-logs-code"), copied = dialog.querySelector(".logs-copied");
+    var busyText = dialog.querySelector(".logs-busy"), busy = false;
+    var actionBtns = dialog.querySelectorAll("[data-logs-send], [data-logs-save]");
+    function setBusy(state) {
+      busy = state;
+      actionBtns.forEach(function (b) {
+        b.disabled = state;
+        if (state) b.setAttribute("aria-busy", "true");
+        else b.removeAttribute("aria-busy");
+      });
+    }
+    function show(step, focusSelector) {
+      dialog.querySelectorAll("[data-logs-step]").forEach(function (el) { el.hidden = el.dataset.logsStep !== step; });
+      var target = focusSelector && dialog.querySelector('[data-logs-step="' + step + '"] ' + focusSelector);
+      (target || title).focus();
+    }
+    function post(url) {
+      var body = new FormData();
+      body.append("token", "{{ token }}");
+      body.append("note", note.value);
+      return fetch(url, { method: "POST", body: body }).then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      });
+    }
+    function fail(text) {
+      dialog.querySelector(".logs-error").textContent = text;
+      show("fail", "[data-logs-save]");
+    }
+    function run(url, waiting, done) {
+      if (busy) return;
+      setBusy(true);
+      busyText.lastChild.textContent = waiting;
+      show("busy");
+      post(url).then(done, function () { fail("没成功：Evo 的后台没有回答，关掉窗口重新打开再试"); })
+        .then(function () { setBusy(false); });
+    }
+    opener.addEventListener("click", function () { show("ask"); dialog.showModal(); title.focus(); });
+    dialog.querySelectorAll("[data-logs-send]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        if (busy) return;
+        run("{{ url_for('send_logs_setting') }}", "正在打包、发送…", function (res) {
+          if (!res.ok) return fail("没发出去：" + res.error);
+          codeEl.textContent = res.code;
+          copied.textContent = res.reused ? "日志内容未变化，已复用刚发送的短码" : "";
+          note.value = "";
+          show("done", "[data-logs-copy]");
+        });
+      });
+    });
+    dialog.querySelector("[data-logs-save]").addEventListener("click", function () {
+      if (busy) return;
+      run("{{ url_for('save_logs_setting') }}", "正在导出日志文件…", function (res) {
+        if (!res.ok) return fail("导出没成功：" + res.error);
+        dialog.querySelector(".logs-path").textContent = res.path;
+        note.value = "";
+        show("saved", "[data-logs-close]");
+      });
+    });
+    dialog.querySelector("[data-logs-copy]").addEventListener("click", function () {
+      var text = codeEl.textContent;
+      (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(function () {
+        copied.textContent = "已复制";
+      }, function () {  // 剪贴板接口用不了：选中短码再用老办法复制；还不行就让玩家自己按 Ctrl+C
+        var range = document.createRange();
+        range.selectNodeContents(codeEl);
+        var sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        var ok = false;
+        try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+        copied.textContent = ok ? "已复制" : "已选中，按 Ctrl+C 复制";
+      });
+    });
+    dialog.querySelectorAll("[data-logs-close]").forEach(function (btn) {
+      btn.addEventListener("click", function () { dialog.close(); });
+    });
+    dialog.addEventListener("cancel", function (e) { if (busy) e.preventDefault(); });  // 正在发送时按 Esc 不关
+    dialog.addEventListener("click", function (e) { if (e.target === dialog && !busy) dialog.close(); });  // 点弹窗外面（背景）
+    dialog.addEventListener("close", function () { opener.focus(); });
+  })();
+
+  // 导出日志文件：设置页上的按钮，点了直接打包存到桌面（和弹窗里的"导出日志文件"是同一个接口），不上传
+  (function () {
+    var btn = document.getElementById("export-logs-open"), status = document.getElementById("export-logs-status");
+    if (!btn || !status) return;
+    var labelEl = btn.querySelector("[data-export-label]");
+    var defaultLabel = labelEl ? labelEl.textContent : "导出日志文件";
+    btn.addEventListener("click", function () {
+      if (btn.disabled) return;
+      btn.disabled = true;
+      btn.setAttribute("aria-busy", "true");
+      if (labelEl) labelEl.textContent = "正在导出…";
+      status.className = "logs-status";
+      status.textContent = "";
+      var body = new FormData();
+      body.append("token", "{{ token }}");
+      fetch("{{ url_for('save_logs_setting') }}", { method: "POST", body: body })
+        .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+        .then(function (res) {
+          if (!res.ok) throw new Error(res.error || "没导出来");
+          status.className = "logs-status ok";
+          status.textContent = "已导出：" + res.path + "（已在资源管理器里选中，不会上传）";
+        })
+        .catch(function (e) { status.className = "logs-status bad"; status.textContent = "导出失败：" + e.message; })
+        .finally(function () {
+          btn.disabled = false;
+          btn.removeAttribute("aria-busy");
+          if (labelEl) labelEl.textContent = defaultLabel;
+        });
     });
   })();
 

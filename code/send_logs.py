@@ -1,7 +1,9 @@
-"""设置页「发送日志」：把 Evo 的日志打成压缩包，玩家点了才发给开发者；发不出去时存到桌面（2026-11-29 用户决定）。
+"""设置页「发送日志」/「导出日志文件」：把 Evo 的日志打成压缩包，玩家点了才发给开发者（2026-11-29 用户决定）。
 
 - 什么时候发：只在玩家点「发送日志」、在弹窗里确认以后（面板的 /settings/send-logs），不在后台自动发。
-  打包、上传在托盘进程里（面板就跑在托盘进程里），记录子进程不联网
+  打包、上传在托盘进程里（面板就跑在托盘进程里），记录子进程不联网；30 分钟内日志内容和问题描述未变化时自动复用上一次返回的短码，不重复上传
+- 只存到本地（「导出日志文件」，/settings/save-logs，2026-12-10 用户要的）：同一个 build_zip 打包，存到桌面、
+  在资源管理器里选中，不上传；文件名 EVOLogs-日期.zip（本地日期，纯 ASCII），同一天再导出是 -2、-3…，不覆盖。
 - 发什么（压缩包，build_zip）：
   - evo_logs/：logs\\evo.log 和轮换下来的 evo.log.1 等，照原样（用户定的：玩家和队友的游戏名、ID 照原样发，弹窗里写明），
     只把路径里的 Windows 用户名换成 ***（C:\\Users\\张三\\… → C:\\Users\\***\\…）
@@ -14,14 +16,15 @@
   - feedback.txt：玩家在弹窗里写的问题描述（可以不写）
 - 发到哪：统计服务器的 POST /v1/logs（server/stats/logs.js），存进不公开的 R2 存储桶，30 天自动删除。
   服务器回一个 6 位短码，玩家把它发到 QQ 群；开发者用 python tools/fetch_logs.py 短码 下载
-- 发不出去（有的国内网络连不上 evotracker.cn，见 docs/底座.md）：弹窗里给「保存到桌面」（save_to_desktop），玩家自己发到 QQ 群
-- 每次都写一行日志："发送日志：发出去了，短码 …" / "没发出去（原因）" / "存到了桌面"
+- 发不出去（有的国内网络连不上 evotracker.cn，见 docs/底座.md）：弹窗里给「导出日志文件」（save_to_desktop），玩家自己发到 QQ 群
+- 每次都写一行日志："发送日志：发出去了，短码 …" / "没发出去（原因）" / "导出日志：存到了桌面（EVOLogs-…）"
 
 自己试：python code/send_logs.py            → 打包到临时文件夹，打印里面有什么（不上传）
         python code/send_logs.py --send     → 真的发出去（EVO_STATS_URL 可以换成本机的测试服务器）
 """
 
 import ctypes
+import hashlib
 import io
 import json
 import logging
@@ -30,6 +33,8 @@ import platform
 import re
 import subprocess
 import sys
+import threading
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -53,6 +58,9 @@ TIMEOUT = 60  # 秒：压缩包有几百 KB，国内有的网络到 Cloudflare �
 MAX_REPLY = 4096
 OBS_LOGS = 3  # 内置 OBS 最新的几份日志（每局开录、探编码器、测试麦克风各启动一次就是一份，一份十几到几十 KB）
 OBS_CRASHES = 1  # 最新的几份崩溃报告
+DEDUP_SECONDS = 30 * 60  # 30 分钟内同内容不重复上传，直接复用短码
+_LAST_SEND_LOCK = threading.Lock()
+_LAST_SEND = {}  # (target_url, fingerprint) -> {"ts": float, "code": str, "files": int, "kb": int}
 SETTINGS_PATH = DATA_DIR / "settings.json"
 # 设置里只带这几项（加上 recording_ 开头的录像设置）；Mirror酱 的 CDK、匿名编号、云同步的设备编号、关注的主播这些都不带
 SETTING_KEYS = ("game_language", "game_aspect", "keep_all_screenshots", "update_auto", "update_channel",
@@ -236,6 +244,34 @@ def render_info(info, files, obs_files=()):
     return "\n".join(lines) + "\n"
 
 
+def content_fingerprint(logs, obs_logs, note=""):
+    """只基于待打包日志（文件名 + 脱敏后 UTF-8 内容，跳过不可读文件）和裁剪后的问题描述计算 SHA-256。
+    刻意避开 info.json 瞬态内存指标和 zip 头时间戳，确保日志内容未变时指纹稳定。"""
+    h = hashlib.sha256()
+    for folder, paths in (("evo_logs", logs), (None, obs_logs)):
+        for path in paths:
+            try:
+                raw = path.read_bytes()
+            except OSError:
+                continue
+            name = f"{folder}/{path.name}" if folder else f"obs_{path.parent.name}/{path.name}"
+            text = mask_user(raw.decode("utf-8", errors="replace"))
+            if folder == "evo_logs":
+                # 跳过本模块自身写入 evo.log 的审计行，避免连续点击发送时因落盘日志变化而穿透去重
+                text = "\n".join(line for line in text.splitlines()
+                                 if "发送日志：" not in line and "导出日志：" not in line)
+            masked = text.encode("utf-8")
+            h.update(name.encode("utf-8"))
+            h.update(b"\x00")
+            h.update(len(masked).to_bytes(8, "big"))
+            h.update(masked)
+    trimmed = (note or "").strip()[:MAX_NOTE].encode("utf-8")
+    h.update(b"\x01")
+    h.update(len(trimmed).to_bytes(8, "big"))
+    h.update(trimmed)
+    return h.hexdigest()
+
+
 def _write_zip(logs, info, note, obs_logs=()):
     """打一个压缩包：返回 (bytes, 带上的日志 [(名字, 大小)]，内置 OBS 的日志在后面、名字带 obs_logs/ 这样的文件夹)。"""
     buf = io.BytesIO()
@@ -325,16 +361,19 @@ def desktop_dir():
 
 
 def save_to_desktop(data, folder=None):
-    """压缩包存到桌面，返回路径（名字带时间，不覆盖以前存的）。"""
+    """压缩包存到桌面，返回路径：EVOLogs-20261210.zip（本地日期，纯 ASCII，方便上传到 QQ/论坛）。
+    同一天再存是 EVOLogs-20261210-2.zip、-3…，用原子独占创建防止并发覆盖。"""
     folder = Path(folder or desktop_dir())
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    path = folder / f"Evo日志_{stamp}.zip"
-    n = 2
-    while path.exists():
-        path = folder / f"Evo日志_{stamp}_{n}.zip"
-        n += 1
-    path.write_bytes(data)
-    return path
+    stem = f"EVOLogs-{datetime.now():%Y%m%d}"
+    for n in range(1, 10000):
+        path = folder / (f"{stem}.zip" if n == 1 else f"{stem}-{n}.zip")
+        try:
+            with open(path, "xb") as f:
+                f.write(data)
+            return path
+        except FileExistsError:
+            continue
+    raise FileExistsError(f"无法创建日志文件：{stem}.zip 重名过多")
 
 
 def reveal(path):
@@ -343,8 +382,23 @@ def reveal(path):
 
 
 def send(note=""):
-    """打包并发出去：返回 {"ok": True, "code": 短码, "files": 几个日志, "kb": 压缩包多大}；
+    """打包并发出去：返回 {"ok": True, "code": 短码, "files": 几个日志, "kb": 压缩包多大}（30 分钟内同内容复用短码并带 reused=True）；
     没发出去返回 {"ok": False, "error": 原因}。都写一行日志。"""
+    target_url = telemetry.STATS_URL
+    try:
+        fp = content_fingerprint(log_files(), obs_log_files(), note)
+    except Exception as e:
+        log.warning("发送日志：打包出错（%s: %s）", type(e).__name__, e)
+        return {"ok": False, "error": f"打包出错（{type(e).__name__}）"}
+    key = (target_url, fp)
+    now = time.monotonic()
+    with _LAST_SEND_LOCK:
+        entry = _LAST_SEND.get(key)
+        cached = dict(entry) if entry and now - entry["ts"] < DEDUP_SECONDS else None
+    if cached is not None:
+        log.info("发送日志：日志内容未变化，复用短码 %s（%d 个日志文件，压缩包 %d KB）",
+                 cached["code"], cached["files"], cached["kb"])
+        return {"ok": True, "code": cached["code"], "files": cached["files"], "kb": cached["kb"], "reused": True}
     try:
         data, files = build_zip(note)
     except Exception as e:  # 打包都不行（极少见）：说清楚，不让页面卡住
@@ -356,21 +410,28 @@ def send(note=""):
     except SendError as e:
         log.info("发送日志：没发出去（%s；%d 个日志文件，压缩包 %d KB）", e, len(files), kb)
         return {"ok": False, "error": str(e)}
+    ts = time.monotonic()
+    with _LAST_SEND_LOCK:
+        expired = [k for k, v in _LAST_SEND.items() if ts - v["ts"] >= DEDUP_SECONDS]
+        for k in expired:
+            del _LAST_SEND[k]
+        _LAST_SEND[key] = {"ts": ts, "code": code, "files": len(files), "kb": kb}
     log.info("发送日志：发出去了，短码 %s（%d 个日志文件，压缩包 %d KB%s）", code, len(files), kb,
              "，带了问题描述" if (note or "").strip() else "")
     return {"ok": True, "code": code, "files": len(files), "kb": kb}
 
 
 def save(note=""):
-    """打包存到桌面：返回 {"ok": True, "path": 路径}；存不了返回 {"ok": False, "error": 原因}。"""
+    """打包存到桌面（「导出日志文件」，不上传）：返回 {"ok": True, "path": 路径}；存不了返回 {"ok": False, "error": 原因}。"""
     try:
         data, files = build_zip(note)
         path = save_to_desktop(data)
     except OSError as e:
-        log.info("发送日志：存到桌面没成功（%s）", e)
+        log.info("导出日志：存到桌面没成功（%s）", e)
         return {"ok": False, "error": f"存不了（{e.strerror or e}）"}
-    log.info("发送日志：存到了桌面（%d 个日志文件，压缩包 %d KB）", len(files), max(1, round(len(data) / 1024)))
-    return {"ok": True, "path": str(path)}
+    log.info("导出日志：存到了桌面（%s，%d 个日志文件，压缩包 %d KB）",
+             path.name, len(files), max(1, round(len(data) / 1024)))
+    return {"ok": True, "path": str(path), "name": path.name}
 
 
 def main():
@@ -382,7 +443,7 @@ def main():
     parser.add_argument("--note", default="", help="问题描述")
     args = parser.parse_args()
     data, files = build_zip(args.note)
-    out = Path(tempfile.gettempdir()) / "Evo日志_预览.zip"
+    out = Path(tempfile.gettempdir()) / "EVOLogs-preview.zip"
     out.write_bytes(data)
     print(f"压缩包 {len(data) // 1024} KB，存在 {out}")
     with zipfile.ZipFile(out) as zf:
