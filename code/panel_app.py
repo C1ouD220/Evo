@@ -2417,13 +2417,13 @@ def telemetry_activity():
 
 @app.post("/settings/send-logs")
 def send_logs_setting():
-    """设置页「关于 Evo」→「发送日志」：玩家在弹窗里点了"发送"才来这里。打包发给开发者，回 JSON（短码或没发出去的原因），见 send_logs.py。"""
+    """设置页「关于 Evo」→「发送日志」：玩家在弹窗里点了"发送"才来这里。打包发给开发者，回 JSON（短码或没发出去的原因；30 分钟内同内容重复发送自动复用短码不重传），见 send_logs.py。"""
     return jsonify(send_logs.send(request.form.get("note", "")))
 
 
 @app.post("/settings/save-logs")
 def save_logs_setting():
-    """设置页「关于 Evo」→「导出日志文件」：打包存到桌面、在资源管理器里选中它，不上传（EVOLogs-日期.zip）。"""
+    """设置页「关于 Evo」→「导出日志文件」：打包存到桌面、在资源管理器里选中它，不上传（EVOLogs-日期.zip，原子写入防覆盖）。"""
     result = send_logs.save(request.form.get("note", ""))
     if result["ok"]:
         send_logs.reveal(result["path"])

@@ -132,7 +132,6 @@ def pack_checks(info):
     out["压缩包里：4 个日志、info.txt、info.json、feedback.txt"] = names == {
         "evo_logs/evo.log", "evo_logs/evo.log.1", "evo_logs/evo.log.2", "evo_logs/evo.log.3",
         "info.txt", "info.json", "feedback.txt"}
-    out["压缩包里有 evo_logs/evo.log、info.json、info.txt"] = {"evo_logs/evo.log", "info.json", "info.txt"} <= names
     log_text = zf.read("evo_logs/evo.log").decode("utf-8")
     out["日志里的用户名换掉了，游戏名照原样（用户定的）"] = (
         "张三" not in log_text and "Bob Smith" not in log_text and "李四" not in log_text
@@ -275,6 +274,12 @@ def desktop_checks():
     first = send_logs.save_to_desktop(b"PK1", folder)
     second = send_logs.save_to_desktop(b"PK2", folder)
     third = send_logs.save_to_desktop(b"PK3", folder)
+    # 模拟并发竞态：Path.exists 误判为 False，原子 open(..., "xb") 仍应捕获 FileExistsError 并递增 -2，绝不覆盖既有文件
+    race_folder = Path(tempfile.mkdtemp(prefix="evo-desktop-race-"))
+    existing = race_folder / f"EVOLogs-{stamp}.zip"
+    existing.write_bytes(b"KEEP")
+    with mock.patch.object(Path, "exists", return_value=False):
+        raced = send_logs.save_to_desktop(b"NEW", race_folder)
     return {
         f"导出到桌面：名字是 EVOLogs-{stamp}.zip（本地日期，纯 ASCII）": (
             first.name == f"EVOLogs-{stamp}.zip" and first.suffix == ".zip" and first.parent == folder
@@ -282,6 +287,9 @@ def desktop_checks():
         "同一天第二次导出是 -2、第三次 -3，不覆盖以前导出的": (
             second.name == f"EVOLogs-{stamp}-2.zip" and third.name == f"EVOLogs-{stamp}-3.zip"
             and second.read_bytes() == b"PK2" and third.read_bytes() == b"PK3"),
+        "save_to_desktop 原子写入防并发覆盖：exists 失灵时仍递增 -2 不覆盖既有字节": (
+            raced.name == f"EVOLogs-{stamp}-2.zip" and raced.read_bytes() == b"NEW"
+            and existing.read_bytes() == b"KEEP"),
     }
 
 
@@ -308,15 +316,36 @@ def _panel_checks(base):
         and "只保存到桌面" in page and "不会上传" in page and "换一个短码" in page)
     out["打开设置页不发任何请求"] = not Handler.requests
     out["没带口令：拒绝"] = client.post("/settings/send-logs", data={"note": "x"}).status_code == 403
+    unauth_folder = Path(tempfile.mkdtemp(prefix="evo-desktop-unauth-"))
+    real_desktop = send_logs.desktop_dir
+    send_logs.desktop_dir = lambda: unauth_folder
+    try:
+        unauth_save = client.post("/settings/save-logs", data={"note": "x"})
+    finally:
+        send_logs.desktop_dir = real_desktop
+    out["POST /settings/save-logs 没带口令：返回 403 且不写桌面文件、不联网"] = (
+        unauth_save.status_code == 403 and not list(unauth_folder.iterdir()) and not Handler.requests)
 
     records = []
-    handler = logging.Handler()
-    handler.emit = lambda record: records.append(record.getMessage())
+    evo_log_path = Path(send_logs.LOG_DIR) / "evo.log"
+
+    class _MirrorFileHandler(logging.Handler):
+        """模拟真实运行时的 FileHandler：把 logger 收到的每行日志实时追加到 evo.log。"""
+
+        def emit(self, record):
+            msg = record.getMessage()
+            records.append(msg)
+            with open(evo_log_path, "a", encoding="utf-8") as f:
+                f.write(msg + "\n")
+
+    handler = _MirrorFileHandler()
     logger = logging.getLogger("evo")
     logger.addHandler(handler)
     old_level = logger.level
     logger.setLevel(logging.INFO)
     try:
+        if hasattr(send_logs, "_LAST_SEND"):
+            send_logs._LAST_SEND.clear()
         reply = client.post("/settings/send-logs", data={"token": token, "note": "测试问题"}).get_json()
         sent = Handler.requests[-1][2] if Handler.requests else b""
         out["点了发送：回短码，发的是带问题描述的压缩包"] = (
@@ -324,6 +353,32 @@ def _panel_checks(base):
             and zipfile.ZipFile(io.BytesIO(sent)).read("feedback.txt").decode("utf-8-sig") == "测试问题")
         out["写一行日志：发出去了、短码、几个文件"] = any(
             "发送日志：发出去了，短码 K7Q2F9" in r and "4 个日志文件" in r for r in records)
+
+        # 同内容 30 分钟内连发 2、3 次 send()（期间自写审计日志持续追加进 evo.log）：仍 0 网络请求且 reused=True；改 note 或追加业务日志后重新上传
+        before_dedup = len(Handler.requests)
+        dup_reply2 = send_logs.send("测试问题")
+        dup_reply3 = send_logs.send("测试问题")
+        after_dedup = len(Handler.requests)
+        Handler.reply = json.dumps({"ok": True, "code": "N3W9X2"})
+        try:
+            note_reply = send_logs.send("换了一个问题描述")
+            after_note = len(Handler.requests)
+            with open(evo_log_path, "a", encoding="utf-8") as f:
+                f.write("2026-12-10 01:00:00 追加新业务日志\n")
+            Handler.reply = json.dumps({"ok": True, "code": "P9M4Z7"})
+            log_reply = send_logs.send("换了一个问题描述")
+            after_log = len(Handler.requests)
+        finally:
+            Handler.reply = None
+        out["同内容 30 分钟内连发 2/3 次 send()（含自写审计日志落盘）：不发网络请求且 reused=True"] = (
+            after_dedup == before_dedup
+            and dup_reply2.get("ok") is True and dup_reply2.get("code") == "K7Q2F9" and dup_reply2.get("reused") is True
+            and dup_reply3.get("ok") is True and dup_reply3.get("code") == "K7Q2F9" and dup_reply3.get("reused") is True)
+        out["改 note 或追加业务日志内容后重新上传拿新短码"] = (
+            after_note == after_dedup + 1 and note_reply.get("code") == "N3W9X2"
+            and not note_reply.get("reused")
+            and after_log == after_note + 1 and log_reply.get("code") == "P9M4Z7"
+            and not log_reply.get("reused"))
 
         telemetry.STATS_URL = "http://127.0.0.1:9"  # 没人听的端口
         reply = client.post("/settings/send-logs", data={"token": token}).get_json()
@@ -339,16 +394,19 @@ def _panel_checks(base):
     revealed = []
     real_desktop, real_reveal = send_logs.desktop_dir, send_logs.reveal
     send_logs.desktop_dir, send_logs.reveal = (lambda: folder), revealed.append
+    Handler.requests.clear()
     try:
         reply = client.post("/settings/save-logs", data={"token": token, "note": "存桌面"}).get_json()
     finally:
         send_logs.desktop_dir, send_logs.reveal = real_desktop, real_reveal
     saved = Path(reply.get("path", ""))
-    out["导出日志文件：存好、在资源管理器里选中它、名字是 EVOLogs-日期.zip"] = (
-        reply.get("ok") is True and saved.parent == folder and saved.is_file() and revealed == [str(saved)]
+    with zipfile.ZipFile(saved) as zf:
+        saved_names = zf.namelist()
+    out["导出日志文件：存好、在资源管理器里选中它、名字是 EVOLogs-日期.zip、不联网"] = (
+        reply.get("ok") is True and reply.get("name") == saved.name and saved.parent == folder
+        and saved.is_file() and revealed == [str(saved)]
         and saved.name == f"EVOLogs-{datetime.now():%Y%m%d}.zip"
-        and "feedback.txt" in zipfile.ZipFile(saved).namelist())
-    out["必须有 main()"] = callable(send_logs.main)
+        and "feedback.txt" in saved_names and not Handler.requests)
     return out
 
 

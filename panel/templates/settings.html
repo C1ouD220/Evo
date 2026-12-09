@@ -631,7 +631,7 @@
         </button>
         <button type="button" class="btn" id="export-logs-open" aria-describedby="export-logs-desc export-logs-status">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 11v6"/><path d="m9 14 3 3 3-3"/></svg>
-          导出日志文件
+          <span data-export-label>导出日志文件</span>
         </button>
       </div>
       <div class="setting-desc" id="export-logs-desc">导出日志文件只保存到桌面（<span class="num">EVOLogs-日期.zip</span>），不会上传；发送日志会上传到服务器，换一个短码发给开发者。</div>
@@ -957,6 +957,15 @@
     var title = document.getElementById("h-send-logs"), note = document.getElementById("send-logs-note");
     var codeEl = document.getElementById("send-logs-code"), copied = dialog.querySelector(".logs-copied");
     var busyText = dialog.querySelector(".logs-busy"), busy = false;
+    var actionBtns = dialog.querySelectorAll("[data-logs-send], [data-logs-save]");
+    function setBusy(state) {
+      busy = state;
+      actionBtns.forEach(function (b) {
+        b.disabled = state;
+        if (state) b.setAttribute("aria-busy", "true");
+        else b.removeAttribute("aria-busy");
+      });
+    }
     function show(step, focusSelector) {
       dialog.querySelectorAll("[data-logs-step]").forEach(function (el) { el.hidden = el.dataset.logsStep !== step; });
       var target = focusSelector && dialog.querySelector('[data-logs-step="' + step + '"] ' + focusSelector);
@@ -976,25 +985,28 @@
       show("fail", "[data-logs-save]");
     }
     function run(url, waiting, done) {
-      busy = true;
+      if (busy) return;
+      setBusy(true);
       busyText.lastChild.textContent = waiting;
       show("busy");
       post(url).then(done, function () { fail("没成功：Evo 的后台没有回答，关掉窗口重新打开再试"); })
-        .then(function () { busy = false; });
+        .then(function () { setBusy(false); });
     }
     opener.addEventListener("click", function () { show("ask"); dialog.showModal(); title.focus(); });
     dialog.querySelectorAll("[data-logs-send]").forEach(function (btn) {
       btn.addEventListener("click", function () {
+        if (busy) return;
         run("{{ url_for('send_logs_setting') }}", "正在打包、发送…", function (res) {
           if (!res.ok) return fail("没发出去：" + res.error);
           codeEl.textContent = res.code;
-          copied.textContent = "";
+          copied.textContent = res.reused ? "日志内容未变化，已复用刚发送的短码" : "";
           note.value = "";
           show("done", "[data-logs-copy]");
         });
       });
     });
     dialog.querySelector("[data-logs-save]").addEventListener("click", function () {
+      if (busy) return;
       run("{{ url_for('save_logs_setting') }}", "正在导出日志文件…", function (res) {
         if (!res.ok) return fail("导出没成功：" + res.error);
         dialog.querySelector(".logs-path").textContent = res.path;
@@ -1029,11 +1041,13 @@
   (function () {
     var btn = document.getElementById("export-logs-open"), status = document.getElementById("export-logs-status");
     if (!btn || !status) return;
-    var label = btn.innerHTML;
+    var labelEl = btn.querySelector("[data-export-label]");
+    var defaultLabel = labelEl ? labelEl.textContent : "导出日志文件";
     btn.addEventListener("click", function () {
       if (btn.disabled) return;
       btn.disabled = true;
-      btn.textContent = "正在导出…";
+      btn.setAttribute("aria-busy", "true");
+      if (labelEl) labelEl.textContent = "正在导出…";
       status.className = "logs-status";
       status.textContent = "";
       var body = new FormData();
@@ -1046,7 +1060,11 @@
           status.textContent = "已导出：" + res.path + "（已在资源管理器里选中，不会上传）";
         })
         .catch(function (e) { status.className = "logs-status bad"; status.textContent = "导出失败：" + e.message; })
-        .finally(function () { btn.disabled = false; btn.innerHTML = label; });
+        .finally(function () {
+          btn.disabled = false;
+          btn.removeAttribute("aria-busy");
+          if (labelEl) labelEl.textContent = defaultLabel;
+        });
     });
   })();
 
