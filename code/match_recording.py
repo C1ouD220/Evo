@@ -13,8 +13,8 @@
   看的是 InMatchWatcher 记下的状态（in_match.py）；击倒对手 knock 看画面中间那一行的"击倒"（hud.knock，只比外观，
   录像开着时才看）：rearm_seconds 没看到才算下一次，还在显示时左右挪了 moved 以上（换了名字）也算。"击倒"左边有
   "助攻，"的是助攻击倒 assist_knock（hud.knock_assist；2026-11-21 分开标，以前都算成击倒）。
-  成盒（死亡）以后观战队友时中间那一行是队友的击倒，不再看（should_watch_knock；成盒那一刻往后
-  KNOCK_TAIL 秒还看，被复活以后恢复）
+  成盒（死亡）以后不再看：观战时中间那一行是被观战的人打的（队友，或全队被淘汰后的杀手），见 should_watch_knock；
+  被复活以后恢复
 - 右上角每变一次记一个时刻（.json 的 hud_changes）
 - 击杀 kill、助攻 assist（.json 里还带 kills / assists = 这一下之后的数、count = 一下多了几个；助攻 2026-11-20 加的）：
   和 Evo 一贯的"对局中只存、赛后才读"一样。对局中右上角击杀 / 助攻那一行里击杀数、助攻数那两格（hud.kp_cells：先找骷髅、
@@ -71,7 +71,6 @@ POLL_SECONDS = 1.0  # 多久看一次 ffmpeg 还在不在录
 # 内置 OBS 在后台先探编码器：第一次认出大厅时探，开始记录这么久还没认出大厅也探。以前一开始记录（看到 Apex 启动）就探：
 # 那几秒显卡正忙，N 卡插件的检测程序（只等 2.5 秒）会超时（2026-12-02 反馈版 #71，见 obs_engine.UNSURE_NVENC）
 WARM_UP_SECONDS = 60
-KNOCK_TAIL = 1.0  # 成盒以后再宽限几秒还看中间那一行的"击倒"（看 should_watch_knock）
 BANNER = object()  # 在开局画面试过开录、还不知道是哪一局（见 _new_match）
 TRANSITIONS = {  # (之前的状态, 现在的状态) → 事件
     (STATE_ALIVE, STATE_KNOCKED): "knocked",
@@ -88,21 +87,14 @@ def options_from(settings, rules=None):
     return recorder.options_from(settings, rules)
 
 
-def should_watch_knock(state, dead_at, now, tail=KNOCK_TAIL):
-    """成盒以后还看不看中间那一行的"击倒"（InMatchWatcher 的状态）。
+def should_watch_knock(state):
+    """还看不看中间那一行的"击倒"（state：InMatchWatcher 的状态）。
 
-    看：存活、倒地的时候（那是自己击倒的对手）。
-    不看：成盒以后超过 tail 秒——这时画面是成盒观战，中间那一行是队友击倒的，记下来就成了自己的击倒
-    （2026-12-02、12-06 的真实录像确认：成盒以后、中间那一行还在报"击倒"，共 4 个录像 5 次）。
-    例外一：成盒那一刻往后 tail 秒还照常看——自己被打倒前最后一次击倒，可能刚好在成盒事件之后才被采到
-    （下一张截图已经是成盒了），一到成盒就闭嘴会漏掉它。
-    例外二：被复活（respawned，dead_at 清掉）以后恢复看。
-    state：InMatchWatcher 的状态（存活 / 倒地 / 成盒）；dead_at：成盒那一刻（不在成盒时是 None）；now：现在。"""
-    if state != STATE_DEAD:
-        return True
-    if dead_at is None:  # 不知道什么时候成盒的（记录程序中途才开，看到时已经成盒）：当成成盒已久
-        return False
-    return now - dead_at <= tail
+    存活、倒地时看（那是自己击倒的对手）。成盒以后不看：成盒是认出顶部"观战"标签那一张，从这一张起画面就是观战，
+    中间那一行是被观战的人打的（队友；全队被淘汰后是杀手），记下来就成了自己的击倒（2026-12-02、12-06 的真实录像：
+    成盒以后中间那一行还在报"击倒"，4 个录像 5 次；11-10 本机录像：全队被淘汰、观战杀手的第一张就挂着杀手的"击倒"）。
+    自己的击倒一定先出现在自己的界面上（那时还是存活 / 倒地），所以成盒那一刻起不看不会漏。被复活以后恢复看。"""
+    return state != STATE_DEAD
 
 
 COUNTERS = {"kills": ("kill", "击杀"), "assists": ("assist", "助攻")}  # 右上角的哪一项 → (事件, 显示名)
@@ -252,13 +244,13 @@ class MatchRecorder:
             if self._new_match(screen, in_match):
                 self._start(in_match, screen)
             return
-        self._follow(screen, in_match, frame, tick)
-        # 中间那一行的"击倒"只在不是成盒观战的时候记（成盒以后那是队友的，见 should_watch_knock）；
+        self._follow(screen, in_match, frame)
+        # 中间那一行的"击倒"只在不是成盒观战的时候记（成盒以后那是被观战的人的，见 should_watch_knock）；
         # 成盒观战时也看一眼，只记住"那一行还在、在哪儿"：刚从成盒被复活时队友那一行要是还挂着，
         # 不能当成新的一次记下来（下一张就到存活了，见 _track_knock）
         if frame is not None and screen is None:
             hud = in_match.hud
-            if should_watch_knock(in_match.state, self.dead_at, tick):
+            if should_watch_knock(in_match.state):
                 x = hud.knock(frame)
                 self._watch_knock(x, x is not None and hud.knock_assist(frame, x), hud.cfg.get("knock") or {}, tick)
             else:
@@ -431,8 +423,6 @@ class MatchRecorder:
         self.rec, self.state, self.top, self.stop_at = rec, in_match.state, None, None
         self.genuine = bool(in_match.saw_start)  # 从开局画面开录的（看到自己的界面才开录的，要等开局画面、结算画面）
         self.knock_seen, self.knock_x, self.knock_event = None, None, None
-        # 已经成盒才开录的（中途才打开 Evo）：从这一刻起算成盒，尾巴照给（见 should_watch_knock）
-        self.dead_at = self.clock() if in_match.state == STATE_DEAD else None
         self.kp_snips, self.kp_last = [], {}
         self.limit = float(settings.get("recording_limit_gb", DEFAULT_LIMIT_GB)) * 2 ** 30
         # 只录高光：这一局结束、击杀读完以后剪（勾哪些事件、前后几秒也按开录时的设置）
@@ -456,19 +446,14 @@ class MatchRecorder:
         worker.start()
         self.workers = [w for w in self.workers if w.is_alive()] + [worker]
 
-    def _follow(self, screen, in_match, frame=None, tick=None):
+    def _follow(self, screen, in_match, frame=None):
         """对局中：从 InMatchWatcher 记下的状态里看出事件。"""
-        tick = self.clock() if tick is None else tick
         if self.covered in (None, BANNER) and in_match.started is not None:
             self.covered = in_match.started
         if in_match.state != self.state:
             event = TRANSITIONS.get((self.state, in_match.state))
             if event:
                 self.rec.mark(event)
-            if in_match.state == STATE_DEAD:  # 成盒：中间那一行往后 KNOCK_TAIL 秒还看（见 should_watch_knock）
-                self.dead_at = tick
-            elif self.dead_at is not None:  # 被复活（respawned）：恢复看
-                self.dead_at = None
             self.state = in_match.state
         if screen == "champion" and not any(e["kind"] == "champion" for e in self.rec.events):
             self.rec.mark("champion")
@@ -498,9 +483,11 @@ class MatchRecorder:
     def _track_knock(self, x, tick):
         """成盒观战时不记"击倒"，但记住那一行还在、在哪儿（见 should_watch_knock、update）：
         刚从成盒被复活时，队友那一行要是还挂在画面中间，下一张不能当新的一次记下来（2026-12-06 06:13 那局的
-        339.4 秒就是这么来的：成盒期间队友打倒了人，1 秒多以后被复活，那一行还没消失）。"""
+        339.4 秒就是这么来的：成盒期间队友打倒了人，1 秒多以后被复活，那一行还没消失）。
+        knock_event 清掉：那一行不是自己的，复活后看出它带"助攻"时不能拿去改成盒前自己那一次（见 _watch_knock）。"""
         if x is not None:
             self.knock_seen, self.knock_x = tick, x
+        self.knock_event = None
 
     def _watch_kp(self, hud, snip):
         """击杀数、助攻数那两格（骷髅、握手图标右边的数字）的白字各自和上一块存下的比，有一格变了 change 以上就存下这一行
